@@ -1,0 +1,137 @@
+#!/bin/sh
+# Wrapper Claude Code hooks call. Finds or produces the parley binary:
+#   1. a cached build under CLAUDE_PLUGIN_DATA (or ~/.statefs-ai) at this version,
+#   2. else build from the vendored source when Go is installed,
+#   3. else download the release asset for this platform (gh, else curl),
+#      checked against the release's SHA256SUMS.
+set -e
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${CLAUDE_PLUGIN_DATA:-$HOME/.statefs-ai}"
+BIN="$DATA/bin/parley"
+HOME_BIN="$HOME/.statefs-ai/bin/parley"
+PLUGIN_BIN=""
+if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
+  PLUGIN_BIN="$CLAUDE_PLUGIN_DATA/bin/parley"
+fi
+VER="$(cat "$ROOT/cmd/parley/VERSION" | tr -d '[:space:]')"
+# Without CLAUDE_PLUGIN_DATA (the PATH launcher starts that way) BIN is already the
+# link path; ln -sf onto itself would leave a link to itself and break every
+# session that resolves it, so leave it as it is.
+link_user_bin() {
+  dest="$HOME/.statefs-ai/bin/parley"
+  if [ "$BIN" = "$dest" ]; then return 0; fi
+  mkdir -p "$HOME/.statefs-ai/bin"
+  # A curl install leaves a real binary here. Do not replace a same-or-newer
+  # file with a symlink to the plugin cache (which can lag the release).
+  if [ -x "$dest" ] && [ ! -L "$dest" ]; then
+    HAVE="$("$dest" version 2>/dev/null | head -1 | awk '{print $2}')"
+    if [ -n "$HAVE" ] && [ "$(printf '%s\n%s\n' "$VER" "$HAVE" | sort -V | tail -1)" = "$HAVE" ]; then
+      return 0
+    fi
+  fi
+  ln -sf "$BIN" "$dest" 2>/dev/null || true
+}
+# A binary is usable when it runs and is this version or newer. A session
+# keeps the plugin root it started with, so an older session's hooks must
+# never rebuild a downgrade over a newer install.
+# installed_version prints the version of a binary that runs, or nothing.
+installed_version() {
+  cand="$1"
+  [ -n "$cand" ] && [ -x "$cand" ] && [ ! -d "$cand" ] || return 1
+  case "$cand" in
+    "$0"|*/scripts/parley) return 1 ;;
+  esac
+  # PARLEY_WRAPPER_PROBE marks this as a probe: if cand is itself a way
+  # back into this wrapper (the ~/.local/bin launcher is a script that execs
+  # it), the inner run answers from what is installed or fails. It never
+  # searches PATH, builds or downloads, which would probe the launcher
+  # again: on 2026-12-04 a plugin update over an older cached binary
+  # re-entered itself thousands of times and every parley command hung.
+  PARLEY_WRAPPER_PROBE=1 "$cand" version 2>/dev/null | head -1 | awk '{print $2}'
+}
+version_ok() {
+  HAVE="$(installed_version "$1")"
+  [ -n "$HAVE" ] && [ "$(printf '%s\n%s\n' "$VER" "$HAVE" | sort -V | tail -1)" = "$HAVE" ]
+}
+# Claude sets CLAUDE_PLUGIN_DATA. If that directory has no binary yet, the
+# install in ~/.statefs-ai/bin or a parley on PATH is enough. Build or
+# download only after all three fail.
+if version_ok "$PLUGIN_BIN"; then
+  BIN="$PLUGIN_BIN"
+  link_user_bin
+  exec "$PLUGIN_BIN" "$@"
+fi
+if version_ok "$HOME_BIN"; then
+  exec "$HOME_BIN" "$@"
+fi
+# A probe from an outer run (version_ok above): no PATH search, no build, no
+# download. The outer run does those once.
+if [ -n "${PARLEY_WRAPPER_PROBE:-}" ]; then
+  exit 4
+fi
+if command -v parley >/dev/null 2>&1; then
+  found="$(command -v parley)"
+  if version_ok "$found"; then
+    exec "$found" "$@"
+  fi
+fi
+mkdir -p "$DATA/bin"
+# Build from source only in a source tree: a plugin root with go.mod and
+# vendor/. A host with go but no source tree goes on to the download.
+if [ -f "$ROOT/go.mod" ] && command -v go >/dev/null 2>&1; then
+  # Build beside the binary and rename over it: a running parley (a daemon
+  # or a wait) makes a write in place fail with ETXTBSY on Linux.
+  (cd "$ROOT" && GOFLAGS=-mod=vendor go build -o "$BIN.new.$$" ./cmd/parley) && mv -f "$BIN.new.$$" "$BIN" && link_user_bin && exec "$BIN" "$@"
+fi
+# Download the release asset for this version: with gh when it is installed
+# and signed in, else with curl from the public release URL. Either way the
+# file must match the release's SHA256SUMS before it is used.
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"; ARCH="$(uname -m)"
+case "$ARCH" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; esac
+ASSET="parley_${OS}_${ARCH}"
+NEW="$BIN.new.$$"
+SUMS="$BIN.sums.$$"
+URL="https://github.com/quantumwake/parley/releases/download/v$VER"
+fetched=""
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  gh release download "v$VER" -R quantumwake/parley -p "$ASSET" -O "$NEW" --clobber >/dev/null 2>&1 &&
+    gh release download "v$VER" -R quantumwake/parley -p SHA256SUMS -O "$SUMS" --clobber >/dev/null 2>&1 &&
+    fetched=1
+fi
+if [ -z "$fetched" ] && command -v curl >/dev/null 2>&1; then
+  curl -fsSL "$URL/$ASSET" -o "$NEW" && curl -fsSL "$URL/SHA256SUMS" -o "$SUMS" && fetched=1
+fi
+if [ -n "$fetched" ]; then
+  want="$(awk -v a="$ASSET" '$2 == a || $2 == "*" a {print $1; exit}' "$SUMS")"
+  if command -v sha256sum >/dev/null 2>&1; then
+    got="$(sha256sum "$NEW" | awk '{print $1}')"
+  else
+    got="$(shasum -a 256 "$NEW" | awk '{print $1}')"
+  fi
+  rm -f "$SUMS"
+  if [ -z "$want" ] || [ "$got" != "$want" ]; then
+    rm -f "$NEW"
+    echo "parley: $ASSET v$VER does not match the release's SHA256SUMS; not installed" >&2
+    exit 4
+  fi
+  chmod +x "$NEW" && mv -f "$NEW" "$BIN" && link_user_bin && exec "$BIN" "$@"
+fi
+rm -f "$NEW" "$SUMS"
+# This version could not be built or fetched: its release may not be
+# published yet (the plugin ships on merge, the binaries on the tag). Run
+# the newest parley already installed here, with one note, rather than fail
+# every hook. A download that failed its checksum never gets here.
+best=""; bestv=""
+for cand in "$PLUGIN_BIN" "$HOME_BIN" "$(command -v parley 2>/dev/null || true)" "$BIN"; do
+  v="$(installed_version "$cand")" || continue
+  [ -n "$v" ] || continue
+  if [ -z "$bestv" ] || [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ]; then
+    best="$cand"; bestv="$v"
+  fi
+done
+if [ -n "$best" ]; then
+  echo "parley: $VER could not be built or downloaded; running the installed parley $bestv" >&2
+  exec "$best" "$@"
+fi
+echo "parley: no binary; install Go (https://go.dev) or curl, or sign in to gh (https://cli.github.com), and retry" >&2
+exit 4

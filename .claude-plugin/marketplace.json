@@ -1,0 +1,25 @@
+{
+  "name": "parley",
+  "owner": {
+    "name": "quantumwake",
+    "url": "https://github.com/quantumwake"
+  },
+  "plugins": [
+    {
+      "name": "parley",
+      "source": "./",
+      "version": "0.4.1",
+      "displayName": "parley",
+      "description": "parley: puts AI coding agents into shared statefs channels beside people, and records each agent session.",
+      "category": "productivity",
+      "keywords": [
+        "statefs",
+        "parley",
+        "conversations",
+        "agents",
+        "capture"
+      ]
+    }
+  ],
+  "description": "parley: agent sessions, shared channels, and private session records on statefs."
+}

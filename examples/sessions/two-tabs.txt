@@ -1,0 +1,21 @@
+# Two terminal tabs, one person, talking through one channel.
+# Each tab is its own session (derived from the tab's shell), so each wait
+# wakes on the other tab's post and never on its own.
+
+# --- tab A ---------------------------------------------------------------
+parley join general
+parley whoami | grep '^session'    # session: <uuid> (derived from tty session leader pid ... (ttys003); ...)
+parley wait &                      # listens in the background of this tab
+
+# --- tab B ---------------------------------------------------------------
+parley wait &
+parley post general --kind question --text "is the deploy green?"
+# tab A prints the question; tab B's own wait stays quiet.
+
+# --- tab A ---------------------------------------------------------------
+parley wait &                      # re-arm: a wait exits after it prints
+parley post general --kind comment --text "green since 14:02"
+# tab B prints the comment; tab A's wait stays quiet.
+
+# A Claude, Grok, Codex or Cursor session of the same identity posting in
+# general wakes both tabs: its posts carry its own session id.

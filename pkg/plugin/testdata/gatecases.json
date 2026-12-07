@@ -1,0 +1,1361 @@
+{
+  "version": 1,
+  "about": "The gate rules parley and statefs.ai's board must agree on (parley docs/design/08_one-gate-rule.md). Each case is a workflow, the rows posted on one card in order (positions 1, 2, ...), and the move being judged: the holder moving the card out of the stage it is on. want is \"\" when the move is allowed, otherwise the reason: no_pass, no_approver, no_approvers_named or no_evidence. A stage's approvers, when present, replace the workflow's; an empty list names nobody. The last stage of the workflow has no gate. A row is stamped (its writer verified, as after statefs v0.5.39) unless it says \"unstamped\": true. Both repos hold the same file; each test checks it against the same sha256.",
+  "cases": [
+    {
+      "name": "pass gate: another identity's pass after the card entered the stage lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "reviewer@example.com",
+          "session": "s-review",
+          "participant": "reviewer"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "pass gate: no pass refuses",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_pass"
+    },
+    {
+      "name": "pass gate: a pass posted before the card entered the stage does not count",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "build",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "reviewer@example.com",
+          "session": "s-review",
+          "participant": "reviewer"
+        },
+        {
+          "kind": "move",
+          "to": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_pass"
+    },
+    {
+      "name": "pass gate: the same identity in another session under another handle is attested and counts",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "attested",
+          "identity": "builder@example.com",
+          "session": "s-other",
+          "participant": "helper"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "pass gate: the same session under another handle is the holder, and does not count",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "helper"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_pass"
+    },
+    {
+      "name": "pass gate: an assessment that is neither verified nor attested does not count",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "noted",
+          "identity": "reviewer@example.com",
+          "session": "s-review",
+          "participant": "reviewer"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_pass"
+    },
+    {
+      "name": "approval gate: an approver's verified pass lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "approval gate: a pass from someone who is not an approver refuses",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "reviewer@example.com",
+          "session": "s-review",
+          "participant": "reviewer"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate: an approver who holds the work cannot approve it under another handle",
+      "workflow": {
+        "approvers": [
+          "builder@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "attested",
+          "identity": "builder@example.com",
+          "session": "s-other",
+          "participant": "helper"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate: an explicitly empty approver list refuses",
+      "workflow": {
+        "approvers": [],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approvers_named"
+    },
+    {
+      "name": "approval gate: a stage's own approvers replace the workflow's",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "approvers": [
+              "reviewer@example.com"
+            ]
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate: the stage's own approver lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "approvers": [
+              "reviewer@example.com"
+            ]
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "reviewer@example.com",
+          "session": "s-review",
+          "participant": "reviewer"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "approval gate: a stage's own empty list refuses even when the workflow names approvers",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "approvers": []
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approvers_named"
+    },
+    {
+      "name": "evidence gate: a move with no link refuses",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "build",
+            "milestone": "in_progress",
+            "gate": "evidence"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "build",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "review",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_evidence"
+    },
+    {
+      "name": "evidence gate: a move with a link lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "build",
+            "milestone": "in_progress",
+            "gate": "evidence"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "build",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "review",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder",
+        "evidence": "https://example.com/run/1"
+      },
+      "want": ""
+    },
+    {
+      "name": "an explicit none gate overrides the milestone's",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "review",
+            "milestone": "ready",
+            "gate": "none"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "the last stage has no gate, whatever is stored",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          },
+          {
+            "key": "verify",
+            "milestone": "ready",
+            "gate": "pass"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "verify",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "an in-progress stage has no gate",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "build",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "review",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "pass gate: the holder's own pass, same session and handle, does not count",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "review",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "deploy",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_pass"
+    },
+    {
+      "name": "approval gate: an approver who holds the card does not approve it, even with their own verified pass",
+      "workflow": {
+        "approvers": [
+          "builder@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved"
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate, write approvers: a writer's verified pass lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "approvers": [
+              "writer@example.com"
+            ]
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "writer@example.com",
+          "session": "s-write",
+          "participant": "writer"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "approval gate, write approvers: a writer who holds the card does not approve it from another session",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "approvers": [
+              "writer@example.com"
+            ]
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "writer@example.com",
+          "session": "s-write",
+          "participant": "writer"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "writer@example.com",
+          "session": "s-write-2",
+          "participant": "writer-2"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "writer@example.com",
+        "session": "s-write",
+        "participant": "writer"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate, poster: the card's poster's verified pass lets it leave",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "poster": true
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "request",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": ""
+    },
+    {
+      "name": "approval gate, poster: a poster who holds the card does not approve it",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "poster": true
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "request",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "poster@example.com",
+          "session": "s-post-2",
+          "participant": "poster-2"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "poster@example.com",
+        "session": "s-post",
+        "participant": "poster"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate, poster: an owner's pass is not the poster's",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "poster": true
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "request",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate, poster: when the poster holds the card, an owner's pass doesn't open it either",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "poster": true
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "request",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "kasra@example.com",
+          "session": "s-kasra",
+          "participant": "kasra"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "poster@example.com",
+        "session": "s-post",
+        "participant": "poster"
+      },
+      "want": "no_approver"
+    },
+    {
+      "name": "approval gate, poster: an unstamped poster's pass doesn't open it (before statefs v0.5.39)",
+      "workflow": {
+        "approvers": [
+          "kasra@example.com"
+        ],
+        "stages": [
+          {
+            "key": "design",
+            "milestone": "approved",
+            "poster": true
+          },
+          {
+            "key": "build",
+            "milestone": "in_progress"
+          },
+          {
+            "key": "review",
+            "milestone": "ready"
+          },
+          {
+            "key": "deploy",
+            "milestone": "done"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "kind": "request",
+          "unstamped": true,
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        },
+        {
+          "kind": "claim",
+          "stage": "design",
+          "identity": "builder@example.com",
+          "session": "s-build",
+          "participant": "builder"
+        },
+        {
+          "kind": "assessment",
+          "mark": "verified",
+          "identity": "poster@example.com",
+          "session": "s-post",
+          "participant": "poster"
+        }
+      ],
+      "move": {
+        "kind": "move",
+        "to": "build",
+        "identity": "builder@example.com",
+        "session": "s-build",
+        "participant": "builder"
+      },
+      "want": "no_approver"
+    }
+  ]
+}

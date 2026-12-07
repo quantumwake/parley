@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+.venv/
+secrets/
+wheels/
+digest-state.json*

@@ -1,0 +1,8 @@
+/bin/
+*.test
+.agent/
+.DS_Store
+.idea/
+.parley-identity
+
+/parley

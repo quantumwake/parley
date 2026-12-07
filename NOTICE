@@ -1,0 +1,19 @@
+parley
+Copyright (C) 2026 Kasra Rasaee
+
+This program is licensed under the GNU Affero General Public License,
+version 3 only (AGPL-3.0-only). See LICENSE for the full text.
+
+Third-party code
+
+vendor/ holds the Go modules parley builds with, each under its own
+licence. Each module's licence file is in its directory under vendor/,
+with one exception:
+
+- github.com/mattn/go-localereader (Copyright Yasuhiro Matsumoto) is
+  under the MIT licence, as its README says. The module ships no licence
+  file, so `go mod vendor` copies none.
+
+The statefs client packages parley uses (client, pkg/assertion,
+pkg/identityfile, pkg/ticket, pkg/types) are Apache-2.0; their licence
+files are under vendor/github.com/quantumwake/statefs.
