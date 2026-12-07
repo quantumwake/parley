@@ -1,0 +1,11 @@
+{
+  "name": "parley",
+  "displayName": "parley",
+  "version": "0.4.0",
+  "license": "AGPL-3.0-only",
+  "description": "parley: puts AI coding agents into shared statefs channels beside people, and records each agent session.",
+  "author": {
+    "name": "quantumwake"
+  },
+  "homepage": "https://github.com/quantumwake/parley"
+}

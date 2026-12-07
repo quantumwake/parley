@@ -1,0 +1,1925 @@
+// parley is the plugin binary: Claude Code hooks call `parley hook`,
+// people call `parley enroll <url>` and `parley whoami`, and
+// `parley fakedir` runs the test directory for local spikes.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/charmbracelet/x/term"
+
+	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/enroll"
+	"github.com/quantumwake/parley/pkg/netfence"
+	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/tui"
+)
+
+//go:embed VERSION
+var version string
+
+func main() {
+	// --profile is global: it is taken out of the arguments before any
+	// command parses its own flags, and every resolution in this process
+	// (and in the processes it starts) uses it.
+	rest, profileName, err := takeProfileFlag(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "parley:", err)
+		os.Exit(2)
+	}
+
+	// --as-person and --cross-tenant are global too: the explicit allow
+	// for an agent session that writes as another identity (delegate.go).
+	rest = takeActAs(rest)
+	os.Args = append(os.Args[:1], rest...)
+	if profileName != "" {
+		plugin.SetProfileFlag(profileName)
+	}
+
+	// The fence goes up before anything can dial, and the default transport
+	// is the fenced one, so a client nobody listed is fenced too.
+	netfence.Set(plugin.CurrentProfile().Policy())
+	http.DefaultTransport = netfence.Transport()
+
+	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
+		usage()
+		os.Exit(0)
+	}
+
+	if help, ok := commandHelp(os.Args[1:]); ok {
+		fmt.Print(help)
+		os.Exit(0)
+	}
+
+	plugin.ClientVersion = strings.TrimSpace(version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	switch os.Args[1] {
+	case "setup":
+		err = cmdSetup(ctx, os.Args[2:])
+	case "uninstall":
+		err = cmdUninstall(ctx, os.Args[2:])
+	case "hook":
+		env := plugin.EnvFromProcess()
+		env.HookEvent = hookEventArg(os.Args[2:])
+		if len(os.Args) > 2 && os.Args[2] == "rewake" {
+			os.Exit(cmdRewake(env))
+		}
+
+		env.Rewake = hookFlag(os.Args[2:], "--rewake")
+		err = plugin.Handle(ctx, env, os.Stdin, os.Stdout)
+	case "listen":
+		err = cmdListen()
+	case "enroll":
+		err = cmdEnroll(ctx, os.Args[2:])
+	case "profile", "profiles":
+		err = cmdProfile(os.Args[2:])
+	case "whoami":
+		err = cmdWhoami(ctx, os.Args[2:])
+	case "delegate", "delegation", "delegations":
+		err = cmdDelegate(os.Args[2:], profileName, os.Stdout)
+	case "login":
+		err = cmdLogin(ctx, os.Args[2:])
+	case "logout":
+		err = cmdLogout(ctx, os.Args[2:])
+	case "org", "orgs", "organization", "organizations":
+		err = cmdOrg(ctx, os.Args[2:])
+	case "auth":
+		if len(os.Args) > 2 && os.Args[2] == "id-token" {
+			os.Exit(cmdIDToken(ctx, os.Args[3:], os.Stdout, os.Stderr))
+		}
+		err = cmdAuth(ctx, os.Args[2:])
+	case "identity", "identities":
+		err = cmdIdentity(ctx, os.Args[2:])
+	case "status":
+		err = cmdStatus(ctx)
+	case "config":
+		err = cmdConfig(os.Args[2:])
+	case "participant":
+		err = cmdParticipant(os.Args[2:])
+	case "features":
+		err = cmdFeatures(os.Args[2:])
+	case "enable":
+		err = cmdEnableFeature(os.Args[2:], true)
+	case "disable":
+		err = cmdEnableFeature(os.Args[2:], false)
+	case "scope":
+		err = cmdScope(os.Args[2:], os.Stdout)
+	case "install-path":
+		err = cmdInstallPath(os.Args[2:])
+	case "console":
+		err = errConsoleGone
+	case "tui":
+		err = cmdTUI()
+	case "find":
+		err = cmdFind(ctx, os.Args[2:])
+	case "sessions":
+		err = cmdSessions(ctx, os.Args[2:])
+	case "conversation":
+		err = cmdConversation(ctx, os.Args[2:])
+	case "create", "list", "join", "leave", "subscriptions", "post", "read", "grant":
+		err = cmdConversation(ctx, os.Args[1:])
+	case "delete":
+		err = cmdDelete(ctx, os.Args[2:])
+	case "describe":
+		err = cmdDescribe(ctx, os.Args[2:])
+	case "classify":
+		err = cmdClassify(ctx, os.Args[2:])
+	case "daemon":
+		err = cmdDaemon(ctx, os.Args[2:])
+	case "replay":
+		err = cmdReplay(ctx, os.Args[2:])
+	case "cleanup-conformance":
+		err = cmdCleanup(ctx, os.Args[2:])
+	case "fakedir":
+		err = cmdFakeDir(ctx, os.Args[2:])
+	case "labels":
+		err = cmdLabels(ctx, os.Args[2:])
+	case "wait":
+		err = cmdWait(ctx, os.Args[2:])
+	case "arm":
+		err = cmdArm(os.Args[2:])
+	case "disarm":
+		err = cmdDisarm()
+	case "record":
+		err = cmdRecord(os.Args[2:])
+	case "presence":
+		err = cmdPresence(ctx, os.Args[2:])
+	case "work":
+		err = cmdWork(ctx, os.Args[2:])
+	case "statusline":
+		err = cmdStatusLine(os.Args[2:])
+	case "mcp":
+		err = errMCPGone
+	case "version":
+		err = cmdVersion(ctx, os.Args[2:])
+	case "upgrade-check":
+		err = cmdUpgradeCheck(ctx)
+	default:
+		usage()
+		os.Exit(2)
+	}
+
+	if err != nil {
+		termui.Error(os.Stderr, err)
+		if plugin.NoSeat(err) {
+			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
+		}
+		switch {
+		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
+			errors.Is(err, enroll.ErrPassphraseRequired), errors.Is(err, enroll.ErrPassphraseInvalid),
+			plugin.SignInLost(err):
+			os.Exit(3)
+		}
+
+		os.Exit(4)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, usageText())
+}
+
+// usageText is the whole help text.
+func usageText() string {
+	return `parley ` + strings.TrimSpace(version) + `  (agent sessions and org channels on statefs)
+
+Once this machine is signed in to a statefs organization, sessions are
+recorded as conversations that identity can access: org channels, teams,
+what it owns and shares, and private agent records.
+
+PROFILES (one installation each: directory, identities, data, network)
+  parley profile list           the profiles on this machine and which one is in use
+  parley profile show [name]    a profile's settings and where its files are
+  parley profile create <name> --directory URL [--tenant T] [--network loopback|private|any]
+                                  [--allow-host H] [--statefs-ai URL] [--allow-env-override] [--use]
+                                  [--auth oidc [--issuer URL --client-id ID] [--flow device|pkce_loopback]
+                                  [--scopes offline_access] [--redirect-port N]]
+                                  statefs.ai is off unless --statefs-ai is given; the network
+                                  defaults from the directory's host; --auth defaults to keypair (enroll)
+  parley profile create <name> --auth oidc
+                                  sign in at statefs.io: the directory defaults to
+                                  https://directory.statefs.io, and its sign-in provider (issuer,
+                                  client, scopes; flow device) comes from <directory>/auth/providers
+  parley profile use <name>     act for this profile   --session  --project (.parley-profile)
+                                  (neither: machine default; "legacy" is the pre-profile layout)
+  parley --profile <name> ...   this command only (or PARLEY_PROFILE=<name>)
+
+SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of enrolling a key)
+  parley login                  sign this profile in: a browser on this machine (pkce_loopback), or
+                                a code to approve on another device (flow device)   --no-browser
+                                then it uses the account's organization: the only one, the one the
+                                profile remembers, or --org SLUG (asked on a terminal when several);
+                                with none it says how to create or join one
+  parley logout                 forget the sign-in and revoke it at the provider; the next command
+                                needs parley login again (exit 3). A running parley wait in that
+                                profile stops at its next request (exit 3); one running when the
+                                profile is signed in again as someone else stops too, and is
+                                started again to act as the new sign-in
+  parley auth status            the profile's auth kind and sign-in state (never a token)
+
+ORGANIZATIONS (an oidc profile at a directory with accounts: a sign-in is an account, acting in one
+organization, which the profile's tenant remembers)
+  parley org list               the account's organizations; * is the one this profile uses
+  parley org use <slug>         act in another of them
+  parley org create "<name>"    a new organization, with you as its admin   [--slug S]
+  parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
+  parley org invite             (an admin) invite a person into this organization; prints the link
+                                and code once   [--email E] [--admin] [--uses N]
+  parley auth id-token          print a current id_token for the statefs client (refreshing it when
+                                due); never signs in: with no usable sign-in it exits 3
+
+SETUP
+  parley setup [auto|claude|antigravity|grok|codex|cursor]
+                                register parley with a local agent CLI
+                                  auto detects whichever of those is present
+                                  each host gets its hooks and the parley skill, which teaches the
+                                  agent this CLI; a parley MCP server an older setup registered is
+                                  removed (only parley's own entry; the rest of the file stays)
+                                  grok: hooks (~/.grok/hooks/parley.json)
+                                  cursor: hooks (~/.cursor/hooks.json); session is CURSOR_CONVERSATION_ID
+                                  antigravity/codex: host hooks
+  parley uninstall              list the hooks, old MCP entries, skills, and launcher
+                                it would remove. Nothing is deleted.
+                                  --yes  remove them. Identities and the recorded
+                                  sessions in ~/.statefs-ai stay either way
+  parley enroll <url|token>     enroll this machine with a URL minted by your
+                                organization's admin or a statefs console (single use)
+                                  --caps read,write  --out PATH  --name N  --reset  --label L  --default
+                                  --passphrase-file F  for a protected link ("-" = stdin); without it a
+                                  terminal prompts (hidden) and a piped stdin is read. Never on argv
+                                  (own: title, describe, share and delete what this identity creates)
+  parley status                 enrollment, directory, and conversations recorded here
+  parley config                 where parley is enrolled, and why
+                                  --directory URL  --statefs-ai URL  set them ("" resets the directory and
+                                  turns statefs.ai off; statefs.ai has no default;
+                                  STATEFS_DIRECTORY / STATEFS_AI_APP still win)
+                                  --gate NAME=COMMAND  judge posts that would interrupt this session with
+                                  a command (the post as JSON on stdin, {"verdict":"react|context|display|
+                                  ignore"} on stdout); it may only quiet a post, never raise one. None by
+                                  default.   --no-gates  --gate-timeout-ms N
+  parley features               the optional paths, what they do, and whether they are on here
+  parley enable <name>          turn one on for this machine; parley disable <name> turns it off
+                                  each has a default; parley features shows it
+  parley scope                  is parley on in this directory, and why (the hooks obey it)
+  parley scope off|on           parley off (or on again) for every session on this machine
+                                  (~/.parley/scope); on is the built-in default
+  parley scope on|off --project parley on (or off) for this project: the git root, or this
+                                  directory outside git (.parley-scope); the nearest rule wins
+  parley scope clear --project  remove this project's rule; the machine default decides again
+  parley enable --project       the same as parley scope on --project
+  parley disable --project      the same as parley scope off --project
+  parley statusline             one line for a CLI status line: this session's handle and identity
+                                  --channels  the per-conversation counts it used to show
+  parley participant [name]     the handle this session speaks under — what others see instead of
+                                this machine's identity; setting it updates every conversation
+                                already followed, and later joins inherit it
+  parley whoami                 prove the identity can log in, and say what type it is: its kind
+                                (person, agent, service or application), tenant or organization,
+                                profile, and auth
+                                (keypair: which enrolled key; oidc: which account); then the commands
+                                that list and switch identities, organizations and profiles
+  parley identity list          the identities on this machine and which one parley acts as
+                                  --verify also logs each in and shows its caps
+  parley identity use <name>    act as this identity (every command, hook and wait here)
+                                  --session  this Claude/Grok session only
+                                  --project  this working directory (.parley-identity)
+                                  (neither: machine default)   --tenant T
+  parley delegate allow --profile <name> --session <id>
+                                in your own terminal: let one agent session write as that profile's
+                                identity (a person, or another tenant) without --as-person
+                                  [--identity N] [--channels a,b] [--kinds status,comment] [--for 8h]
+                                  (default 8h, at most 168h; an agent session cannot allow itself)
+  parley delegate list          the active delegations   [--session <id>]
+  parley delegate revoke <id>   end one   (--session <id>: that session's; --all: every one)
+  --as-person                   this command only: an agent session may write as the person its
+                                --profile or --identity names. Use it only when that person asked
+  --cross-tenant                this command only: an agent session may write as an agent identity
+                                in another tenant. Use it only when the user asked
+  parley identity remove <name> delete the local key file (not the server enrollment)
+                                  type the identity username to confirm, or pass --force --yes
+  parley install-path [--dir D] link parley into a directory on your PATH
+  parley labels [--limit N]     which scope labels exist and their values, so you know what
+                                you can filter on before searching
+
+VIEW
+  parley tui                    terminal UI (k9s-style), this terminal, no browser.
+                                Conversations list, enter for the stream.
+                                4 IDENTITIES: the profiles and identities on this machine; enter
+                                on an identity shows its channels (this TUI only, no default changes),
+                                on another profile runs that profile's TUI
+                                j/k  enter  esc  / filter  r refresh  q quit
+
+YOUR RECORDED SESSIONS
+  parley sessions [--limit N]   this identity's recorded sessions, newest first, each with the
+                                claude --resume line when its transcript is on this machine
+                                (otherwise it says why it cannot be resumed from here)
+  parley find [k=v ...]         conversations this identity can see, by label
+                                  e.g.  parley find agent=<me>   parley find session=<id>
+                                  --heads also reads each conversation's row count (slower)
+  parley describe [name|id] --title T [--description D] [--tags a,b]
+                                title and describe a conversation (no target = the session
+                                recording now); labels the namespace and logs a meta.purpose row
+  parley classify [--dry-run]   file what this identity owns under the console's groups: every
+                                namespace parley made that has no class gets one (channels
+                                shared; session records private, session). Never one with a
+                                class already, never another product's. --dry-run changes nothing
+  parley replay <name|id>       print a conversation in order
+                                  --from N  --json  --diff <transcript.jsonl>  (checks nothing is missing)
+
+SHARED CONVERSATIONS (channels your tenant can find)
+  parley list [--tag T] [--q X] shared conversations in your tenant; access says owner,
+                                admin, tenant (open to all members) or grant? (ask an admin)
+  parley create <name>          start one   --description "..."  --tags a,b
+  parley join <name>            follow it: new posts are injected at the start of your turns
+                                  --as <handle>  the handle to speak under in it
+                                  --mode full|digest   --pick all|first|<persona>   (cap: 20)
+  parley leave <name>           stop following
+  parley subscriptions          what you follow, with read cursors
+  parley post <name> --text T   say something   --kind question|answer|comment|report|status (exchange)
+                                  --text-file F  the body from a file (- for stdin): multi-line markdown,
+                                  which a shell cannot quote safely
+                                  --to <user>  --reply-to <event id>  --tags a,b
+                                or work: --kind request | claim [--reply-to <request> | --subject <path|branch|PR>] | close --reply-to <claim> --outcome resolved|handed_over|dropped
+                                  board: request/claim --stage <key>; --kind move --reply-to <claim> --stage <key> [--evidence E]
+                                  the channel you post in is the board; --project is the old project id and is not required
+                                  initiatives: close --outcome resolved --shipped-in <url|sha|tag>; request|question --decide <identity|handle>;
+                                  objective --part-of <objective id>; request|objective --label key=value (repeatable)
+                                  a move out of a ready stage needs an assessment on the claim from another agent; out of approved, from an approver
+                                or objectives: --kind objective --goal --done-when --owner [--state] [--amends]
+                                             --kind assessment --objective --claim --evidence --mark --evidence-kind --not-checked --who-said --who-may --judge
+  parley work [name...] [--all] open and claimed work in the conversations followed (--all includes closed),
+                                grouped by stage, flagging work with no objective   --stage <key>  --objective <id|none>  --label key=value
+                                parley keeps a local index of each channel's work posts. You can delete it.
+                                parley rebuilds it from the channel and says so on stderr.
+  parley read <name>            catch up from your cursor   --from N   --peek (keep the cursor)   --wait 90s (block until someone else posts)
+  parley wait [name...]         block until a followed conversation has a post from another session, print it, exit;
+                                an agent seat wakes only for a post to it or to everyone, an open question or
+                                request, or a reply to it, and keeps the rest for its next prompt (a viewer: every post);
+                                after 60m asks to be re-armed; a 401/403 still ends the wait; a DNS/dial miss is
+                                ridden out (laptop lid) unless --on-unreachable=exit
+                                (run it as a background task: its exit wakes an idle agent)   --timeout 50m
+                                  --take-over  replace this session's wait even when it serves another
+                                  live agent process
+  parley arm                    record that this session wants a listener. It does not start the
+                                wait; run parley wait in the background. The record outlives the
+                                wait, so the next session start asks for it again.   --status
+  parley disarm                 stop this session's wait and do not ask again on the next start
+  parley record off|on|status   stop or resume recording this session (the listener is unchanged)
+  parley grant <name> --user U  share a conversation you own   --access read|write|read,write
+                                (needs the own capability; a tenant admin with manage can share any)
+                                --identity PATH   act as another local identity for this call
+  parley delete <name|id>       remove a conversation you own (own capability; admins with manage: any)
+                                --identity PATH   act as another local identity
+
+INTERNAL (called by the Claude Code plugin)
+  parley hook                   reads a hook event on stdin
+  parley daemon --session ID --transcript PATH [--cwd DIR]
+  parley fakedir [--listen :8477] [--username U]     local fake directory for tests (never production)
+  parley cleanup-conformance [--dry-run]             delete purpose:conformance namespaces only
+  parley version [--check]      this build; --check asks GitHub for the newest release now
+  parley upgrade-check          the detached once-a-day release check a hook starts
+
+EXAMPLES
+  parley enroll '<enrollment url>'                             first time on this machine
+  parley status                                                 am I enrolled, what was recorded
+  parley describe --title "Abyss Dive" --description "canvas arcade game built from one prompt"
+  parley tui                                                    terminal UI
+  parley list --tag ci                                          shared conversations tagged ci
+  parley create platform --description "platform team" --tags ci,infra
+  parley join platform --mode digest                            follow, reports and summaries only
+  parley post platform --kind question --text "who owns the migrate race?" --to '*'
+  parley post platform --kind answer --reply-to 01M1WRYRM3JGW3N6SM3R9G236C --text "me"
+  parley read platform                                          catch up from where I left off
+  parley read swarm-notes --wait 90s                            wait up to 90 s for someone to post, then print it
+  parley find agent=my-agent --heads                            my recorded sessions with row counts
+  parley replay 'my-agent/myrepo#ecd9b945' --diff ~/.claude/projects/.../<session>.jsonl
+  parley delete parley-test-2002 --identity manage
+
+Profile:   --profile, else PARLEY_PROFILE, else a session pin, else ./.parley-profile,
+           else ~/.parley/default, else legacy (the paths below)
+Directory: STATEFS_DIRECTORY, else ~/.statefs-ai/config.json, else the enrolled default
+Identity:  a command's --identity, else STATEFS_KEY_FILE, else PARLEY_IDENTITY, else a session pin,
+           else ./.parley-identity, else the config, else ~/.statefs/identity; every command, the
+           hooks, parley wait and parley tui read the pins the same way
+           (a named profile uses its profile.json and ignores STATEFS_* unless allow_env_override;
+           an oidc profile has no identity file and no pins: it acts as its parley login)
+Session:   PARLEY_SESSION, else the host's (CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID, CODEX_THREAD_ID,
+           CURSOR_CONVERSATION_ID, Antigravity's), else derived: from this terminal tab's shell, or
+           with no terminal (cron, scripts) from the parent process. A derived session is a viewer:
+           its wait and read show every post but its own and take nothing from agent sessions.
+           A recurring job keeps one session and cursor by setting PARLEY_SESSION to a fixed UUID.
+           parley whoami and parley status print it; guide: docs/guides/01_sessions.md
+`
+}
+
+func hookEventArg(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--event" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// hookFlag reports whether a bare flag is among the hook's arguments.
+func hookFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdRewake runs `parley hook rewake`, Claude Code's asyncRewake hook, and
+// answers its exit code: 2 wakes the session with what it wrote to stderr.
+// SIGTERM is how a hook is ended (Claude Code's timeout or exit, parley's
+// SessionEnd hook, `parley disarm`); it cancels the wait so nothing taken
+// is lost, and the hook exits 0 with nothing written.
+func cmdRewake(env plugin.Env) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return plugin.RewakeHook(ctx, env, os.Stdin, os.Stderr)
+}
+
+// cmdListen runs `parley listen`, the listener the rewake hook starts.
+func cmdListen() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return plugin.Listen(ctx, plugin.EnvFromProcess())
+}
+
+// splitEnrollArgs pulls known flags out of args wherever they sit, so
+// `parley enroll --default URL` and `parley enroll URL --default` are the
+// same. Anything that is not a known flag is the URL, even when it starts
+// with a dash.
+func splitEnrollArgs(args []string) (flags, positional []string) {
+	takesValue := map[string]bool{
+		"directory": true, "label": true, "out": true, "tenant": true, "caps": true,
+		"name": true, "passphrase-file": true,
+	}
+	boolFlag := map[string]bool{
+		"default": true, "reset": true, "h": true, "help": true,
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if name, ok := enrollFlagName(a); ok && (takesValue[name] || boolFlag[name]) {
+			flags = append(flags, a)
+			if takesValue[name] && !strings.Contains(a, "=") && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	return flags, positional
+}
+
+func enrollFlagName(a string) (string, bool) {
+	if a == "-" || !strings.HasPrefix(a, "-") {
+		return "", false
+	}
+	name := strings.TrimLeft(a, "-")
+	name, _, _ = strings.Cut(name, "=")
+	return name, name != ""
+}
+
+func cmdEnroll(ctx context.Context, args []string) error {
+	env := plugin.EnvFromProcess()
+	if plugin.UsesOIDC(env) {
+		return fmt.Errorf("profile %s: %w (%s)", env.Profile.Name, plugin.ErrOIDCEnroll, plugin.LoginHint(env))
+	}
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	directory := fs.String("directory", env.Directory, "directory base URL when the token is bare (default: the config from enroll)")
+	label := fs.String("label", "", "label for the registered key (default statefs-ai@hostname)")
+	out := fs.String("out", enrollOutDefault(env), "identity file path (default ~/.statefs/identity, or the profile's identity)")
+	name := fs.String("name", "", "enroll a named identity (identities/<name>/identity in this profile); overrides --out")
+	reset := fs.Bool("reset", false, "replace an existing identity file")
+	makeDefault := fs.Bool("default", false, "make this identity the machine's default for hooks and commands (automatic when --out is the default path or no default exists yet)")
+	tenant := fs.String("tenant", enrollTenantDefault(env), "acting tenant for the verification exchange")
+	caps := fs.String("caps", "", "narrow this key to a subset of what the token grants, e.g. read,write (default: everything the token grants; asking for more burns the token)")
+	passFile := fs.String("passphrase-file", "", "read a protected link's passphrase from this file (\"-\" = stdin); otherwise a terminal prompts and a piped stdin is read")
+	flagArgs, positional := splitEnrollArgs(args)
+	if err := fs.Parse(flagArgs); err != nil {
+		return err
+	}
+
+	if len(positional) != 1 {
+		return errors.New("enroll needs exactly one URL or token")
+	}
+
+	req, err := enroll.ParseURL(positional[0])
+	if err != nil {
+		return err
+	}
+
+	if req.Directory == "" {
+		req.Directory = strings.TrimRight(*directory, "/")
+	}
+
+	if req, err = plugin.EnrollTarget(env, req); err != nil {
+		return err
+	}
+
+	if *name != "" {
+		*out = plugin.IdentityArg(*name)
+	}
+
+	opts := enroll.Options{Label: *label, Path: *out, Reset: *reset, Caps: splitCaps(*caps), HTTP: env.HTTPClient(30 * time.Second)}
+	// A file is read up front; a prompt only when the link or the directory
+	// says the token is protected.
+	if *passFile != "" {
+		if opts.Passphrase, err = readPassphrase(*passFile); err != nil {
+			return err
+		}
+	}
+	opts.Prompt = func() (string, error) { return readPassphrase("") }
+
+	res, err := enroll.Enroll(ctx, req, opts)
+	if err != nil {
+		return err
+	}
+
+	ui := newPrinter(os.Stdout)
+	if ui.Styled() {
+		ui.Success("Enrolled %s", res.Username)
+		ui.Fields(termui.F("identity file", res.Path), termui.F("public key", res.PublicKey))
+	} else {
+		fmt.Printf("enrolled: %s\nidentity file: %s\npublic key: %s\n", res.Username, res.Path, res.PublicKey)
+	}
+
+	st, err := enroll.VerifyWith(ctx, env.HTTPClient(30*time.Second), res.Directory, res.Path, *tenant)
+	if err != nil {
+		return fmt.Errorf("enrolled but the token exchange failed: %w", err)
+	}
+
+	if ui.Styled() {
+		ui.Success("Verified: %s issued an acting token for %s", st.Directory, st.Username)
+	} else {
+		fmt.Printf("verified: acting token issued for %s at %s\n", st.Username, st.Directory)
+	}
+	// The default identity is the one hooks and plain commands use when no
+	// pin applies (acting.go). An enrollment into another path (a swarm
+	// agent, a manage key) must not hijack it: only the default path, a
+	// missing default, or --default writes the config.
+	cur := plugin.LoadConfig()
+	isDefaultPath := res.Path == plugin.DefaultIdentityPath(env)
+	if *makeDefault || isDefaultPath || cur.Identity == "" {
+		// A link from an installation's portal may name a statefs.ai. It
+		// never turns statefs.ai on: only the profile's own setting does.
+		ai := cur.StatefsAI
+		if req.StatefsAI != "" && ai != req.StatefsAI {
+			say(ui, true, "the link names statefs.ai %s; profile %s keeps statefs.ai %s (parley config --statefs-ai URL turns it on)", req.StatefsAI, env.Profile.Label(), plugin.OffIfEmpty(ai))
+		}
+		if err := plugin.SaveConfig(reenrolled(cur, res.Directory, res.Path, *tenant, ai)); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+
+		say(ui, false, "default identity for this machine: %s (%s)", res.Username, plugin.ConfigPath())
+	} else if env.Profile.Named() {
+		// A profile created without a directory takes the first enrollment's,
+		// whichever identity it was for.
+		if cur.Directory == "" {
+			cur.Directory = res.Directory
+			if err := plugin.SaveConfig(cur); err != nil {
+				return fmt.Errorf("config: %w", err)
+			}
+			say(ui, false, "profile %s directory: %s", env.Profile.Name, res.Directory)
+		}
+		say(ui, true, "extra identity in profile %s (its default stays %s); act as it with `parley identity use %s`, or re-run with --default", env.Profile.Name, filepath.Base(filepath.Dir(cur.Identity)), filepath.Base(filepath.Dir(res.Path)))
+	} else {
+		say(ui, true, "extra identity (the machine's default stays %s); use it with STATEFS_KEY_FILE=%s, or re-run with --default", filepath.Base(filepath.Dir(cur.Identity))+"/"+filepath.Base(cur.Identity), res.Path)
+	}
+
+	if ui.Styled() {
+		enrollNext(ui, env)
+	}
+
+	return nil
+}
+
+// say prints one line: as it always was on a pipe, and on a terminal as a
+// success line, or a warning when warn is set.
+func say(p *termui.Printer, warn bool, format string, a ...any) {
+	switch {
+	case !p.Styled():
+		p.Line(format, a...)
+	case warn:
+		p.Warn(format, a...)
+	default:
+		p.Success(format, a...)
+	}
+}
+
+// enrollNext is the Next block after an enrollment, on a terminal.
+func enrollNext(p *termui.Printer, env plugin.Env) {
+	prefix := hintPrefix(env)
+	p.Next(
+		termui.S(prefix+" whoami", "check the identity and what chose it"),
+		termui.S(prefix+" identity list", "the identities in this profile"),
+		scopeStep(),
+	)
+}
+
+// identityTable is identity list on a terminal: one row per identity under
+// column headers, the one in use marked, and what chose it.
+func identityTable(ctx context.Context, p *termui.Printer, env plugin.Env, ids []plugin.LocalIdentity, pinnedBy string, verify bool) {
+	if len(ids) == 0 {
+		p.Warn("no identities in profile %s", env.Profile.Label())
+		p.Next(termui.S(hintPrefix(env)+" enroll '<enrollment url>'", "enroll one with a URL from your organization's admin"))
+		return
+	}
+
+	headers := []string{"NAME", "USERNAME", "DIRECTORY"}
+	if verify {
+		headers = append(headers, "CAPS")
+	}
+
+	rows := make([][]string, 0, len(ids))
+	current := -1
+	for i, id := range ids {
+		if id.Current {
+			current = i
+		}
+
+		row := []string{id.Name, id.Username, id.Directory}
+		if verify {
+			row = append(row, verifiedCaps(ctx, p, env, id))
+		}
+
+		rows = append(rows, row)
+	}
+
+	p.Heading("Identities in profile " + env.Profile.Label())
+	p.Table(headers, rows, current)
+	p.Blank()
+	by := chosenByDefault
+	switch {
+	case plugin.ProfileEnv(env.Profile, "STATEFS_KEY_FILE") != "":
+		by = chosenByKeyFile
+	case pinnedBy != "":
+		by = pinnedBy + "; the profile's default is " + plugin.IdentityName(env)
+	}
+
+	p.Line("%s", p.Faint("* acts here, chosen by "+by))
+	p.Next(
+		termui.S(hintPrefix(env)+" identity use <name>", "switch: --session for this session, --project for this directory"),
+		termui.S(hintPrefix(env)+" whoami", "prove the one in use can log in"),
+	)
+}
+
+// verifiedCaps logs id in and answers its caps for identity list --verify.
+func verifiedCaps(ctx context.Context, p *termui.Printer, env plugin.Env, id plugin.LocalIdentity) string {
+	cl := plugin.MyClaims(ctx, env.WithIdentity(id))
+	if cl.Sub == "" {
+		return p.Warning("login failed")
+	}
+
+	caps := strings.Join(cl.Caps, ",")
+	if cl.IsAdmin {
+		caps += " admin"
+	}
+
+	return caps
+}
+
+// enrollOutDefault is where an enrollment writes when --out is not given:
+// STATEFS_KEY_FILE or ~/.statefs/identity for legacy (as before profiles),
+// the profile's identity for a named profile.
+func enrollOutDefault(env plugin.Env) string {
+	if env.Profile.Named() {
+		return env.IdentityPath
+	}
+
+	return os.Getenv("STATEFS_KEY_FILE")
+}
+
+func enrollTenantDefault(env plugin.Env) string {
+	if env.Profile.Named() {
+		return env.Tenant
+	}
+
+	return os.Getenv("STATEFS_TENANT")
+}
+
+func cmdIdentity(ctx context.Context, args []string) error {
+	sub := "list"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub, args = args[0], args[1:]
+	}
+
+	env := plugin.EnvFromProcess()
+	switch sub {
+	case "list", "ls":
+		fs := flag.NewFlagSet("identity list", flag.ContinueOnError)
+		verify := fs.Bool("verify", false, "log each identity in and show its caps")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+
+		if plugin.UsesOIDC(env) {
+			fmt.Printf("profile %s signs in at an identity provider and holds no identity files\nsigned in: %s\n", env.Profile.Name, signInLine(env))
+			return nil
+		}
+
+		// * marks the identity commands act as here: a pin's, when one
+		// applies.
+		acting, pinnedBy := plugin.ActingEnvBy(env)
+		ids := plugin.Identities(acting.IdentityPath)
+		if p := newPrinter(os.Stdout); p.Styled() {
+			identityTable(ctx, p, env, ids, pinnedBy, *verify)
+			return nil
+		}
+
+		if len(ids) == 0 {
+			fmt.Println("no identities on this machine; enroll one with `parley enroll <url>`")
+			return nil
+		}
+
+		for _, id := range ids {
+			mark := " "
+			if id.Current {
+				mark = "*"
+			}
+
+			line := fmt.Sprintf("%s %-24s %-28s %s", mark, id.Name, id.Username, id.Directory)
+			if *verify {
+				cl := plugin.MyClaims(ctx, env.WithIdentity(id))
+				if cl.Sub == "" {
+					line += "  (login failed)"
+				} else {
+					line += "  caps " + strings.Join(cl.Caps, ",")
+					if cl.IsAdmin {
+						line += " admin"
+					}
+				}
+			}
+
+			fmt.Println(strings.TrimRight(line, " "))
+		}
+
+		if plugin.ProfileEnv(env.Profile, "STATEFS_KEY_FILE") != "" {
+			fmt.Println("(* is STATEFS_KEY_FILE, which overrides the configured identity)")
+		}
+
+		if pinnedBy != "" {
+			fmt.Printf("(* is chosen by %s; the profile's default is %s)\n", pinnedBy, plugin.IdentityName(env))
+		}
+
+		return nil
+	case "use":
+		var positional []string
+		for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			positional, args = append(positional, args[0]), args[1:]
+		}
+
+		fs := flag.NewFlagSet("identity use", flag.ContinueOnError)
+		tenant := fs.String("tenant", "", "acting tenant for this identity (default: none)")
+		session := fs.Bool("session", false, "this session only (not the machine default)")
+		sessionID := fs.String("session-id", plugin.SessionFromEnv(), "session id for --session")
+		project := fs.Bool("project", false, "this working directory (.parley-identity); works in Claude, Grok, Codex, Antigravity, Cursor")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+
+		if err := plugin.KeyOnly(env, "`parley identity use`"); err != nil {
+			return err
+		}
+
+		if len(positional) != 1 {
+			return errors.New("identity use needs one name or path (parley identity list)")
+		}
+
+		id, err := plugin.ResolveIdentity(positional[0])
+		if err != nil {
+			return err
+		}
+
+		if *session {
+			sid := *sessionID
+			if sid == "" {
+				sid = plugin.SessionFromEnv()
+			}
+			if sid == "" {
+				return errors.New("identity use --session: no session id (Claude, Grok, Codex, Cursor, or PARLEY_SESSION; or pass --session-id, or use --project)")
+			}
+			if err := plugin.PinSessionIdentity(env, sid, positional[0]); err != nil {
+				return err
+			}
+			fmt.Printf("this session acts as %s (%s)\n", id.Username, id.Name)
+		}
+		if *project {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := plugin.PinProjectIdentity(cwd, positional[0]); err != nil {
+				return err
+			}
+			fmt.Printf("this project acts as %s (%s)  (.parley-identity)\n", id.Username, id.Name)
+		}
+		if !*session && !*project {
+			cfg, err := plugin.UseIdentity(id, *tenant)
+			if err != nil {
+				return fmt.Errorf("config: %w", err)
+			}
+			fmt.Printf("default identity for this machine: %s (%s)\ndirectory: %s\n", id.Username, id.Name, cfg.Directory)
+			fmt.Println("new sessions and commands act as it unless they pin --session or --project")
+			stillPinned(plugin.EnvFromProcess(), id)
+		}
+		if plugin.ProfileEnv(env.Profile, "STATEFS_KEY_FILE") != "" {
+			fmt.Println("note: STATEFS_KEY_FILE is set in this shell and still overrides pins")
+		}
+
+		return nil
+	case "remove", "rm", "delete":
+		var positional []string
+		for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			positional, args = append(positional, args[0]), args[1:]
+		}
+		fs := flag.NewFlagSet("identity remove", flag.ContinueOnError)
+		force := fs.Bool("force", false, "with --yes, skip typing the identity name")
+		yes := fs.Bool("yes", false, "with --force, skip typing the identity name")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if len(positional) != 1 {
+			return errors.New("identity remove needs one name or path (parley identity list)")
+		}
+		id, err := plugin.ResolveIdentity(positional[0])
+		if err != nil {
+			return err
+		}
+		if err := plugin.ConfirmIdentityRemoval(id, *force, *yes, os.Stdin, os.Stderr); err != nil {
+			return err
+		}
+		if err := plugin.RemoveIdentity(id); err != nil {
+			return err
+		}
+		fmt.Printf("removed local identity %s (%s)\n", id.Username, id.Path)
+		return nil
+	default:
+		return fmt.Errorf("identity: unknown subcommand %q (list, use, remove)", sub)
+	}
+}
+
+// stillPinned says, after `identity use` changed the profile's default to
+// id, when a pin here still makes this session and its commands act as
+// another identity: the default is not what they will use.
+func stillPinned(env plugin.Env, id plugin.LocalIdentity) {
+	acting, by := plugin.ActingEnvBy(env)
+	if by == "" || acting.IdentityPath == id.Path {
+		return
+	}
+
+	fmt.Printf("note: %s still makes this session act as %s here\n", by, plugin.IdentityName(acting))
+}
+
+func cmdDaemon(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+	session := fs.String("session", "", "client session id")
+	transcript := fs.String("transcript", "", "transcript jsonl path")
+	cwd := fs.String("cwd", "", "session working directory")
+	idle := fs.Duration("idle", 4*time.Hour, "exit after this long without session.end")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if *session == "" {
+		return errors.New("--session is required")
+	}
+
+	return plugin.RunDaemon(ctx, plugin.EnvFromProcess(), plugin.DaemonOptions{SessionID: *session, TranscriptPath: *transcript, CWD: *cwd, IdleTimeout: *idle})
+}
+
+func cmdReplay(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
+	from := fs.Int64("from", 0, "first position")
+	asJSON := fs.Bool("json", false, "print rows as JSON lines")
+	diff := fs.String("diff", "", "transcript to compare against")
+	var positional []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		positional = append(positional, a)
+	}
+
+	if err := fs.Parse(args[len(positional):]); err != nil {
+		return err
+	}
+
+	if len(positional) != 1 {
+		return errors.New("replay needs one namespace id or display name")
+	}
+
+	return plugin.Replay(ctx, actingEnv(), positional[0], *from, *asJSON, *diff, os.Stdout)
+}
+
+func cmdCleanup(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("cleanup-conformance", flag.ContinueOnError)
+	env := actingEnv()
+	directory := fs.String("directory", env.Directory, "directory base URL")
+	dry := fs.Bool("dry-run", false, "list only")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	return plugin.CleanupConformance(ctx, env, strings.TrimRight(*directory, "/"), *dry, os.Stdout)
+}
+
+func cmdFind(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("find", flag.ContinueOnError)
+	limit := fs.Int("limit", 100, "max results")
+	heads := fs.Bool("heads", false, "also read each conversation's head (slower: a member read per row)")
+	var pairs []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		pairs = append(pairs, a)
+	}
+
+	if err := fs.Parse(args[len(pairs):]); err != nil {
+		return err
+	}
+
+	return plugin.Find(ctx, actingEnv(), pairs, *limit, *heads, os.Stdout)
+}
+
+func cmdSessions(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	limit := fs.Int("limit", 20, "max sessions")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	return plugin.Sessions(ctx, actingEnv(), plugin.ClaudeDir(), *limit, os.Stdout)
+}
+
+func cmdConversation(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("conversation needs a subcommand: create | list | join | leave | subscriptions | post | read | grant")
+	}
+
+	sub, rest := args[0], args[1:]
+	var positional []string
+	for _, a := range rest {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		positional = append(positional, a)
+	}
+
+	flags := rest[len(positional):]
+	name := ""
+	if len(positional) > 0 {
+		name = positional[0]
+	}
+
+	fs := flag.NewFlagSet("conversation "+sub, flag.ContinueOnError)
+	description := fs.String("description", "", "one line")
+	tags := fs.String("tags", "", "comma-separated")
+	tag := fs.String("tag", "", "filter by one tag")
+	q := fs.String("q", "", "substring of name or description")
+	mode := fs.String("mode", "full", "full | digest")
+	pick := fs.String("pick", "all", "digest pick: all | first | <persona>")
+	text := fs.String("text", "", "post body")
+	textFile := fs.String("text-file", "", "read the post body from a file (or - for stdin); use this for multi-line markdown, which the shell cannot quote safely")
+	kind := fs.String("kind", "comment", "exchange: question | answer | comment | report | status | artifact; work: request | claim | move | close; objectives: objective | assessment")
+	outcome := fs.String("outcome", "", "close: resolved | handed_over | dropped")
+	subject := fs.String("subject", "", "claim with no --reply-to: what you are working on (a path, branch or PR); a second claim on it is told who holds it")
+	goal := fs.String("goal", "", "objective: the goal")
+	doneWhen := fs.String("done-when", "", "objective: done when")
+	owner := fs.String("owner", "", "objective: who owns it")
+	state := fs.String("state", "", "objective: active | retired")
+	amends := fs.String("amends", "", "objective: event id this amends")
+	objective := fs.String("objective", "", "assessment, or a request/claim linking to one: objective event id")
+	claim := fs.String("claim", "", "assessment: the claim")
+	evidence := fs.String("evidence", "", "assessment, or a move: the evidence")
+	shippedIn := fs.String("shipped-in", "", "close with outcome resolved: the merge, release or deploy it shipped in (a URL, sha or tag)")
+	decide := fs.String("decide", "", "request or question: who must decide it, an identity or a handle as --to takes (ana@example.com, reviewer)")
+	partOf := fs.String("part-of", "", "objective: the event id of the objective it belongs to")
+	var labels stringList
+	fs.Var(&labels, "label", "request or objective: a key=value label, such as project=studio; repeatable")
+	project := fs.String("project", "", "optional. The channel you post in is the board; this was the project id")
+	stage := fs.String("stage", "", "request or claim: the key of the board stage it starts at (e.g. build); move: the key it moves to")
+	mark := fs.String("mark", "", "assessment: verified | reported | attested")
+	evidenceKind := fs.String("evidence-kind", "", "assessment: measured | read at file:line | reported")
+	notChecked := fs.String("not-checked", "", "assessment: what was not checked")
+	whoSaid := fs.String("who-said", "", "assessment: who said it")
+	whoMay := fs.String("who-may", "", "assessment: who may act")
+	judge := fs.String("judge", "", "assessment: who judged")
+	refusedWho := fs.String("refused-who", "", "assessment: who was refused, optional")
+	refusedBy := fs.String("refused-by", "", "assessment: who refused, optional")
+	to := fs.String("to", "", "identity, or everyone for every subscriber")
+	replyTo := fs.String("reply-to", "", "event id this answers")
+	from := fs.Int64("from", -1, "first position (default: the subscription cursor)")
+	peek := fs.Bool("peek", false, "do not advance the cursor")
+	wait := fs.Duration("wait", 0, "block up to this long for at least one new row, e.g. 90s (poll every 2 s)")
+	waitSecs := fs.Int("wait-seconds", 0, "same as --wait, in seconds")
+	user := fs.String("user", "", "member username to grant")
+	access := fs.String("access", "read", "read | write | read,write")
+	as := fs.String("as", "", "join: the handle to speak under in this conversation (distinguishes sessions that share one identity)")
+	identity := fs.String("identity", "", "identity file to act as, or a name under ~/.statefs/identities (default: the session or project pin, else the configured identity)")
+	if err := fs.Parse(flags); err != nil {
+		return err
+	}
+
+	// Every subcommand acts as --identity when given, else as the pinned
+	// identity, else as the profile's own (acting.go).
+	env, err := actingEnvAs(*identity)
+	if err != nil {
+		return err
+	}
+
+	split := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+
+		return strings.Split(s, ",")
+	}
+	switch sub {
+	case "create":
+		if name == "" {
+			return errors.New("create needs a name")
+		}
+
+		return plugin.CreateShared(ctx, env, name, *description, split(*tags), os.Stdout)
+	case "list":
+		return plugin.ListShared(ctx, env, *tag, *q, os.Stdout)
+	case "join":
+		return plugin.Join(ctx, env, name, *mode, *pick, *as, os.Stdout)
+	case "leave":
+		return plugin.Leave(env, name, os.Stdout)
+	case "subscriptions":
+		return plugin.ShowSubscriptions(ctx, env, os.Stdout)
+	case "post":
+		k := strings.TrimPrefix(*kind, "post.")
+		body, err := postBody(*text, *textFile)
+		if err != nil && k != "objective" && k != "assessment" {
+			return err
+		}
+		if err != nil {
+			body = ""
+		}
+
+		env.Reindex = stderrReindex()
+		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
+			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
+			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
+			plugin.WithRefused(*refusedWho, *refusedBy))
+	case "read":
+		if *wait == 0 && *waitSecs > 0 {
+			*wait = time.Duration(*waitSecs) * time.Second
+		}
+
+		return plugin.Read(ctx, env, name, *from, *peek, *wait, os.Stdout)
+	case "grant":
+		if *user == "" {
+			return errors.New("grant needs --user")
+		}
+
+		return plugin.GrantAccess(ctx, env, name, *user, *access, os.Stdout)
+	}
+
+	return fmt.Errorf("unknown conversation subcommand %q", sub)
+}
+
+// cmdRecord: parley record off|on|status. Switches recording for this
+// session only; the listener and presence are untouched.
+func cmdRecord(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: parley record off|on|status")
+	}
+
+	env := plugin.EnvFromProcess()
+	switch args[0] {
+	case "status":
+		r, err := plugin.SessionRecording(env)
+		if err != nil {
+			return err
+		}
+
+		if r.Recording() {
+			fmt.Println("recording on")
+			return nil
+		}
+
+		fmt.Printf("recording off since %s\n", time.UnixMilli(r.OffSinceMs).Format(time.RFC3339))
+		return nil
+	case "off", "on":
+		on := args[0] == "on"
+		changed, err := plugin.SetRecording(env, on, time.Now())
+		if err != nil {
+			return err
+		}
+
+		switch {
+		case !changed:
+			fmt.Printf("recording was already %s for this session\n", args[0])
+		case on:
+			fmt.Println("recording on for this session. What happened while it was off stays unrecorded.")
+		default:
+			fmt.Println("recording off for this session: nothing it does is recorded until `parley record on`. What was recorded before stays. The listener is unchanged (`parley disarm` stops it).")
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("parley record: %q is not off, on or status", args[0])
+	}
+}
+
+func cmdArm(args []string) error {
+	// The pinned identity: arm joins the channels granted to the identity
+	// this session acts as, as the session start's hook does.
+	env := actingEnv()
+	for _, a := range args {
+		if a != "--status" {
+			return fmt.Errorf("parley arm: unknown argument %q", a)
+		}
+	}
+
+	if len(args) > 0 {
+		state, waiting, elsewhere, err := plugin.ArmStatus(env)
+		if err != nil {
+			return err
+		}
+
+		wait := "no"
+		switch {
+		case elsewhere != nil:
+			wait = "elsewhere"
+		case waiting:
+			wait = "yes"
+		}
+
+		hook := "no"
+		if plugin.RewakeShell(env) {
+			hook = "yes"
+		}
+
+		fmt.Printf("%s\nwaiting %s\nhook %s\n", state, wait, hook)
+		if elsewhere != nil {
+			fmt.Printf("the wait serves another agent process on this session, %s: a post wakes it, not this one. Close one of the two, or run `parley wait --take-over` here\n", elsewhere)
+		}
+
+		return nil
+	}
+
+	if err := plugin.Arm(env); err != nil {
+		return err
+	}
+
+	_ = plugin.InstallHostSkills()
+	fmt.Fprintln(os.Stdout, "armed")
+	jctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	plugin.JoinGranted(jctx, env, os.Stdout)
+	cancel()
+	if plugin.RewakeShell(env) {
+		fmt.Fprintln(os.Stdout, rewakeArmedLine)
+		return nil
+	}
+
+	fmt.Fprintln(os.Stdout, armedLine(plugin.OnClaude()))
+	return nil
+}
+
+// rewakeArmedLine is what `parley arm` says in a Claude Code session whose
+// host runs parley's rewake hook: there is nothing to start.
+const rewakeArmedLine = "parley's hook listens for this session: end your turn, and a post wakes you. Do not start `parley wait`."
+
+// armedLine is what `parley arm` tells the agent to start. Claude Code
+// stops a background task at 2 hours, so a Claude wait ends before that.
+func armedLine(claude bool) string {
+	if claude {
+		return "run `parley wait -timeout " + plugin.ClaudeWaitTimeout + "` in the background with Bash timeout " + plugin.ClaudeBashTimeout + "; its exit is the wake, and it ends before Claude Code's 2 hour cap so you can re-arm it"
+	}
+	return "run `parley wait -timeout 0` in the background; its exit is the wake"
+}
+
+func cmdDisarm() error {
+	env := plugin.EnvFromProcess()
+	if err := plugin.Disarm(env); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stdout, "disarmed")
+	return nil
+}
+
+// cmdWait: parley wait [name...] [--timeout 60m]. Meant to run as a
+// background task, whose exit is what wakes an idle agent.
+func cmdWait(ctx context.Context, args []string) error {
+	var names []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		names, args = append(names, args[0]), args[1:]
+	}
+
+	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	timeout := fs.Duration("timeout", plugin.WaitLifetime, "exit after this long asking to be re-armed (0: until a post or a failure)")
+	onUnreach := fs.String("on-unreachable", "wait", "when the directory cannot be reached: wait (ride out DNS/dial) or exit")
+	takeOver := fs.Bool("take-over", false, "replace this session's wait even when it serves another live agent process")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch *onUnreach {
+	case "wait":
+		plugin.WaitExitOnUnreachable = false
+	case "exit":
+		plugin.WaitExitOnUnreachable = true
+	default:
+		return fmt.Errorf("parley wait: --on-unreachable must be wait or exit")
+	}
+
+	plugin.WaitTakeOver = *takeOver
+	names = append(names, fs.Args()...)
+	// The session's pinned identity (identity use --session/--project,
+	// PARLEY_IDENTITY): the wait records it, and whichever process polls
+	// reads for this session as it.
+	return plugin.Wait(ctx, actingEnv(), names, *timeout, os.Stdout)
+}
+
+// cmdWork: parley work [name...] [--all].
+func cmdWork(ctx context.Context, args []string) error {
+	var names []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		names, args = append(names, args[0]), args[1:]
+	}
+
+	fs := flag.NewFlagSet("work", flag.ContinueOnError)
+	all := fs.Bool("all", false, "include closed work")
+	stage := fs.String("stage", "", "only work at this stage key")
+	objective := fs.String("objective", "", "only work pointing at this objective's event id; none: work pointing at no objective")
+	label := fs.String("label", "", "only work carrying this key=value label, such as project=studio")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env := actingEnv()
+	env.Reindex = stderrReindex()
+	return plugin.ListWork(ctx, env, append(names, fs.Args()...), plugin.WorkFilter{All: *all, Stage: *stage, Objective: *objective, Label: *label}, os.Stdout)
+}
+
+// stderrReindex says on stderr when a command rebuilds a channel's work
+// from its posts (plugin/reindex.go). Never stdout: scripts parse it. On a
+// terminal a post counter updates in place; off one, only the start and
+// done lines are written.
+func stderrReindex() plugin.ReindexReporter {
+	return plugin.ReindexPrinter(os.Stderr, term.IsTerminal(os.Stderr.Fd()))
+}
+
+func cmdTUI() error {
+	return tui.Run(actingEnv(), tuiAccount(plugin.EnvFromProcess))
+}
+
+// errConsoleGone answers `parley console`, which served a local browser
+// viewer; `parley tui` took its place.
+var errConsoleGone = errors.New("parley console was removed: run `parley tui` in this terminal")
+
+func cmdInstallPath(args []string) error {
+	fs := flag.NewFlagSet("install-path", flag.ContinueOnError)
+	dir := fs.String("dir", "", "target directory (default: the first user-writable directory on PATH)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env := plugin.EnvFromProcess()
+	link, err := plugin.InstallPath(env, *dir)
+	if err != nil {
+		if errors.Is(err, plugin.ErrNoPathDir) {
+			fmt.Println("no directory on your PATH is writable by you; candidates would be ~/.local/bin or ~/bin once added to PATH,")
+			fmt.Println("or add the product's own directory:  export PATH=\"$HOME/.statefs-ai/bin:$PATH\"")
+		}
+
+		return err
+	}
+
+	fmt.Printf("linked %s -> %s\n", link, env.Self)
+	if p, ok := plugin.OnPath(); !ok || p != link {
+		fmt.Println("note: open a new shell (or rehash) for the command to resolve")
+	}
+
+	return nil
+}
+
+func cmdDescribe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("describe", flag.ContinueOnError)
+	title := fs.String("title", "", "short title")
+	description := fs.String("description", "", "one line")
+	tags := fs.String("tags", "", "comma-separated")
+	var positional []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		positional = append(positional, a)
+	}
+
+	if err := fs.Parse(args[len(positional):]); err != nil {
+		return err
+	}
+
+	target := ""
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+
+	var tg []string
+	if *tags != "" {
+		tg = strings.Split(*tags, ",")
+	}
+
+	// The conversation recording now is written by the transcript daemon,
+	// which acts as the profile's own identity, not a pin: describing it
+	// acts as that identity too. A named conversation follows the pins.
+	env := actingEnv()
+	if target == "" {
+		env = plugin.EnvFromProcess()
+	}
+
+	return plugin.Describe(ctx, env, target, *title, *description, tg, os.Stdout)
+}
+
+// cmdClassify backfills the namespace class on everything this identity
+// owns (pkg/plugin/classify.go).
+func cmdClassify(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("classify", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "show what would change and change nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if fs.NArg() > 0 {
+		return errors.New("classify takes no arguments; it acts on every namespace this identity owns")
+	}
+
+	return plugin.Classify(ctx, actingEnv(), *dryRun, os.Stdout)
+}
+
+func cmdDelete(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
+	identity := fs.String("identity", "", "identity file that owns the conversation, or a name under ~/.statefs/identities (default: the session or project pin, else the configured identity)")
+	var positional []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		positional = append(positional, a)
+	}
+
+	if err := fs.Parse(args[len(positional):]); err != nil {
+		return err
+	}
+
+	if len(positional) != 1 {
+		return errors.New("delete needs one conversation name or id")
+	}
+
+	env, err := actingEnvAs(*identity)
+	if err != nil {
+		return err
+	}
+
+	return plugin.DeleteConversation(ctx, env, positional[0], os.Stdout)
+}
+
+// cmdConfig shows where parley is enrolled, and where each value comes
+// from; --directory and --statefs-ai set them in the per-user config
+// ("" clears the override).
+// The environment (STATEFS_DIRECTORY, STATEFS_AI_APP) still wins. --gate
+// adds a delivery gate and --no-gates clears them: none is the default.
+func cmdConfig(args []string) error {
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	dir := fs.String("directory", "", "directory URL (\"\" clears the override)")
+	ai := fs.String("statefs-ai", "", "statefs.ai API URL, which turns statefs.ai on (\"\" turns it off)")
+	var gates stringList
+	fs.Var(&gates, "gate", "add a delivery gate: NAME=COMMAND (the post as JSON on stdin, {\"verdict\":...} on stdout); repeatable")
+	noGates := fs.Bool("no-gates", false, "remove every delivery gate")
+	gateTimeout := fs.Int("gate-timeout-ms", 0, "how long one gate may take for one post (default 10000); applies to every gate")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg := plugin.LoadConfig()
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		set = true
+		switch f.Name {
+		case "directory":
+			cfg.Directory = strings.TrimRight(*dir, "/")
+		case "statefs-ai":
+			cfg.StatefsAI = strings.TrimRight(*ai, "/")
+		}
+	})
+
+	// Clearing comes first whatever the order on the command line, so
+	// `--no-gates --gate x=y` means what it looks like: replace them.
+	if *noGates {
+		cfg.Gates = nil
+	}
+
+	if *gateTimeout > 0 {
+		for i := range cfg.Gates {
+			cfg.Gates[i].TimeoutMs = *gateTimeout
+		}
+	}
+
+	for _, g := range gates {
+		name, command, ok := strings.Cut(g, "=")
+		name, command = strings.TrimSpace(name), strings.TrimSpace(command)
+		if !ok || name == "" || command == "" {
+			return errors.New("a gate is NAME=COMMAND, for example: --gate 'intent=claude -p --model haiku \"...\"'")
+		}
+
+		cfg.Gates = append(cfg.Gates, plugin.Gate{Name: name, Command: command, TimeoutMs: *gateTimeout})
+	}
+
+	if set {
+		if err := plugin.SaveConfig(cfg); err != nil {
+			return err
+		}
+	}
+
+	env := plugin.EnvFromProcess()
+	printProfileLines(env)
+	fmt.Printf("config:     %s\n", plugin.ConfigPath())
+	fmt.Printf("directory:  %s  (%s)\n", env.Directory, source(env, "STATEFS_DIRECTORY", cfg.Directory))
+	if plugin.UsesOIDC(env) {
+		fmt.Printf("auth:       oidc  (from profile %s)\n", env.Profile.Name)
+		fmt.Printf("signed in:  %s\n", signInLine(env))
+	} else {
+		fmt.Printf("identity:   %s  (%s)\n", env.IdentityPath, source(env, "STATEFS_KEY_FILE", cfg.Identity))
+	}
+	fmt.Printf("tenant:     %s  (%s)\n", orNone(env.Tenant), source(env, "STATEFS_TENANT", cfg.Tenant))
+	fmt.Printf("data dir:   %s  (%s)\n", env.DataDir, source(env, "STATEFS_AI_DATA", ""))
+	fmt.Printf("statefs.ai: %s  (%s)\n", plugin.OffIfEmpty(env.StatefsAI), source(env, "STATEFS_AI_APP", cfg.StatefsAI))
+	switch len(cfg.Gates) {
+	case 0:
+		fmt.Println("gates:      none (every post is judged by the free rules only)")
+	default:
+		for _, g := range cfg.Gates {
+			fmt.Printf("gate:       %s: %s\n", g.Name, g.Command)
+		}
+	}
+
+	if set {
+		fmt.Println("running sessions keep the old values until they restart")
+	}
+
+	return nil
+}
+
+// stringList collects a flag given more than once.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+// source says where a setting came from: the environment, the config (a
+// named profile's profile.json), or the built-in default. An environment
+// variable a named profile ignores is not a source.
+func source(env plugin.Env, envVar, configured string) string {
+	from := "config"
+	if env.Profile.Named() {
+		from = "profile " + env.Profile.Name
+	}
+
+	switch {
+	case plugin.ProfileEnv(env.Profile, envVar) != "":
+		return "from " + envVar
+	case configured != "":
+		return "from " + from
+	case env.Profile.Named():
+		return "profile default"
+	}
+
+	return "default"
+}
+
+// printProfileLines is the profile part of `status` and `config`: which
+// profile, why, its fence, and what it ignored.
+func printProfileLines(env plugin.Env) {
+	p := env.Profile
+	fmt.Printf("profile:    %s  (%s)\n", p.Label(), sourceOf(p))
+	if env.Refused != nil {
+		fmt.Printf("refused:    %v (nothing is sent)\n", env.Refused)
+	}
+
+	if !p.Named() {
+		return
+	}
+
+	fmt.Printf("network:    %s\n", p.Policy())
+	if ignored := plugin.IgnoredEnv(p); len(ignored) > 0 {
+		fmt.Printf("ignored:    %s from the environment\n", strings.Join(ignored, ", "))
+	}
+}
+
+// cmdStatusLine prints one line for a CLI status line: who this session is,
+// its handle and its identity. Claude, Cursor, Grok, and Antigravity each
+// run it and pass the session id on stdin. `--channels` prints the
+// per-conversation counts it used to. Local files only, so it is cheap
+// enough to be redrawn constantly.
+func cmdStatusLine(args []string) error {
+	// Where parley is off (pkg/scope) the status line is empty: a session
+	// parley does not record has nothing of parley's to show.
+	if cwd, _ := os.Getwd(); !plugin.ScopeAt(cwd).On {
+		return nil
+	}
+
+	env := plugin.EnvFromProcess()
+
+	for _, a := range args {
+		switch a {
+		case "--channels":
+			return plugin.StatusLineChannels(env, os.Stdout)
+		default:
+			return fmt.Errorf("statusline: unknown argument %q (the only flag is --channels)", a)
+		}
+	}
+
+	// Claude Code names the session on stdin, not in the environment: a
+	// derived session is this statusline process's own, not Claude's.
+	if plugin.HostSessionFromEnv() == "" {
+		if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
+			env = plugin.ForSession(env, plugin.SessionFromStatusInput(os.Stdin, 300*time.Millisecond))
+		}
+	}
+
+	// The identity the line names is the one this session posts as: its
+	// pins, read for the session the line is drawn for (local files only).
+	cwd, _ := os.Getwd()
+	return plugin.StatusLineWho(env.ResolveActing(env.Session, cwd), os.Stdout)
+}
+
+func cmdStatus(ctx context.Context) error {
+	env := plugin.EnvFromProcess()
+	acting, pinnedBy := plugin.ActingEnvBy(env)
+	printProfileLines(env)
+	fmt.Printf("parley:     %s\n", scopeStatusLine(mustGetwd()))
+	fmt.Printf("config:     %s\n", plugin.ConfigPath())
+	fmt.Printf("directory:  %s\n", orNone(acting.Directory))
+	fmt.Printf("statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
+	statusIdentity(ctx, acting)
+	if pinnedBy != "" {
+		fmt.Printf("pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
+	}
+
+	fmt.Printf("data dir:   %s\n", env.DataDir)
+	fmt.Printf("thinking:   %v\n", env.Thinking)
+	fmt.Printf("session:    %s\n", plugin.SessionLine(env))
+	statusUpgrade(ctx, env)
+	live := map[string]bool{}
+	if locks, err := filepath.Glob(filepath.Join(env.DataDir, "daemon-*.lock")); err == nil {
+		for _, lf := range locks {
+			sid := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(lf), "daemon-"), ".lock")
+			if plugin.DaemonRunning(env, sid) {
+				live[plugin.SessionTag(sid)] = true
+			}
+		}
+	}
+
+	if waits := plugin.WaitReports(env); len(waits) > 0 {
+		fmt.Println("background waits (parley wait), newest first:")
+		shown := 0
+		for _, w := range waits {
+			if shown >= 5 {
+				break
+			}
+
+			state := "not running"
+			if w.Running {
+				state = "running"
+			}
+
+			last := "never reached the directory"
+			if w.State.UnreachableSinceMs > 0 {
+				last = "armed but offline, unreachable " + time.Since(time.UnixMilli(w.State.UnreachableSinceMs)).Round(time.Second).String()
+			} else if w.State.LastOkMs > 0 {
+				last = "last ok " + time.Since(time.UnixMilli(w.State.LastOkMs)).Round(time.Second).String() + " ago"
+			}
+
+			if w.Poller {
+				fmt.Printf("  identity %s  %s, %s", w.Session, state, last)
+				if len(w.State.Reconnecting) > 0 {
+					fmt.Printf(", reconnecting %s", strings.Join(w.State.Reconnecting, ", "))
+				}
+				if len(w.Attached) > 0 {
+					names := make([]string, len(w.Attached))
+					for i, sid := range w.Attached {
+						names[i] = plugin.WaitSeatName(env, sid)
+					}
+					fmt.Printf(", sessions %s", strings.Join(names, ", "))
+				}
+
+				fmt.Println()
+				shown++
+				continue
+			}
+
+			fmt.Printf("  session %s  %s, %s", plugin.WaitSeatName(env, w.Session), state, last)
+			for name, pos := range w.State.Positions {
+				fmt.Printf(", %s at %d", name, pos)
+			}
+
+			for name, why := range w.State.Unreadable {
+				fmt.Printf("\n    cannot read %s: %s", name, why)
+			}
+
+			if w.State.LastError != "" && len(w.State.Unreadable) == 0 {
+				fmt.Printf("\n    last error: %s", w.State.LastError)
+			}
+
+			fmt.Println()
+			shown++
+		}
+	}
+
+	all := plugin.NamesByTime(env)
+	fmt.Printf("conversations recorded from this machine: %d (most recently active first, last 10; `parley find agent=<me> --heads` for all)\n", len(all))
+	for i, n := range all {
+		if i >= 10 {
+			break
+		}
+
+		mark := ""
+		if tag := n.Name[strings.LastIndex(n.Name, "#")+1:]; live[tag] {
+			mark = "  <- recording now"
+		}
+
+		fmt.Printf("  %s  %-58s %s%s\n", n.At.Local().Format("Jan 02 15:04"), n.Name, n.ID, mark)
+	}
+
+	return nil
+}
+
+// statusIdentity is status's identity lines: the key file and whether it
+// exchanges, or for an oidc profile the sign-in and whether it exchanges.
+func statusIdentity(ctx context.Context, env plugin.Env) {
+	if plugin.UsesOIDC(env) {
+		fmt.Printf("auth:       oidc\nsigned in:  %s\n", signInLine(env))
+		if cl, err := plugin.LearnSeat(ctx, env); err == nil {
+			fmt.Printf("enrolled:   %s (token exchange ok)\n", cl.Sub)
+		} else {
+			fmt.Printf("enrolled:   unverified (exchange failed: %v)\n", err)
+		}
+		return
+	}
+
+	fmt.Printf("identity:   %s\n", env.IdentityPath)
+	if err := plugin.IdentityFits(env); err != nil {
+		fmt.Printf("enrolled:   refused (%v)\n", err)
+		return
+	}
+
+	st, err := enroll.VerifyWith(ctx, env.HTTPClient(30*time.Second), env.Directory, env.IdentityPath, env.Tenant)
+	if err != nil {
+		fmt.Printf("enrolled:   unverified (verification failed: %v)\n", err)
+		return
+	}
+
+	fmt.Printf("enrolled:   %s (token exchange ok)\n", st.Username)
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+
+	return s
+}
+
+func cmdFakeDir(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("fakedir", flag.ContinueOnError)
+	listen := fs.String("listen", "127.0.0.1:8477", "address to serve on")
+	username := fs.String("username", "laptop-agent", "identity to mint an enrollment URL for")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	dir := enroll.NewFakeDirectory()
+	dir.Server.Close() // re-bind on the requested address
+	srv := &http.Server{Addr: *listen, Handler: dir.Server.Config.Handler, ReadHeaderTimeout: 5 * time.Second}
+	dir.Server.URL = "http://" + *listen
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	fmt.Printf("fake directory on http://%s\nenroll url: %s\n", *listen, enroll.Request{Directory: "http://" + *listen, Token: dir.MintToken(*username, time.Hour)}.String())
+	err := srv.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+
+	return err
+}
+
+// splitCaps turns the --caps flag into a list; empty means "what the token grants".
+func splitCaps(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+
+	return strings.Split(s, ",")
+}
+
+// postBody resolves the post text: --text, or --text-file (- is stdin).
+// A file spares the caller shell quoting, which a Bash tool refuses for
+// multi-line markdown (a newline before a # can hide arguments).
+func postBody(text, file string) (string, error) {
+	if file == "" {
+		if text == "" {
+			return "", errors.New("post needs --text or --text-file (- for stdin)")
+		}
+
+		return text, nil
+	}
+
+	if text != "" {
+		return "", errors.New("post takes --text or --text-file, not both")
+	}
+
+	var (
+		b   []byte
+		err error
+	)
+	if file == "-" {
+		b, err = io.ReadAll(os.Stdin)
+	} else {
+		b, err = os.ReadFile(file)
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("post: read body: %w", err)
+	}
+
+	if len(b) == 0 {
+		return "", errors.New("post: the body is empty")
+	}
+
+	return string(b), nil
+}
+
+// errMCPGone answers `parley mcp`, which served the conversation commands
+// as MCP tools until every host moved to the parley skill (2026-12-04). A
+// host config an older setup wrote still starts it; the message, in that
+// host's MCP log, says how to drop the entry.
+var errMCPGone = errors.New("parley mcp was removed: agents use the parley CLI through the parley skill. Run `parley setup` to drop this MCP server entry from the host's config")
+
+// cmdLabels lists the scope labels in use, the vocabulary a search filters on.
+func cmdLabels(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("labels", flag.ContinueOnError)
+	limit := fs.Int("limit", 500, "how many conversations to aggregate over")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	return plugin.Labels(ctx, actingEnv(), *limit, os.Stdout)
+}
+
+func anyVersion(v string) string {
+	if v == "" {
+		return "any version"
+	}
+
+	return v
+}
+
+// cmdVersion prints the build version and, from the directory, the statefs
+// release and the version floors both ways; --check asks GitHub for the
+// newest release now and says whether this one is behind. Only "parley X"
+// goes to stdout: the plugin wrapper reads the installed version with
+// `parley version 2>/dev/null | awk '{print $2}'`, and a second stdout line
+// made it rebuild on every call (and older plugin roots downgrade the binary).
+//
+// That same wrapper runs `parley version` from inside hooks, so without
+// --check this command never waits on the network: the upgrade notice comes
+// from the cache, and a stale cache is refreshed by a detached process.
+func cmdVersion(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	check := fs.Bool("check", false, "ask for the newest release and compare")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env := plugin.EnvFromProcess()
+	cur := strings.TrimSpace(version)
+	fmt.Printf("parley %s\n", cur)
+	if s, ok := plugin.CheckServer(ctx, env, *check); ok {
+		switch {
+		case s.Missing:
+			fmt.Fprintln(os.Stderr, "statefs: version not published (a server older than the version route)")
+		default:
+			fmt.Fprintf(os.Stderr, "statefs %s (parley needs %s or newer; this statefs accepts parley %s or newer)\n",
+				strings.TrimPrefix(s.Version, "v"), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
+		}
+		for _, n := range plugin.FloorNotices(s, cur) {
+			fmt.Fprintln(os.Stderr, n)
+		}
+	}
+
+	if !*check {
+		if n := plugin.UpdateNotice(env, cur); n != "" {
+			fmt.Fprintln(os.Stderr, n)
+		}
+
+		// A wrapper probe asks for the version and nothing else.
+		if os.Getenv("PARLEY_WRAPPER_PROBE") == "" {
+			plugin.RefreshUpgradeInBackground(env)
+		}
+
+		return nil
+	}
+
+	latest, err := plugin.CheckLatest(ctx, env, true)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case latest == "":
+		fmt.Fprintln(os.Stderr, "could not reach the release list (offline, rate-limited, a network fence, or the repository is private and `gh` is not signed in)")
+	case plugin.UpgradeAvailable(cur, latest):
+		fmt.Fprintf(os.Stderr, "update available: %s. To upgrade, %s.\n", latest, plugin.UpgradeStep(plugin.InstallOf(env), latest))
+	default:
+		fmt.Fprintln(os.Stderr, "up to date")
+	}
+
+	return nil
+}
+
+// cmdUpgradeCheck is the detached refresh the SessionStart hook and `parley
+// version` start (`parley upgrade-check`); it is not meant to be run by hand.
+// It asks once, under a short timeout, writes the cache, and prints
+// nothing: a failure is simply no answer (pkg/plugin/update.go).
+func cmdUpgradeCheck(ctx context.Context) error {
+	env := plugin.EnvFromProcess()
+	if !plugin.UpgradeCheckOn(env) {
+		return nil
+	}
+
+	plugin.FetchUpgrade(ctx, env)
+	return nil
+}
+
+// cmdPresence is the detached ping a hook starts (`parley presence --session
+// S --state X`); it is not meant to be run by hand. Display only: a failure
+// is logged by backing the session's hooks off, never shown.
+func cmdPresence(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("presence", flag.ExitOnError)
+	session := fs.String("session", "", "session id")
+	state := fs.String("state", "", "presence state")
+	cwd := fs.String("cwd", "", "the session's working directory, for its acting identity")
+	_ = fs.Parse(args)
+	if *session == "" || *state == "" {
+		return nil
+	}
+	env := plugin.EnvFromProcess().ResolveActing(*session, *cwd)
+	env.Session = *session
+	_ = plugin.PresencePing(ctx, env, *state)
+	return nil
+}
+
+// reenrolled is the config after an enrollment: who this machine is
+// changes, and everything it has chosen is carried. It starts from the
+// current config rather than listing the fields to keep, because a
+// listed carry dropped each new field until someone noticed (gates, then
+// features, then features_off).
+func reenrolled(cur plugin.Config, directory, identity, tenant, statefsAI string) plugin.Config {
+	next := cur
+	next.Directory, next.Identity, next.Tenant, next.StatefsAI = directory, identity, tenant, statefsAI
+	return next
+}
+
+// statusUpgrade is `parley status`'s release line. A person ran the
+// command, so a stale cache is refreshed inline under a short timeout; a
+// failure says nothing.
+func statusUpgrade(ctx context.Context, env plugin.Env) {
+	plugin.RefreshUpgrade(ctx, env)
+	cur := strings.TrimSpace(version)
+	if n := plugin.UpdateNotice(env, cur); n != "" {
+		fmt.Printf("upgrade:    %s\n", n)
+	}
+}

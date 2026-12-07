@@ -1,0 +1,7 @@
+# The Claude API (official SDK).
+anthropic>=2.17,<3
+# The statefs client, with the keypair extra for an identity file.
+# Until statefs-client is published on PyPI, install it from a statefs checkout
+# first:  pip install "/path/to/statefs/clients/python[keypair]"
+# (the Docker build takes a wheel instead; see README.md).
+statefs-client[keypair]>=0.5

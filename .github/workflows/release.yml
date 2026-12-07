@@ -1,0 +1,78 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  # The tests gate everything below: a red run publishes nothing.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - run: GOFLAGS=-mod=vendor go vet ./...
+      - run: GOFLAGS=-mod=vendor go run ./internal/testcount -race ./...
+  # The release notes are the CHANGELOG section for this version: from its
+  # "## <version>" heading to the next "## " heading. A tag with no section
+  # fails here, before anything is published.
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: release notes from CHANGELOG.md
+        run: |
+          set -eu
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="$ver" '
+            /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no section for $ver"; exit 1; }
+          cat notes.md
+      # A draft: nobody sees it (releases/latest, the installers, the
+      # upgrade check) until the checksums job publishes it.
+      - run: gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" --draft --title "${GITHUB_REF_NAME}" --notes-file notes.md
+        env: { GH_TOKEN: '${{ github.token }}' }
+  build:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    strategy:
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: linux,  goarch: amd64 }
+          - { goos: linux,  goarch: arm64 }
+          - { goos: windows, goarch: amd64, ext: .exe }
+          - { goos: windows, goarch: arm64, ext: .exe }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - run: GOFLAGS=-mod=vendor CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -o parley_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} ./cmd/parley
+      - run: gh release upload "${GITHUB_REF_NAME}" parley_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} --clobber
+        env: { GH_TOKEN: '${{ github.token }}' }
+  # SHA256SUMS of every published binary, so a download can be checked
+  # (sha256sum -c SHA256SUMS). It hashes what the release holds, fetched
+  # back after every build has uploaded, and fails when a binary is
+  # missing. Only then is the draft published.
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - run: |
+          set -eu
+          mkdir assets && cd assets
+          gh release download "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" -p 'parley_*'
+          n=$(ls parley_* | wc -l)
+          [ "$n" -eq 6 ] || { echo "expected 6 binaries, found $n:"; ls; exit 1; }
+          sha256sum parley_* > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" SHA256SUMS --clobber
+          gh release edit "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" --draft=false
+        env: { GH_TOKEN: '${{ github.token }}' }

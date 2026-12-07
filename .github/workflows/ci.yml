@@ -1,0 +1,65 @@
+name: ci
+# Vets and race-tests every package (internal/testcount fails a package
+# whose listed tests did not all run), builds for Windows, and keeps the
+# coverage badge in badges/ current on main.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["badges/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GOFLAGS: -mod=vendor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - name: vet
+        run: go vet ./...
+      - name: test (race + coverage)
+        run: go run ./internal/testcount -race -covermode=atomic -coverprofile=coverage.out ./...
+      - name: coverage
+        id: cov
+        run: |
+          pct=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$3); print $3}')
+          echo "pct=$pct" >> "$GITHUB_OUTPUT"
+          echo "### Test coverage: ${pct}%" >> "$GITHUB_STEP_SUMMARY"
+      - name: windows builds
+        run: GOOS=windows go build ./...
+    outputs:
+      pct: ${{ steps.cov.outputs.pct }}
+
+  badge:
+    name: coverage badge (main only)
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: write badges/coverage.svg and commit it when it changed
+        env:
+          PCT: ${{ needs.test.outputs.pct }}
+        run: |
+          scripts/coverage-badge.sh "$PCT" badges/coverage.svg
+          if git diff --quiet -- badges/coverage.svg && git ls-files --error-unmatch badges/coverage.svg >/dev/null 2>&1; then echo "badge unchanged"; exit 0; fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add badges/coverage.svg
+          git commit -m "ci: coverage badge ${PCT}% [skip ci]"
+          # main may have moved during the run, or be protected; either way
+          # the badge waits for the next run rather than turning the job red.
+          git pull --rebase origin main && git push origin HEAD:main \
+            || echo "::warning::coverage badge not pushed (main moved or is protected)"
