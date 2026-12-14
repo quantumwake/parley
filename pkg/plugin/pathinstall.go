@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -145,10 +146,10 @@ var parleyProbe = probeParley
 
 // probeParley runs `path version` and accepts a first line on stdout that
 // starts "parley", a space and a version number. `version` is the command that
-// the wrapper scripts already use as a probe (with PARLEY_WRAPPER_PROBE=1 it
-// asks nobody over the network and starts nothing). `help` is not used: parley
-// writes it on stderr. A directory, a missing file, `true` and a script of
-// somebody else fail.
+// the wrapper scripts already use as a probe. It can ask the directory for its
+// version one time, so with a slow directory it can take about two seconds.
+// `help` is not used: parley writes it on stderr. A directory, a missing file,
+// `true` and a script of somebody else fail.
 func probeParley(path string) bool {
 	if path == "" {
 		return false
@@ -217,10 +218,33 @@ func InstallPath(env Env, dir string) (string, error) {
 // same folder, with the mode, and then a rename over the old file. A command
 // that starts during the write finds the old launcher or the new one, never
 // no file and never an empty script (an empty script ends with 0).
+//
+// A program that this process starts while the temporary file is open gets a
+// copy of the open file until its exec. Linux refuses to run a file that is
+// open for writing ("text file busy"), so the launcher could fail for that
+// moment. ForkLock keeps such a start out until the file is closed.
 func writeLauncherFile(path, text string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".parley-launcher-")
+	tmp, err := writeTempLauncher(filepath.Dir(path), text)
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+
+	if err != nil && tmp != "" {
+		_ = os.Remove(tmp)
+	}
+
+	return err
+}
+
+// writeTempLauncher writes text to a new executable file in dir and closes it.
+// It answers the name also with an error, so that the caller can remove it.
+func writeTempLauncher(dir, text string) (string, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	f, err := os.CreateTemp(dir, ".parley-launcher-")
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	tmp := f.Name()
@@ -237,15 +261,7 @@ func writeLauncherFile(path, text string) error {
 		err = cerr
 	}
 
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-
-	return err
+	return tmp, err
 }
 
 func unixLauncher(fallback string) string {
