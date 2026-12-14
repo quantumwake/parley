@@ -701,12 +701,13 @@ func TestApproveCheckARowThatWillNotDecode(t *testing.T) {
 		slk   string
 		exit  int
 	}{
-		"before the question":               {[]any{bad, qRow(nil), nil}, "1", 2},
-		"between the question and answer":   {[]any{qRow(nil), bad, nil}, "0", 2},
-		"after the answer":                  {[]any{qRow(nil), nil, bad}, "0", 2},
-		"a refusal with a bad row":          {[]any{qRow(nil), bad, "refused"}, "0", 1},
-		"no bad row":                        {[]any{qRow(nil), nil}, "0", 0},
-		"the position does not count a bad": {[]any{bad, qRow(nil), nil}, "0", 2},
+		"before the question":                          {[]any{bad, qRow(nil), nil}, "1", 0},
+		"two before the question":                      {[]any{bad, bad, qRow(nil), nil}, "2", 0},
+		"between the question and answer":              {[]any{qRow(nil), bad, nil}, "0", 2},
+		"after the answer":                             {[]any{qRow(nil), nil, bad}, "0", 2},
+		"a refusal with a bad row":                     {[]any{qRow(nil), bad, "refused"}, "0", 1},
+		"no bad row":                                   {[]any{qRow(nil), nil}, "0", 0},
+		"the gateway read the bad row as the question": {[]any{bad, qRow(nil), nil}, "0", 2},
 	} {
 		slk := slackAnswer("approved", "merge", c.slk)
 		items := make([]any, len(c.items))
@@ -792,4 +793,18 @@ func TestApproveCheckTheLineSaysWhenTheIdentityIsNotKnown(t *testing.T) {
 	if got := judgeApproval(rowsOf(qRow(nil), goodAnswer()), testQ, "merge", w); got.Exit != 2 || !strings.Contains(got.Line, "does not know which identity") {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// Production facts: a person account posts with the bare account name as
+// `_by`, the answer's `to` is the full session id, and the gateway's `_by`
+// has the organization in front.
+func TestApproveCheckProductionForms(t *testing.T) {
+	const acct = "acct-3b36f1ecf177"
+	q := qRow(func(e *event.Event) { e.By, e.Identity = acct, acct })
+	a := aRow(slackAnswer("approved", "merge", "0"), func(e *event.Event) { e.By = testGW2 })
+	w := who(Gateway{Name: testGW2})
+	w.Me = acct
+	wantExit(t, "bare account name, the gateway with the organization", judgeApproval(rowsOf(q, a), testQ, "merge", w), 0)
+	w.Me = "acct-other"
+	wantExit(t, "another account", judgeApproval(rowsOf(q, a), testQ, "merge", w), 2)
 }
