@@ -18,7 +18,8 @@ import (
 // -File, the launcher, cmd /c.
 
 // fakeSource is a program that answers as parley does: `version` prints one
-// line, `help` prints many lines (like the true one), anything else prints a
+// line on stdout, `help` prints many lines on stderr (like the true one),
+// anything else prints a
 // line and ends with the code in FAKE_EXIT.
 const fakeSource = `package main
 
@@ -35,7 +36,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "help" {
 		for i := 0; i < 40; i++ {
-			fmt.Println("parley 9.9.9 help line", i)
+			fmt.Fprintln(os.Stderr, "parley 9.9.9 help line", i)
 		}
 		return
 	}
@@ -178,14 +179,26 @@ func buildFakeGH(t *testing.T) string {
 	return bin
 }
 
-// closed is an environment in which nothing can be downloaded: the release
-// address is a closed port (PARLEY_RELEASE_BASE), and gh, when it is on the
-// PATH, is the fake that is not signed in.
-func closed(t *testing.T, home, data string, extra ...string) []string {
+// closedRun runs parley.ps1 with the network closed and returns its code and
+// output. The released script has no switch for an address (that would move
+// the program and its checksums together), so the test closes the way in from
+// outside: a function Invoke-WebRequest that fails stands in front of the
+// cmdlet (a script run with & sees the functions of its caller), and gh, when
+// it is on the PATH, is the fake that is not signed in. The script runs with
+// the same parameters as the others, from -Command in place of -File only for
+// this reason.
+func closedRun(t *testing.T, root, data string, withGH bool, extra ...string) (int, string) {
 	t.Helper()
-	gh := buildFakeGH(t)
-	env := winEnv(home, data, "PARLEY_RELEASE_BASE=http://127.0.0.1:1", "PATH="+gh+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return append(env, extra...)
+	env := winEnv(t.TempDir(), data, extra...)
+	if withGH {
+		env = append(env, "PATH="+buildFakeGH(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+
+	script := "function Invoke-WebRequest { throw 'the network is closed in this test' }; " +
+		"& '" + filepath.Join(root, "scripts", "parley.ps1") + "' approve check x; exit $LASTEXITCODE"
+	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd.Env = env
+	return codeOf(t, cmd)
 }
 
 // A program that cannot start, and no program at all, never end with 0; and
@@ -194,46 +207,33 @@ func closed(t *testing.T, home, data string, extra ...string) []string {
 // script ended with 1, which means "a true no" to `approve check`).
 func TestWindowsPowerShellWrapperNeverEndsWithZeroWithoutAProgram(t *testing.T) {
 	needWindows(t)
-	ps1 := func(root string) *exec.Cmd {
-		return exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "scripts", "parley.ps1"), "approve", "check", "x")
-	}
-
 	t.Run("cannot start", func(t *testing.T) {
 		root, data := pluginRoot(t, "")
-		junk := filepath.Join(data, "bin", "parley.exe")
-		_ = os.WriteFile(junk, []byte("this is not a program"), 0o755)
-		cmd := ps1(root)
-		cmd.Env = closed(t, t.TempDir(), data)
-		if code, out := codeOf(t, cmd); code != 4 {
+		_ = os.WriteFile(filepath.Join(data, "bin", "parley.exe"), []byte("this is not a program"), 0o755)
+		if code, out := closedRun(t, root, data, true); code != 4 {
 			t.Errorf("a program that cannot start: exit %d, want 4: %s", code, out)
 		}
 	})
 	t.Run("no program, gh not signed in", func(t *testing.T) {
 		root, data := pluginRoot(t, "")
 		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
-		cmd := ps1(root)
-		cmd.Env = closed(t, t.TempDir(), data)
-		if code, out := codeOf(t, cmd); code != 4 {
+		if code, out := closedRun(t, root, data, true); code != 4 {
 			t.Errorf("no program: exit %d, want 4: %s", code, out)
 		}
 	})
 	t.Run("no program, no gh", func(t *testing.T) {
 		root, data := pluginRoot(t, "")
 		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
-		cmd := ps1(root)
-		cmd.Env = winEnv(t.TempDir(), data, "PARLEY_RELEASE_BASE=http://127.0.0.1:1")
-		if code, out := codeOf(t, cmd); code != 4 {
+		if code, out := closedRun(t, root, data, false); code != 4 {
 			t.Errorf("no program, no gh: exit %d, want 4: %s", code, out)
 		}
 	})
 	t.Run("an older program, the way without gh", func(t *testing.T) {
-		// gh is not signed in and the address is closed, so the script runs
+		// gh is not signed in and the network is closed, so the script runs
 		// the installed older parley (the fake says 9.9.9) and passes its code.
 		root, data := pluginRoot(t, buildFake(t))
 		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
-		cmd := ps1(root)
-		cmd.Env = closed(t, t.TempDir(), data, "FAKE_EXIT=2")
-		if code, out := codeOf(t, cmd); code != 2 || !strings.Contains(out, "fake ran") {
+		if code, out := closedRun(t, root, data, true, "FAKE_EXIT=2"); code != 2 || !strings.Contains(out, "fake ran") {
 			t.Errorf("older program: exit %d, want 2: %s", code, out)
 		}
 	})
@@ -297,10 +297,19 @@ func TestWindowsLauncherGivesTheCodeThroughTheFallback(t *testing.T) {
 		t.Fatalf("the true parley said yes with no sign-in: %s", out)
 	}
 
+	// `version` can end only with 0 and "parley <number>" in the true program.
+	ver := exec.Command("cmd", "/c", writeLauncher(t, real), "version")
+	ver.Env = winEnv(home, t.TempDir())
+	if code, vout := codeOf(t, ver); code != 0 || !strings.HasPrefix(vout, "parley ") {
+		t.Errorf("true parley version through the launcher: exit %d: %s", code, vout)
+	}
+
 	via := exec.Command("cmd", "/c", writeLauncher(t, real), "approve", "check", "x", "--channel", "c")
 	via.Env = winEnv(home, t.TempDir())
-	if code, out2 := codeOf(t, via); code != want {
-		t.Errorf("true parley through the fallback: exit %d, want %d: %s", code, want, out2)
+	// "Not signed in" and "no parley found" are both 4, so the text decides:
+	// the output through the launcher must be the true program's own.
+	if code, out2 := codeOf(t, via); code != want || out2 != out || strings.Contains(out2, "cannot find parley") {
+		t.Errorf("true parley through the fallback: exit %d, want %d; output %q, direct %q", code, want, out2, out)
 	}
 }
 

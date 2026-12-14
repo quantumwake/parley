@@ -147,6 +147,15 @@ func TestApproveCheckNeverEndsInZeroByHelp(t *testing.T) {
 		}
 	}
 
+	// What the guide says about help, against the built program: these show
+	// the general help and end with 0 (a 0 that is not a yes); the others end
+	// with 2. Keep this and the guide the same.
+	for _, args := range [][]string{{"help", "approve"}, {"--help", "approve"}, {"-h", "approve"}} {
+		if code, out := runParley(t, bin, nil, args...); code != 0 {
+			t.Errorf("%q: exit %d, the guide says 0:\n%s", args, code, out)
+		}
+	}
+
 	// The same with the option on a profile flag in front.
 	if code, _ := runParley(t, bin, nil, "--profile", "x", "approve", "check", "01Q", "--help"); code == 0 {
 		t.Errorf("a profile flag in front gave exit 0")

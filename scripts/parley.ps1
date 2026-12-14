@@ -58,10 +58,7 @@ $Arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture 
 $Asset = "parley_windows_$Arch.exe"
 $New = "$Bin.new"
 $Sums = "$Bin.sums"
-# PARLEY_RELEASE_BASE (a test sets it to an address that does not answer)
-# replaces the public release address.
-$Base = if ($env:PARLEY_RELEASE_BASE) { $env:PARLEY_RELEASE_BASE } else { "https://github.com/quantumwake/parley/releases/download" }
-$Url = "$Base/v$Ver"
+$Url = "https://github.com/quantumwake/parley/releases/download/v$Ver"
 $Fetched = $false
 if (Get-Command gh -ErrorAction SilentlyContinue) {
   $r = Invoke-Native { gh auth status }

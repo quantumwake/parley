@@ -397,8 +397,11 @@ How parley checks:
 - A channel name that fits two channels (letters that differ) gives exit 2
   and the line names the ids. Use the id with `--channel`.
 - `--help`, `-h`, `--version` and any unknown flag on `approve check` end
-  with exit 2, never 0. `parley help approve` and `parley help approve check`
-  also end with 2. Only a real check that says yes ends with 0.
+  with exit 2, never 0. So do `parley help approve check` and `parley
+  approve --help`. But `parley help approve`, `parley --help approve` and
+  `parley -h approve` show the general help and end with 0: that 0 is not a
+  yes, so never use them as a check. The test above (`approved: ` at the start
+  of the line) is what makes it safe.
 - One answer is good for 24 hours, and for more than one use: parley does
   not mark an answer as used. The question must therefore name the exact
   thing, above all for a release and a delete (the tag, the version, the

@@ -6,16 +6,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// fakeParleyScript is a script that answers as parley does to `help`, and to
-// anything else prints line and ends with code.
+// fakeParleyScript is a script that answers as parley does: `version` prints
+// one line on stdout, `help` prints on STDERR (as cmd/parley/main.go does), and
+// anything else prints line and ends with code. A fake is never the only
+// proof: trueParley builds the real program for the tests that need it.
 func fakeParleyScript(t *testing.T, dir, name, line string, code int) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
-	body := "#!/bin/sh\ncase \"$1\" in help) echo 'parley 9.9.9  (agent sessions and org channels on statefs)'; exit 0;; esac\n"
+	body := "#!/bin/sh\ncase \"$1\" in version) echo 'parley 9.9.9'; exit 0;; help) echo 'parley 9.9.9  (agent sessions and org channels on statefs)' >&2; exit 0;; esac\n"
 	if line != "" {
 		body += "echo '" + line + "'\n"
 	}
@@ -297,9 +300,98 @@ func TestPowerShellWrapperChecksTheCodeOfAProgramThatDidNotStart(t *testing.T) {
 		}
 	}
 
+	// No switch moves the address of the program: it would move the program and
+	// its checksums together, and the checksum would protect nothing.
+	if strings.Contains(s, "PARLEY_RELEASE") || strings.Contains(s, "$env:PARLEY") {
+		t.Error("parley.ps1 has a switch for the release address")
+	}
+
 	for _, want := range []string{"$global:LASTEXITCODE = $null", "if ($null -eq $global:LASTEXITCODE)", "exit 4"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("parley.ps1 lacks %q", want)
 		}
 	}
+}
+
+// A launcher with a higher format number stays; a lower or none is written
+// again.
+func TestEnsurePathWritesOnlyAnOlderLauncher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell launcher")
+	}
+
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	link := filepath.Join(dir, "parley")
+	good := fakeParleyScript(t, t.TempDir(), "parley", "", 0)
+	head := "#!/bin/sh\n# " + launcherMarker + ": x\n"
+	for name, c := range map[string]struct {
+		text    string
+		rewrite bool
+	}{
+		"no number": {head + "exec /usr/bin/true\n", true},
+		"lower":     {head + "# launcher format: " + strconv.Itoa(launcherFormat-1) + "\nexec /usr/bin/true\n", true},
+		"same":      {head + "# launcher format: " + strconv.Itoa(launcherFormat) + "\nexec /usr/bin/true\n", false},
+		"newer":     {head + "# launcher format: " + strconv.Itoa(launcherFormat+1) + "\nexec /usr/bin/true\n", false},
+		"newer 10x": {head + "# launcher format: " + strconv.Itoa(launcherFormat*10+1) + "\nexec /usr/bin/true\n", false},
+	} {
+		_ = os.WriteFile(link, []byte(c.text), 0o755)
+		_ = EnsurePath(Env{Self: good})
+		b, _ := os.ReadFile(link)
+		if (string(b) != c.text) != c.rewrite {
+			t.Errorf("%s: rewritten=%v, want %v", name, string(b) != c.text, c.rewrite)
+		}
+	}
+}
+
+// While InstallPath writes the launcher again and again, commands that start
+// find the old launcher or the new one: never no file, never an empty script
+// (which ends with 0). Each run must end with the code of the program, 2.
+func TestTheLauncherIsNeverMissingOrEmptyWhileItIsWritten(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell launcher")
+	}
+
+	dir := t.TempDir()
+	good := fakeParleyScript(t, t.TempDir(), "parley", "no proof", 2)
+	link, err := InstallPath(Env{Self: good}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if _, err := InstallPath(Env{Self: good}, dir); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+	}()
+
+	home := t.TempDir()
+	bad := 0
+	for i := 0; i < 150; i++ {
+		cmd := exec.Command(link, "approve", "check", "x")
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		err := cmd.Run()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 {
+			bad++
+			t.Errorf("run %d: %v, want exit 2", i, err)
+			if bad > 5 {
+				break
+			}
+		}
+	}
+
+	close(stop)
+	<-done
 }

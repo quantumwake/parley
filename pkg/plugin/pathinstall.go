@@ -95,10 +95,35 @@ func isLauncher(p string) bool {
 	return err == nil && strings.Contains(string(b), launcherMarker)
 }
 
-// currentLauncher says whether the launcher at p has the present format.
-func currentLauncher(p string) bool {
+// launcherFormatOf reads the number on the "launcher format:" line of the
+// launcher at p; 0 when there is none.
+func launcherFormatOf(p string) int {
 	b, err := os.ReadFile(p)
-	return err == nil && strings.Contains(string(b), "launcher format: "+fmt.Sprint(launcherFormat))
+	if err != nil {
+		return 0
+	}
+
+	_, rest, ok := strings.Cut(string(b), "launcher format: ")
+	if !ok {
+		return 0
+	}
+
+	n := 0
+	for _, c := range rest {
+		if c < '0' || c > '9' {
+			break
+		}
+
+		n = n*10 + int(c-'0')
+	}
+
+	return n
+}
+
+// olderLauncher says whether the launcher at p is ours and has a format number
+// lower than this build writes (or none). A newer one stays as it is.
+func olderLauncher(p string) bool {
+	return isLauncher(p) && launcherFormatOf(p) < launcherFormat
 }
 
 // isOurs reports whether a plain file at p is an older parley artifact we
@@ -118,9 +143,12 @@ const launcherMarker = "parley launcher (written by parley install-path)"
 // replace it where the program under test is the test binary itself.
 var parleyProbe = probeParley
 
-// probeParley runs `path help` and accepts a first line that starts "parley",
-// a space and a version number. `help` asks nobody over the network. A
-// directory, a missing file, `true` and a script of somebody else fail.
+// probeParley runs `path version` and accepts a first line on stdout that
+// starts "parley", a space and a version number. `version` is the command that
+// the wrapper scripts already use as a probe (with PARLEY_WRAPPER_PROBE=1 it
+// asks nobody over the network and starts nothing). `help` is not used: parley
+// writes it on stderr. A directory, a missing file, `true` and a script of
+// somebody else fail.
 func probeParley(path string) bool {
 	if path == "" {
 		return false
@@ -132,7 +160,7 @@ func probeParley(path string) bool {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "help")
+	cmd := exec.CommandContext(ctx, path, "version")
 	cmd.Env = append(os.Environ(), "PARLEY_WRAPPER_PROBE=1")
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -156,7 +184,7 @@ func InstallPath(env Env, dir string) (string, error) {
 	}
 
 	if !parleyProbe(env.Self) {
-		return "", fmt.Errorf("install-path: %s does not answer as parley (`help` must start with \"parley <version>\"); no launcher is written", cleanField(env.Self))
+		return "", fmt.Errorf("install-path: %s does not answer as parley (`version` must print \"parley <number>\"); no launcher is written", cleanField(env.Self))
 	}
 
 	if dir == "" {
@@ -175,15 +203,49 @@ func InstallPath(env Env, dir string) (string, error) {
 	link := filepath.Join(dir, binaryName())
 	if runtime.GOOS == "windows" {
 		shim := filepath.Join(dir, "parley.cmd")
-		return shim, os.WriteFile(shim, []byte(windowsLauncher(env.Self)), 0o755)
+		return shim, writeLauncherFile(shim, windowsLauncher(env.Self))
 	}
 
 	// A launcher, not a symlink to this build: it resolves the plugin
 	// currently installed in Claude Code and runs its wrapper, so a
 	// `claude plugin update` is picked up on the next command without a
 	// session having to fire a hook first. Falls back to this binary.
-	_ = os.Remove(link)
-	return link, os.WriteFile(link, []byte(unixLauncher(env.Self)), 0o755)
+	return link, writeLauncherFile(link, unixLauncher(env.Self))
+}
+
+// writeLauncherFile writes text to path in one step: a temporary file in the
+// same folder, with the mode, and then a rename over the old file. A command
+// that starts during the write finds the old launcher or the new one, never
+// no file and never an empty script (an empty script ends with 0).
+func writeLauncherFile(path, text string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".parley-launcher-")
+	if err != nil {
+		return err
+	}
+
+	tmp := f.Name()
+	_, err = f.WriteString(text)
+	if err == nil {
+		err = f.Chmod(0o755)
+	}
+
+	if err == nil {
+		err = f.Sync()
+	}
+
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+
+	return err
 }
 
 func unixLauncher(fallback string) string {
@@ -201,7 +263,7 @@ if [ -f "$reg" ]; then
 fi
 fb='` + strings.ReplaceAll(fallback, "'", `'\''`) + `'
 if [ -n "$fb" ] && [ -f "$fb" ] && [ -x "$fb" ]; then
-  case "$(PARLEY_WRAPPER_PROBE=1 "$fb" help 2>/dev/null | head -n 1)" in
+  case "$(PARLEY_WRAPPER_PROBE=1 "$fb" version 2>/dev/null | head -n 1)" in
     "parley "[0-9]*) exec "$fb" "$@" ;;
   esac
 fi
@@ -236,8 +298,10 @@ func windowsLauncher(fallback string) string {
 		`if not exist "%FB%" goto none`,
 		`set "W1="`,
 		`set "W2="`,
-		`for /f "tokens=1,2" %%a in ('"%FB%" help 2^>nul') do set "W1=%%a" & set "W2=%%b" & goto checked`,
+		`set "PARLEY_WRAPPER_PROBE=1"`,
+		`for /f "tokens=1,2" %%a in ('"%FB%" version 2^>nul') do set "W1=%%a" & set "W2=%%b" & goto checked`,
 		":checked",
+		`set "PARLEY_WRAPPER_PROBE="`,
 		`if not "%W1%"=="parley" goto none`,
 		`echo %W2%| findstr /r "^[0-9]" >nul || goto none`,
 		`"%FB%" %*`,
@@ -261,7 +325,7 @@ func EnsurePath(env Env) string {
 			// A launcher of ours in an old shape is written again (an old one
 			// could end with 0 when it found no parley). Anything else that is
 			// a real file belongs to somebody else: leave it alone.
-			if isLauncher(p) && !currentLauncher(p) && parleyProbe(env.Self) {
+			if olderLauncher(p) && parleyProbe(env.Self) {
 				if _, err := InstallPath(env, filepath.Dir(p)); err == nil {
 					return fmt.Sprintf(" The `parley` launcher on the PATH (%s) was written again: the old one could end with 0 when it found no parley.", filepath.Dir(p))
 				}
