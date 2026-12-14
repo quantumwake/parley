@@ -353,12 +353,22 @@ parley post platform --kind question --tags approve --needs merge \
 
 # 3. Check the answer. Give the same --needs and the id of the question.
 #    Merge only that commit: GitHub refuses if the pull request has a new one.
-parley approve check 01JABC... --channel platform --needs merge \
+out="$(parley approve check 01JABC... --channel platform --needs merge)" \
+  && [ "${out#approved: }" != "$out" ] \
   && gh pr merge 42 --match-head-commit 154bec2...full-sha
 ```
 
 `parley approve check` writes one line and nothing to the channel. **Only
-exit 0 is a yes.** For any other exit, do not act.
+exit 0 is a yes, and the line of a yes starts with `approved: `.** For any
+other exit, do not act.
+
+Use the form above, and do not change it. Do not put a pipe after the
+command: a pipe hides the exit code of `parley`. Do not trust exit 0 alone:
+a launcher or a wrapper that finds no `parley` can end with 0 and write
+nothing, and an empty output is not a yes. The test `[ "${out#approved: }"
+!= "$out" ]` is true only when the output starts with `approved: `. A
+command that is not there ends with 127, so the `&&` stops. Tests run this
+exact text with `sh` and with `zsh`.
 
 | Exit | Meaning |
 |---|---|
@@ -376,7 +386,8 @@ How parley checks:
   gateway member, `_act` is empty). A false answer that comes first changes
   nothing: parley reads all answers.
 - The question must be from the identity that runs the check: its `_by` is
-  the member's name, or the name with the organization in front. Another
+  the member's exact name, byte for byte (an organization name in front
+  makes another name, and it does not match). Another
   session of the same seat may check; the line then says which session
   asked. If parley does not know the identity, the exit is 2.
 - A row that cannot be decoded is skipped and counted in the positions. One
@@ -385,7 +396,13 @@ How parley checks:
   the gateway. A new question stands after the bad row.
 - A channel name that fits two channels (letters that differ) gives exit 2
   and the line names the ids. Use the id with `--channel`.
-- `--help`, `-h`, `--version` and any unknown flag end with exit 2, never 0.
+- `--help`, `-h`, `--version` and any unknown flag on `approve check` end
+  with exit 2, never 0. `parley help approve` and `parley help approve check`
+  also end with 2. Only a real check that says yes ends with 0.
+- One answer is good for 24 hours, and for more than one use: parley does
+  not mark an answer as used. The question must therefore name the exact
+  thing, above all for a release and a delete (the tag, the version, the
+  object to delete). Ask again for each new act.
 - The answer must be for the one who asked: its `to` is the session that
   wrote the question, and it names the question twice (`reply_to` and
   `content.slack.question`). The stamp and the position are not enough

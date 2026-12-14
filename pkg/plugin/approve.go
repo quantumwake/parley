@@ -537,12 +537,15 @@ func channelNamed(ctx context.Context, env Env, st store.Store, name string) (id
 	return "", ids, nil
 }
 
+// approvalStore opens the store for a check. A test replaces it.
+var approvalStore = StoreFromEnv
+
 // CheckApproval reads channel and prints one line that says what the rows
 // prove about question qid. It writes nothing to the channel. It answers the
 // exit code of `parley approve check`: 0 only when the rows prove a yes. An
 // error is for a channel that cannot be read; the exit is never 0 then.
 func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
-	st, err := StoreFromEnv(env)
+	st, err := approvalStore(env)
 	if err != nil {
 		return ApproveNoProof, err
 	}
@@ -561,9 +564,22 @@ func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w i
 		return say(w, Approval{Exit: ApproveNoProof, Line: "no proof, do not act: " + fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"})
 	}
 
+	// The head is read first. The statefs client ends a scan with no error
+	// when a page is empty before the head, so a refusal after that page
+	// would be missing and the check would say yes. Fewer rows than the head
+	// is no proof.
+	head, err := st.Head(ctx, id)
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
 	rows, bad, err := collectApprovalRows(conversation.Attach(st, id).Scan(ctx, store.Position(0), 0))
 	if err != nil {
 		return ApproveNoProof, err
+	}
+
+	if got := int64(len(rows) + len(bad)); got < int64(head) {
+		return say(w, Approval{Exit: ApproveNoProof, Line: fmt.Sprintf("no proof, do not act: parley read %d rows, the channel has %d; read again", got, int64(head))})
 	}
 
 	slug, gw := pinnedGateway(env)

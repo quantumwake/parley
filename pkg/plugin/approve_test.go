@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -422,6 +423,26 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 		t.Fatalf("the check wrote to the channel: head %d, want %d", headAfter, headBefore+2)
 	}
 
+	// The statefs client ends a scan with no error when a page is empty
+	// before the head (vendor/.../client.go: "range ran past the readable
+	// head"). Here a later refusal is missing from the scan, and the check
+	// must not say yes on what it read.
+	write(testGW, "refused", q.Pos)
+	if code, line := run(); code != 2 || !strings.Contains(line, "do not agree") {
+		t.Fatalf("a later refusal: %d %q", code, line)
+	}
+
+	head, _ := conv.Head(ctx)
+	approvalStore = func(e Env) (store.Store, error) {
+		st, err := StoreFromEnv(e)
+		return &shortScan{Store: st, keep: int(head) - 1}, err
+	}
+	defer func() { approvalStore = StoreFromEnv }()
+	if code, line := run(); code != 2 || !strings.Contains(line, "rows, the channel has") {
+		t.Fatalf("a scan that stops before the head: %d %q", code, line)
+	}
+
+	approvalStore = StoreFromEnv
 	var w bytes.Buffer
 	if _, err := CheckApproval(ctx, env, "no-such-channel", q.ID, "merge", &w); err == nil {
 		t.Fatalf("a channel that does not exist is an error, not a verdict")
@@ -818,4 +839,27 @@ func TestApproveCheckProductionForms(t *testing.T) {
 	wantExit(t, "bare account name, the gateway with the organization", judgeApproval(rowsOf(q, a), testQ, "merge", w), 0)
 	w.Me = "acct-other"
 	wantExit(t, "another account", judgeApproval(rowsOf(q, a), testQ, "merge", w), 2)
+}
+
+// shortScan is a store whose scan ends with no error after keep rows, as the
+// statefs client does when a page is empty before the head.
+type shortScan struct {
+	store.Store
+	keep int
+}
+
+func (s *shortScan) Scan(ctx context.Context, ns string, from, to store.Position) iter.Seq2[event.Event, error] {
+	return func(yield func(event.Event, error) bool) {
+		n := 0
+		for e, err := range s.Store.Scan(ctx, ns, from, to) {
+			if n >= s.keep {
+				return
+			}
+
+			n++
+			if !yield(e, err) {
+				return
+			}
+		}
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -24,6 +25,8 @@ func TestMain(m *testing.M) {
 		os.Exit(holdHandledLockForParent(dir))
 	}
 
+	guard := closeTheMachine()
+	probeTheRealWay()
 	presenceSpawn = func(Env, string, string) error { return nil }
 	// No test reads this machine's ~/.parley/scope: parley is on for every
 	// test that does not ask otherwise (scope_test.go asks).
@@ -52,7 +55,13 @@ func TestMain(m *testing.M) {
 	// Tests run as a terminal, whatever host runs `go test`: the agent
 	// session gate (actas.go) is on only where a test turns it on.
 	agentHost = func() string { return "" }
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := guard(); err != nil {
+		fmt.Fprintln(os.Stderr, "FAIL:", err)
+		code = 1
+	}
+
+	os.Exit(code)
 }
 
 // statefsAIOn names a statefs.ai for this test, as STATEFS_AI_APP would on

@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // PATH placement. A marketplace install runs no code, so the first hook
@@ -89,7 +92,13 @@ func writableDir(d string) bool {
 // isLauncher reports whether the file at p is the current launcher shape.
 func isLauncher(p string) bool {
 	b, err := os.ReadFile(p)
-	return err == nil && strings.Contains(string(b), "parley launcher (written by parley install-path)")
+	return err == nil && strings.Contains(string(b), launcherMarker)
+}
+
+// currentLauncher says whether the launcher at p has the present format.
+func currentLauncher(p string) bool {
+	b, err := os.ReadFile(p)
+	return err == nil && strings.Contains(string(b), "launcher format: "+fmt.Sprint(launcherFormat))
 }
 
 // isOurs reports whether a plain file at p is an older parley artifact we
@@ -97,6 +106,43 @@ func isLauncher(p string) bool {
 func isOurs(p string) bool {
 	b, err := os.ReadFile(p)
 	return err == nil && len(b) < 4096 && strings.Contains(string(b), "parley")
+}
+
+// launcherFormat is the shape of the launcher that this build writes. A
+// launcher of ours with another number (or none) is written again.
+const launcherFormat = 2
+
+const launcherMarker = "parley launcher (written by parley install-path)"
+
+// parleyProbe says whether the program at path answers as parley does. Tests
+// replace it where the program under test is the test binary itself.
+var parleyProbe = probeParley
+
+// probeParley runs `path help` and accepts a first line that starts "parley",
+// a space and a version number. `help` asks nobody over the network. A
+// directory, a missing file, `true` and a script of somebody else fail.
+func probeParley(path string) bool {
+	if path == "" {
+		return false
+	}
+
+	if st, err := os.Stat(path); err != nil || st.IsDir() {
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "help")
+	cmd.Env = append(os.Environ(), "PARLEY_WRAPPER_PROBE=1")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if cmd.Run() != nil {
+		return false
+	}
+
+	first, _, _ := strings.Cut(out.String(), "\n")
+	fields := strings.Fields(first)
+	return len(fields) >= 2 && fields[0] == "parley" && fields[1] != "" && fields[1][0] >= '0' && fields[1][0] <= '9'
 }
 
 // ErrNoPathDir means no PATH directory is writable by this user.
@@ -107,6 +153,10 @@ var ErrNoPathDir = errors.New("no directory on PATH is writable by this user")
 func InstallPath(env Env, dir string) (string, error) {
 	if env.Self == "" {
 		return "", errors.New("install-path: unknown binary path")
+	}
+
+	if !parleyProbe(env.Self) {
+		return "", fmt.Errorf("install-path: %s does not answer as parley (`help` must start with \"parley <version>\"); no launcher is written", cleanField(env.Self))
 	}
 
 	if dir == "" {
@@ -138,8 +188,10 @@ func InstallPath(env Env, dir string) (string, error) {
 
 func unixLauncher(fallback string) string {
 	return `#!/bin/sh
-# parley launcher (written by parley install-path): runs the wrapper of the
+# ` + launcherMarker + `: runs the wrapper of the
 # plugin version currently installed in Claude Code, so updates apply at once.
+# launcher format: ` + fmt.Sprint(launcherFormat) + `
+# When it finds no parley it never ends with 0: it says so and ends with 4.
 reg="$HOME/.claude/plugins/installed_plugins.json"
 if [ -f "$reg" ]; then
   root="$(sed -n 's/.*"installPath": *"\([^"]*\/parley\/[^"]*\)".*/\1/p' "$reg" | tail -1)"
@@ -147,14 +199,26 @@ if [ -f "$reg" ]; then
     CLAUDE_PLUGIN_DATA="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/parley-parley}" exec sh "$root/scripts/parley" "$@"
   fi
 fi
-exec "` + fallback + `" "$@"
+fb='` + strings.ReplaceAll(fallback, "'", `'\''`) + `'
+if [ -n "$fb" ] && [ -f "$fb" ] && [ -x "$fb" ]; then
+  case "$(PARLEY_WRAPPER_PROBE=1 "$fb" help 2>/dev/null | head -n 1)" in
+    "parley "[0-9]*) exec "$fb" "$@" ;;
+  esac
+fi
+echo "parley: cannot find parley (no plugin is installed, and ${fb:-no fallback} does not answer as parley)" >&2
+exit 4
 `
 }
 
 func windowsLauncher(fallback string) string {
 	return "@echo off\r\n" +
+		"rem " + launcherMarker + "\r\n" +
+		"rem launcher format: " + fmt.Sprint(launcherFormat) + "\r\n" +
 		"for /f \"tokens=*\" %%i in ('powershell -NoProfile -Command \"(Get-Content $env:USERPROFILE\\.claude\\plugins\\installed_plugins.json | ConvertFrom-Json).plugins.'parley@parley'[0].installPath\"') do set ROOT=%%i\r\n" +
-		"if exist \"%ROOT%\\scripts\\parley.ps1\" ( powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%\\scripts\\parley.ps1\" %* ) else ( \"" + fallback + "\" %* )\r\n"
+		"if exist \"%ROOT%\\scripts\\parley.ps1\" ( powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%\\scripts\\parley.ps1\" %* & exit /b %ERRORLEVEL% )\r\n" +
+		"if exist \"" + fallback + "\" ( \"" + fallback + "\" %* & exit /b %ERRORLEVEL% )\r\n" +
+		"echo parley: cannot find parley 1>&2\r\n" +
+		"exit /b 4\r\n"
 }
 
 // EnsurePath is what SessionStart calls: a no-op when parley resolves on
@@ -166,7 +230,16 @@ func EnsurePath(env Env) string {
 	if p, ok := OnPath(); ok {
 		target, err := os.Readlink(p)
 		if err != nil {
-			return "" // a real binary someone put there; leave it alone
+			// A launcher of ours in an old shape is written again (an old one
+			// could end with 0 when it found no parley). Anything else that is
+			// a real file belongs to somebody else: leave it alone.
+			if isLauncher(p) && !currentLauncher(p) && parleyProbe(env.Self) {
+				if _, err := InstallPath(env, filepath.Dir(p)); err == nil {
+					return fmt.Sprintf(" The `parley` launcher on the PATH (%s) was written again: the old one could end with 0 when it found no parley.", filepath.Dir(p))
+				}
+			}
+
+			return ""
 		}
 
 		if target == env.Self || env.Self == "" {
