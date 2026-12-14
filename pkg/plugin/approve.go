@@ -1,0 +1,380 @@
+package plugin
+
+// approve.go is `parley approve check`: the check that an agent must make
+// before it acts on an approval from Slack (SPEC-0006 A3, SPEC-0007 §3).
+//
+// Layers:
+//   - judgeApproval is a pure function. It gets all rows of a channel, with
+//     their positions, and says what the rows prove. It writes nothing.
+//   - CheckApproval reads the rows of a channel and prints one line.
+//
+// Only exit 0 is a yes. Every other exit means: do not act.
+//
+//	0  a true answer from the gateway says yes
+//	1  a true answer from the gateway says no
+//	2  no true answer (the line says why)
+//
+// A person who cannot sign in, or a directory that cannot be reached, is an
+// error of the command (exit 3 and 4, as in the other commands).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/quantumwake/parley/pkg/conversation"
+	"github.com/quantumwake/parley/pkg/event"
+	"github.com/quantumwake/parley/pkg/store"
+)
+
+// The exits of `parley approve check`.
+const (
+	ApproveYes     = 0
+	ApproveNo      = 1
+	ApproveNoProof = 2
+)
+
+// NeedsWords are the permissions that a question can need. An agent must
+// give one of them to `post --needs` for a merge, a release or a delete.
+var NeedsWords = []string{"merge", "release", "delete"}
+
+// ValidNeeds says whether word is one of NeedsWords, exactly.
+func ValidNeeds(word string) bool {
+	for _, w := range NeedsWords {
+		if word == w {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Approval is what the rows of a channel prove about one question.
+type Approval struct {
+	Exit int    // ApproveYes, ApproveNo or ApproveNoProof
+	Line string // one short line that says why; safe to print
+}
+
+// approvalRow is one row of a channel with its position.
+type approvalRow struct {
+	Pos int64
+	E   event.Event
+}
+
+func noProof(why string) Approval {
+	return Approval{Exit: ApproveNoProof, Line: "no proof, do not act: " + why}
+}
+
+// positionText is what a position looks like in a stored value: a whole
+// number, written as a JSON number or as text (statefs gives the value of a
+// sealed row as text).
+var positionText = regexp.MustCompile(`^(0|[1-9][0-9]{0,14})$`)
+
+// contentMap is the object of a row's content. The member's read path can
+// give the object as text that holds JSON, and so a nested object too.
+func contentMap(raw json.RawMessage) map[string]json.RawMessage {
+	return objectOf(raw)
+}
+
+// objectOf reads a JSON object, or a JSON string that holds one.
+func objectOf(raw json.RawMessage) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) == nil && m != nil {
+		return m
+	}
+
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+
+	if json.Unmarshal([]byte(text), &m) != nil {
+		return nil
+	}
+
+	return m
+}
+
+// textOf reads a JSON string. ok is false for any other type.
+func textOf(raw json.RawMessage) (s string, ok bool) {
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+
+	return s, true
+}
+
+// positionOf reads a position: a whole number, or the text of one.
+func positionOf(raw json.RawMessage) (int64, bool) {
+	text, ok := textOf(raw)
+	if !ok {
+		text = strings.TrimSpace(string(raw))
+	}
+
+	if !positionText.MatchString(text) {
+		return 0, false
+	}
+
+	var n int64
+	_, err := fmt.Sscanf(text, "%d", &n)
+	return n, err == nil
+}
+
+// present says whether a field has a value that means something: not null,
+// not an empty text, not an empty list (also as text).
+func present(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == "[]" || s == `""` {
+		return false
+	}
+
+	text, ok := textOf(raw)
+	if !ok {
+		return true
+	}
+
+	text = strings.TrimSpace(text)
+	return text != "" && text != "[]" && text != "null"
+}
+
+// needsOf reads the needs of a row: "" when it has none. ok is false when
+// it has a value that is not one of NeedsWords.
+func needsOf(m map[string]json.RawMessage) (word string, ok bool) {
+	raw, has := m["needs"]
+	if !has || !present(raw) {
+		return "", true
+	}
+
+	word, isText := textOf(raw)
+	if !isText || !ValidNeeds(word) {
+		return "", false
+	}
+
+	return word, true
+}
+
+// shownWho is the name of the person who decided, for the line. It is the
+// name that the gateway wrote, and it is printed only when it is a plain
+// member name.
+func shownWho(slack map[string]json.RawMessage) string {
+	member, _ := textOf(slack["member"])
+	if !shownMemberRe.MatchString(member) {
+		return "a member"
+	}
+
+	return member
+}
+
+// judgeApproval says what the rows prove about question qid.
+//
+// The question is the first row with the id. Its position is where the
+// answer must point. Only answers with the gateway's stamp count: `_by` is
+// the pinned gateway member, `_act` is empty (both read by their exact key),
+// and the answer says it is for this question. Any other row is ignored, so
+// a false answer that comes first changes nothing.
+func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now time.Time) Approval {
+	if needs != "" && !ValidNeeds(needs) {
+		return noProof("--needs is merge, release or delete")
+	}
+
+	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
+		return noProof("no Slack gateway is pinned; run `parley join` for this channel")
+	}
+
+	if gw.Changed {
+		return noProof("the Slack gateway member changed; ask your user to run `parley gateway confirm` in a terminal")
+	}
+
+	question, copies := firstRowWithID(rows, qid)
+	if question == nil {
+		return noProof("no row with this id in the channel")
+	}
+
+	if question.E.Kind != event.KindPostQuestion {
+		return noProof("the first row with this id is not a question")
+	}
+
+	qc := contentMap(question.E.Content)
+	if present(qc["choices"]) {
+		return noProof("the question has choices; parley does not check those yet")
+	}
+
+	qNeeds, ok := needsOf(qc)
+	if !ok {
+		return noProof("the question has a needs that parley does not know")
+	}
+
+	if qNeeds != needs {
+		return noProof(needsReason(qNeeds, needs))
+	}
+
+	stamped, others := stampedAnswers(rows, question, qid, gw)
+	if len(stamped) == 0 {
+		return noProof(fmt.Sprintf("no answer with the gateway's stamp (%d without it ignored)", others))
+	}
+
+	var verdicts []Approval
+	for _, a := range stamped {
+		verdicts = append(verdicts, judgeAnswer(a, *question, qNeeds, copies, now))
+	}
+
+	first := verdicts[0]
+	for _, v := range verdicts[1:] {
+		if v.Exit != first.Exit {
+			return noProof("the gateway's answers do not agree")
+		}
+	}
+
+	return first
+}
+
+// needsReason says what does not match between the question and the flag.
+func needsReason(question, flag string) string {
+	switch {
+	case question != "" && flag == "":
+		return "the question needs " + question + "; use --needs " + question
+	case question == "":
+		return "the question does not have needs " + flag
+	default:
+		return "the question needs " + question + ", not " + flag
+	}
+}
+
+// firstRowWithID is the first row with this id, and how many rows have it.
+func firstRowWithID(rows []approvalRow, id string) (first *approvalRow, n int) {
+	for i := range rows {
+		if rows[i].E.ID != id {
+			continue
+		}
+
+		if first == nil {
+			first = &rows[i]
+		}
+
+		n++
+	}
+
+	return first, n
+}
+
+// stampedAnswers are the answers to the question that carry the gateway's
+// stamp, and how many other answers there are.
+func stampedAnswers(rows []approvalRow, question *approvalRow, qid string, gw Gateway) (stamped []approvalRow, others int) {
+	for _, r := range rows {
+		e := r.E
+		if r.Pos <= question.Pos || e.Kind != event.KindPostAnswer || e.ReplyTo != qid {
+			continue
+		}
+
+		slack := objectOf(contentMap(e.Content)["slack"])
+		said, _ := textOf(slack["question"])
+		if e.By != gw.Name || e.Act != "" || slack == nil || said != qid {
+			others++
+			continue
+		}
+
+		stamped = append(stamped, r)
+	}
+
+	return stamped, others
+}
+
+// judgeAnswer judges one answer that has the gateway's stamp.
+func judgeAnswer(a, question approvalRow, qNeeds string, copies int, now time.Time) Approval {
+	slack := objectOf(contentMap(a.E.Content)["slack"])
+
+	position, ok := positionOf(slack["position"])
+	if !ok {
+		return noProof("the answer has no position (an old gateway)")
+	}
+
+	if position != question.Pos {
+		return noProof("the answer is for another row, not the first row with this id")
+	}
+
+	if reason := staleAnswer(a.E, now); reason != "" {
+		return noProof(reason)
+	}
+
+	decision, _ := textOf(slack["decision"])
+	if decision == "chosen" || present(slack["choice"]) {
+		return noProof("the answer chose a choice; parley does not check those yet")
+	}
+
+	aNeeds, ok := needsOf(slack)
+	if !ok || aNeeds != qNeeds {
+		return noProof("the answer does not have the needs of the question")
+	}
+
+	who := shownWho(slack)
+	label := cleanField(question.E.ID)
+	switch decision {
+	case "approved":
+		return Approval{Exit: ApproveYes, Line: "approved: " + who + " approved " + label + needsSuffix(qNeeds) + "."}
+	case "refused":
+		return Approval{Exit: ApproveNo, Line: "refused: " + who + " refused " + label + needsSuffix(qNeeds) + ". Do not act."}
+	}
+
+	return noProof("the answer is not approved or refused")
+}
+
+func needsSuffix(needs string) string {
+	if needs == "" {
+		return ""
+	}
+
+	return " (needs " + needs + ")"
+}
+
+// staleAnswer says why an answer is too old, or from the future. "" is fine.
+func staleAnswer(e event.Event, now time.Time) string {
+	if e.TimeGuessed || e.TSMs <= 0 {
+		return "the answer has no time"
+	}
+
+	age := now.Sub(time.UnixMilli(e.TSMs))
+	switch {
+	case age < -slackClockSkew:
+		return "the answer is from the future"
+	case age > slackRightMaxAge:
+		return "the answer is older than 24 hours; ask again"
+	}
+
+	return ""
+}
+
+// CheckApproval reads channel and prints one line that says what the rows
+// prove about question qid. It writes nothing to the channel. It answers the
+// exit code of `parley approve check`; an error is for a channel that
+// cannot be read.
+func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
+	st, err := StoreFromEnv(env)
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
+	id, err := resolveShared(ctx, env, st, channel)
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
+	var rows []approvalRow
+	var pos int64
+	for e, err := range conversation.Attach(st, id).Scan(ctx, store.Position(0), 0) {
+		if err != nil {
+			return ApproveNoProof, err
+		}
+
+		rows = append(rows, approvalRow{Pos: pos, E: e})
+		pos++
+	}
+
+	slug, gw := pinnedGateway(env)
+	verdict := judgeApproval(rows, qid, needs, slug, gw, judgeNow())
+	fmt.Fprintln(w, verdict.Line)
+	return verdict.Exit, nil
+}

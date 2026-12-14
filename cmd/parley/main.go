@@ -66,6 +66,7 @@ func main() {
 	plugin.ClientVersion = strings.TrimSpace(version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	var exit int // the exit code of a command that answers by it (parley approve check)
 	switch os.Args[1] {
 	case "setup":
 		err = cmdSetup(ctx, os.Args[2:])
@@ -92,6 +93,8 @@ func main() {
 		err = cmdDelegate(os.Args[2:], profileName, os.Stdout)
 	case "gateway":
 		err = cmdGateway(os.Args[2:], actingEnv(), os.Stdout)
+	case "approve":
+		exit, err = cmdApprove(ctx, os.Args[2:], actingEnv(), os.Stdout)
 	case "login":
 		err = cmdLogin(ctx, os.Args[2:])
 	case "logout":
@@ -172,6 +175,10 @@ func main() {
 	default:
 		usage()
 		os.Exit(2)
+	}
+
+	if err == nil && exit != 0 {
+		os.Exit(exit)
 	}
 
 	if err != nil {
@@ -299,6 +306,8 @@ SETUP
                                   --session  this Claude/Grok session only
                                   --project  this working directory (.parley-identity)
                                   (neither: machine default)   --tenant T
+  parley approve check <question id> --channel <name> [--needs merge|release|delete]
+                                is an approval from Slack true? exit 0 is a yes; anything else: do not act
   parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's
@@ -355,6 +364,7 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                   --text-file F  the body from a file (- for stdin): multi-line markdown,
                                   which a shell cannot quote safely
                                   --to <user>  --reply-to <event id>  --tags a,b
+                                an approval: --kind question --tags approve [--needs merge|release|delete]
                                 or work: --kind request | claim [--reply-to <request> | --subject <path|branch|PR>] | close --reply-to <claim> --outcome resolved|handed_over|dropped
                                   board: request/claim --stage <key>; --kind move --reply-to <claim> --stage <key> [--evidence E]
                                   the channel you post in is the board; --project is the old project id and is not required
@@ -1020,6 +1030,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 	shippedIn := fs.String("shipped-in", "", "close with outcome resolved: the merge, release or deploy it shipped in (a URL, sha or tag)")
 	decide := fs.String("decide", "", "request or question: who must decide it, an identity or a handle as --to takes (ana@example.com, reviewer)")
 	partOf := fs.String("part-of", "", "objective: the event id of the objective it belongs to")
+	needs := fs.String("needs", "", "question with --tags approve: the permission the answer needs: merge | release | delete")
 	var labels stringList
 	fs.Var(&labels, "label", "request or objective: a key=value label, such as project=studio; repeatable")
 	project := fs.String("project", "", "optional. The channel you post in is the board; this was the project id")
@@ -1092,7 +1103,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 
 		env.Reindex = stderrReindex()
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
-			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
+			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels), plugin.WithNeeds(*needs),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
 			plugin.WithRefused(*refusedWho, *refusedBy))
 	case "read":

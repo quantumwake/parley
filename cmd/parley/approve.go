@@ -1,0 +1,65 @@
+package main
+
+// approve.go is `parley approve check`: whether an approval from Slack is
+// true (pkg/plugin/approve.go). It answers by its exit code, and only 0 is a
+// yes. It writes one line, and nothing to the channel.
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/quantumwake/parley/pkg/plugin"
+)
+
+const approveUsage = "usage: parley approve check <question id> --channel <name> [--needs merge|release|delete]"
+
+// cmdApprove answers the exit code. A usage error is exit 2 ("no proof"),
+// never 0 and never 1. An error is a channel that cannot be read (the
+// caller maps it to exit 3 or 4, as for the other commands).
+func cmdApprove(ctx context.Context, args []string, env plugin.Env, w io.Writer) (int, error) {
+	if len(args) == 0 || args[0] != "check" {
+		fmt.Fprintln(w, "no proof, do not act: "+approveUsage)
+		return plugin.ApproveNoProof, nil
+	}
+
+	fs := flag.NewFlagSet("approve check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	channel := fs.String("channel", "", "the channel that holds the question")
+	needs := fs.String("needs", "", "merge | release | delete")
+
+	// The question id comes first or last; flags may stand on either side.
+	var positional []string
+	rest := args[1:]
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			fmt.Fprintln(w, "no proof, do not act: "+approveUsage)
+			return plugin.ApproveNoProof, nil
+		}
+
+		if fs.NArg() == 0 {
+			break
+		}
+
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+
+	if len(positional) != 1 || *channel == "" {
+		fmt.Fprintln(w, "no proof, do not act: "+approveUsage)
+		return plugin.ApproveNoProof, nil
+	}
+
+	if *needs != "" && !plugin.ValidNeeds(*needs) {
+		fmt.Fprintln(w, "no proof, do not act: --needs is merge, release or delete")
+		return plugin.ApproveNoProof, nil
+	}
+
+	code, err := plugin.CheckApproval(ctx, env, *channel, positional[0], *needs, w)
+	if err != nil {
+		return 0, fmt.Errorf("approve check: %w", err)
+	}
+
+	return code, nil
+}
