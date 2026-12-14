@@ -338,7 +338,7 @@ exit 0 is a yes.** For any other exit, do not act.
 |---|---|
 | 0 | The gateway wrote an answer that says yes. The answer is for this question, is at most 24 hours old, and has the needs that you gave. |
 | 1 | The gateway wrote an answer that says no. |
-| 2 | There is no proof. The line says why: for example no answer, no pinned gateway, an answer that a seat wrote and not the gateway, an answer for another row, an answer that is too old, a question that needs `merge` when you gave no `--needs`, or a question with choices (parley does not check choices yet). |
+| 2 | There is no proof. The line says why: for example no answer, no pinned gateway, an answer that a seat wrote and not the gateway, an answer for another row, an answer that is too old, an answer for another session, a question that needs `merge` when you gave no `--needs`, an answer from an old gateway that has no `needs`, or a question with choices (parley does not check choices yet). |
 | 3, 4 | parley is not signed in, or cannot read the channel. |
 
 How parley checks:
@@ -349,6 +349,13 @@ How parley checks:
 - Only an answer with the gateway's stamp counts (`_by` is the pinned
   gateway member, `_act` is empty). A false answer that comes first changes
   nothing: parley reads all answers.
+- The answer must be for the one who asked: its `to` is the session that
+  wrote the question, and it names the question twice (`reply_to` and
+  `content.slack.question`). The stamp and the position are not enough
+  alone, because a decision from another channel can land on a question that
+  has the same id.
+- parley reads `needs` by its exact key. A key that looks like it (`Needs`,
+  `needs `) is no proof, and neither is a key that stands twice in a row.
 - With `--needs`, the question and the answer must both have exactly that
   word. If the question has a `needs` and you give no `--needs`, the exit is
   2 and the line names the flag.

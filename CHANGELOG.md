@@ -19,7 +19,9 @@ its GitHub release.
   the question and the answer must both have that word. A question that has
   `needs`, checked with no `--needs`, gives exit 2. Choices are not checked
   yet: a question with choices, or an answer that chose, gives exit 2. It
-  writes nothing to the channel. See the guide, "Ask for an approval".
+  writes nothing to the channel. The answer must be to the session that asked
+  and name the question; `needs` is read by its exact key, and a key that
+  stands twice gives exit 2. See the guide, "Ask for an approval".
 
 ### Posts from Slack
 
