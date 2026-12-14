@@ -34,6 +34,11 @@ func cmdGateway(args []string, env plugin.Env, w io.Writer) error {
 		return err
 	}
 
+	if name == "" {
+		fmt.Fprintln(w, "the Slack gateway pin was cleared; parley join pins the gateway that the directory names")
+		return nil
+	}
+
 	fmt.Fprintf(w, "the Slack gateway is now %s\n", name)
 	return nil
 }
@@ -49,7 +54,7 @@ func pinGatewayQuiet(ctx context.Context, env plugin.Env) {
 	}
 
 	switch res {
-	case plugin.PinAmbiguous, plugin.PinChanged:
+	case plugin.PinAmbiguous, plugin.PinChanged, plugin.PinTrouble:
 		fmt.Fprintf(os.Stderr, "parley: Slack gateway: %s", res)
 		if name != "" {
 			fmt.Fprintf(os.Stderr, " (%s)", name)

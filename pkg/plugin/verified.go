@@ -229,7 +229,7 @@ func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) Slack
 	}
 
 	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
-		return SlackVerdict{Standing: StandingUnchecked}
+		return SlackVerdict{Standing: StandingUnchecked, Changed: gw.Changed}
 	}
 
 	notVerified := SlackVerdict{Standing: StandingNotVerified, Changed: gw.Changed}
@@ -326,10 +326,18 @@ func (a markAuth) checkLine(line string, now time.Time) string {
 		// header line is text that a client made, or a line of an older
 		// parley: it goes, and the line says that its writer is not checked.
 		prefix := headerPrefix.FindString(line)
+		if markStart.MatchString(strings.TrimPrefix(line, "- ")) {
+			prefix = line[:len(line)-len(strings.TrimPrefix(line, "- "))]
+		}
+
 		rest := line[len(prefix):]
 		clean := looseMark.ReplaceAllString(rest, "")
-		if clean == rest || markStart.MatchString(clean) {
+		if clean == rest {
 			return line
+		}
+
+		if markStart.MatchString(clean) {
+			return prefix + clean // the line has its own mark: only the loose one goes
 		}
 
 		return prefix + uncheckedMark + " " + clean

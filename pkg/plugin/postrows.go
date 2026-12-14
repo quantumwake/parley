@@ -118,7 +118,7 @@ func fillContent(row *PostRow, content json.RawMessage) {
 		return
 	}
 
-	row.Text = strings.TrimRight(str(m["text"]), "\n")
+	row.Text = neutralizeMarks(strings.TrimRight(str(m["text"]), "\n"))
 	row.Stage = cleanField(str(m["stage"]))
 	row.Outcome = cleanField(str(m["outcome"]))
 	row.Subject = cleanField(str(m["subject"]))
