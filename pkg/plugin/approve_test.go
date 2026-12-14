@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -763,5 +764,32 @@ func TestApproveCheckAChannelNameThatFitsTwo(t *testing.T) {
 
 	if id, same, err := channelNamed(ctx, Env{DataDir: t.TempDir()}, st, "file-"+a.ID); err != nil || id != "file-"+a.ID || same != nil {
 		t.Fatalf("%q %v %v", id, same, err)
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+// A line that cannot be written is no proof: not even a true yes is exit 0.
+func TestSayNeedsAWritableLine(t *testing.T) {
+	yes := check(rowsOf(qRow(nil), goodAnswer()), "merge", knownGW)
+	wantExit(t, "the verdict", yes, 0)
+	if code, err := say(brokenWriter{}, yes); code == 0 || err == nil {
+		t.Fatalf("a yes that nobody can read: exit %d, %v", code, err)
+	}
+
+	var w bytes.Buffer
+	if code, err := say(&w, yes); code != 0 || err != nil || !strings.HasSuffix(w.String(), "\n") {
+		t.Fatalf("%d %v %q", code, err, w.String())
+	}
+}
+
+// With no identity the line says so.
+func TestApproveCheckTheLineSaysWhenTheIdentityIsNotKnown(t *testing.T) {
+	w := who(knownGW)
+	w.Me = ""
+	if got := judgeApproval(rowsOf(qRow(nil), goodAnswer()), testQ, "merge", w); got.Exit != 2 || !strings.Contains(got.Line, "does not know which identity") {
+		t.Fatalf("%+v", got)
 	}
 }

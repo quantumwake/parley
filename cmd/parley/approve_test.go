@@ -157,8 +157,15 @@ func TestApproveCheckErrorsAreNeverZero(t *testing.T) {
 	} {
 		var w bytes.Buffer
 		code, err := cmdApprove(ctx, args, plugin.Env{DataDir: t.TempDir()}, &w)
-		if code == 0 {
-			t.Errorf("%q: exit 0 with error %v", args, err)
+		if code == 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("%q: exit %d, error %v", args, code, err)
 		}
+	}
+
+	// An error from the channel read: the code is not 0 either.
+	var w bytes.Buffer
+	code, err := cmdApprove(context.Background(), []string{"check", "01Q", "--channel", "no-such-channel-xyz"}, plugin.Env{DataDir: t.TempDir()}, &w)
+	if code == 0 || err == nil {
+		t.Errorf("a channel that is not there: exit %d, error %v", code, err)
 	}
 }
