@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -179,12 +180,13 @@ func gatewayOf(slug string, list []DirMember) (name string, ambiguous bool) {
 // gatewayPin is one pinned gateway: the member of one organization of one
 // directory, as the seat of this machine saw it.
 type gatewayPin struct {
-	Directory string `json:"directory"`
-	Tenant    string `json:"tenant"`
-	Seat      string `json:"seat,omitempty"` // which seat of this machine pinned it (seatKey)
-	Name      string `json:"name"`
-	MemberID  string `json:"member_id,omitempty"` // the member's own id, when the directory gave one
-	Created   string `json:"created,omitempty"`   // when the member was made, when the directory said
+	Directory string   `json:"directory"`
+	Tenant    string   `json:"tenant"`
+	Seat      string   `json:"seat,omitempty"`  // older files: the one seat that pinned it (seatKey)
+	Seats     []string `json:"seats,omitempty"` // the seats of this machine that use this pin (seatKey)
+	Name      string   `json:"name"`
+	MemberID  string   `json:"member_id,omitempty"` // the member's own id, when the directory gave one
+	Created   string   `json:"created,omitempty"`   // when the member was made, when the directory said
 
 	// Proposed is what the directory names now, when it is not the pin: a
 	// different name, or the same name on another member (one that was
@@ -200,6 +202,10 @@ type gatewayPin struct {
 // that this profile's data directory has met.
 type gatewayPins struct {
 	Pins []gatewayPin `json:"pins"`
+
+	// broken: the file exists and cannot be read or decoded. That is not "no
+	// pin": a pending "member changed" may be lost with it.
+	broken bool
 }
 
 // gatewayPinPath is the file that holds the pins.
@@ -218,12 +224,12 @@ func readGatewayPins(path string) gatewayPins {
 	}
 
 	b, err := os.ReadFile(path)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return f
 	}
 
-	if json.Unmarshal(b, &f) != nil {
-		return gatewayPins{}
+	if err != nil || json.Unmarshal(b, &f) != nil {
+		return gatewayPins{broken: true}
 	}
 
 	return f
@@ -278,42 +284,163 @@ func seatKey(env Env) string {
 	return env.Profile.Label() + "/" + IdentityName(env)
 }
 
-// find is the entry for env. With a tenant named (STATEFS_TENANT, or the
-// profile's), the entry of that organization. With none, only an entry that
-// this very seat pinned: no seat takes the pin of another organization.
-// Anything else is no entry, and the gateway is "not checked".
-func (f gatewayPins) find(env Env) (int, bool) {
-	at, n := -1, 0
-	tenant := strings.TrimSpace(env.Tenant)
-	for i, p := range f.Pins {
-		if !SameDirectory(p.Directory, env.Directory) {
-			continue
-		}
+// pinGroup is every entry of the file for one directory and organization,
+// as one pin. An older file has one entry for each seat; entries that name
+// the same member are one pin. Entries that do not agree are a conflict.
+type pinGroup struct {
+	pin      gatewayPin
+	conflict bool
+}
 
-		if tenant != "" && tenant != p.Tenant {
-			continue
-		}
-
-		if tenant == "" && (p.Seat == "" || p.Seat != seatKey(env)) {
-			continue
-		}
-
-		at, n = i, n+1
+// seatsOf are the seats that use a pin.
+func (p gatewayPin) seatsOf() []string {
+	seats := append([]string(nil), p.Seats...)
+	if p.Seat != "" {
+		seats = append(seats, p.Seat)
 	}
 
-	return at, n == 1
+	return seats
+}
+
+func (p gatewayPin) hasSeat(seat string) bool {
+	for _, s := range p.seatsOf() {
+		if s != "" && s == seat {
+			return true
+		}
+	}
+
+	return false
+}
+
+// agrees says whether two entries name the same member: the same name, and
+// the same id and creation time where both have them.
+func (p gatewayPin) agrees(o gatewayPin) bool {
+	if p.Name != o.Name {
+		return false
+	}
+
+	if p.MemberID != "" && o.MemberID != "" && p.MemberID != o.MemberID {
+		return false
+	}
+
+	if p.Created != "" && o.Created != "" && p.Created != o.Created {
+		return false
+	}
+
+	return p.Proposed == "" || o.Proposed == "" || (p.Proposed == o.Proposed && p.ProposedID == o.ProposedID && p.ProposedCreated == o.ProposedCreated)
+}
+
+// groups merges the entries of each directory and organization.
+func (f gatewayPins) groups() []pinGroup {
+	var out []pinGroup
+	for _, p := range f.Pins {
+		at := -1
+		for i, g := range out {
+			if SameDirectory(g.pin.Directory, p.Directory) && g.pin.Tenant == p.Tenant {
+				at = i
+			}
+		}
+
+		if at < 0 {
+			p.Seats, p.Seat = p.seatsOf(), ""
+			out = append(out, pinGroup{pin: p})
+			continue
+		}
+
+		g := &out[at]
+		if !g.pin.agrees(p) {
+			g.conflict = true
+		}
+
+		g.pin.Seats = append(g.pin.Seats, p.seatsOf()...)
+		if g.pin.MemberID == "" {
+			g.pin.MemberID = p.MemberID
+		}
+
+		if g.pin.Created == "" {
+			g.pin.Created = p.Created
+		}
+
+		if g.pin.Proposed == "" {
+			g.pin.Proposed, g.pin.ProposedID, g.pin.ProposedCreated = p.Proposed, p.ProposedID, p.ProposedCreated
+		}
+	}
+
+	return out
+}
+
+// pinState is how a pin lookup ended.
+type pinState int
+
+const (
+	pinNone    pinState = iota // no pin for this seat
+	pinFound                   // one pin
+	pinTrouble                 // the file cannot be read, or its pins disagree: fail closed
+)
+
+// lookup is the pin of env. With a tenant named (STATEFS_TENANT, or the
+// profile's), the pin of that organization. With none, the pin of the
+// organization that this very seat pinned: no seat takes the pin of
+// another organization, and a seat that pinned two has no one.
+func (f gatewayPins) lookup(env Env) (pinGroup, pinState) {
+	if f.broken {
+		return pinGroup{}, pinTrouble
+	}
+
+	tenant := strings.TrimSpace(env.Tenant)
+	var found []pinGroup
+	for _, g := range f.groups() {
+		if !SameDirectory(g.pin.Directory, env.Directory) {
+			continue
+		}
+
+		if tenant != "" && tenant != g.pin.Tenant {
+			continue
+		}
+
+		if tenant == "" && !g.pin.hasSeat(seatKey(env)) {
+			continue
+		}
+
+		found = append(found, g)
+	}
+
+	switch {
+	case len(found) == 0 || len(found) > 1:
+		return pinGroup{}, pinNone
+	case found[0].conflict:
+		return found[0], pinTrouble
+	}
+
+	return found[0], pinFound
+}
+
+// put makes g the one entry of its directory and organization.
+func (f *gatewayPins) put(g gatewayPin) {
+	kept := f.Pins[:0:0]
+	for _, p := range f.Pins {
+		if !(SameDirectory(p.Directory, g.Directory) && p.Tenant == g.Tenant) {
+			kept = append(kept, p)
+		}
+	}
+
+	g.Seat = ""
+	f.Pins = append(kept, g)
 }
 
 // pinnedGateway is what a hook knows of the gateway: it reads the file,
-// and asks nobody.
+// and asks nobody. A file that cannot be trusted is "changed": the mark
+// asks for `parley gateway confirm`, and nothing is verified.
 func pinnedGateway(env Env) (slug string, gw Gateway) {
-	f := readGatewayPins(gatewayPinPath(env))
-	i, ok := f.find(env)
-	if !ok {
+	g, state := readGatewayPins(gatewayPinPath(env)).lookup(env)
+	switch state {
+	case pinTrouble:
+		return "", Gateway{Changed: true}
+	case pinNone:
 		return "", Gateway{}
 	}
 
-	p := f.Pins[i]
+	p := g.pin
 	if !isGatewayCandidate(p.Tenant, p.Name) {
 		return "", Gateway{}
 	}
@@ -331,6 +458,7 @@ const (
 	PinChanged   PinResult = "the directory names another gateway; run parley gateway confirm in a terminal to accept it"
 	PinAmbiguous PinResult = "two members have the gateway's name; nothing is pinned"
 	PinFailed    PinResult = "the directory did not answer"
+	PinTrouble   PinResult = "the pin file cannot be trusted (it cannot be read, or its pins disagree); run parley gateway confirm in a terminal to clear it"
 )
 
 // memberNamed is the live member with this name.
@@ -391,14 +519,23 @@ func PinGateway(ctx context.Context, env Env, dir MemberDirectory) (PinResult, s
 	res := PinNone
 	err = withPinLock(path, func() error {
 		f := readGatewayPins(path)
+		if f.broken {
+			res = PinTrouble
+			return nil
+		}
+
+		var group pinGroup
 		at := -1
-		for i, p := range f.Pins {
-			if SameDirectory(p.Directory, env.Directory) && p.Tenant == slug && (p.Seat == "" || p.Seat == seatKey(env)) {
-				at = i
+		for _, g := range f.groups() {
+			if SameDirectory(g.pin.Directory, env.Directory) && g.pin.Tenant == slug {
+				group, at = g, 0
 			}
 		}
 
 		switch {
+		case at >= 0 && group.conflict:
+			res = PinTrouble
+			return nil
 		case ambiguous && at < 0:
 			res = PinAmbiguous
 			return nil
@@ -406,27 +543,35 @@ func PinGateway(ctx context.Context, env Env, dir MemberDirectory) (PinResult, s
 			res = PinNone
 			return nil
 		case at < 0:
-			f.Pins = append(f.Pins, gatewayPin{Directory: env.Directory, Tenant: slug, Seat: seatKey(env), Name: name, MemberID: m.ID, Created: m.Created, PinnedMs: judgeNow().UnixMilli()})
+			f.put(gatewayPin{Directory: env.Directory, Tenant: slug, Seats: []string{seatKey(env)}, Name: name, MemberID: m.ID, Created: m.Created, PinnedMs: judgeNow().UnixMilli()})
 			res = PinSet
 			return writeGatewayPins(path, f)
 		}
 
-		p := &f.Pins[at]
+		p := group.pin
+		known := p.hasSeat(seatKey(env))
+		if !known {
+			p.Seats = append(p.Seats, seatKey(env))
+		}
+
 		switch {
 		case p.sameMember(m) && p.Proposed == "":
 			res = PinKept
-			return nil
+			if known && len(f.Pins) == len(f.groups()) {
+				return nil
+			}
 		case p.sameMember(m):
 			p.Proposed, p.ProposedID, p.ProposedCreated = "", "", ""
 			res = PinKept
-			return writeGatewayPins(path, f)
-		case p.Proposed == name && p.ProposedID == m.ID && p.ProposedCreated == m.Created:
+		case p.Proposed == name && p.ProposedID == m.ID && p.ProposedCreated == m.Created && known:
 			res = PinChanged
 			return nil
+		default:
+			p.Proposed, p.ProposedID, p.ProposedCreated = name, m.ID, m.Created
+			res = PinChanged
 		}
 
-		p.Proposed, p.ProposedID, p.ProposedCreated = name, m.ID, m.Created
-		res = PinChanged
+		f.put(p)
 		return writeGatewayPins(path, f)
 	})
 	if err != nil {
@@ -452,12 +597,20 @@ func ConfirmGateway(env Env) (string, error) {
 	var name string
 	err := withPinLock(path, func() error {
 		f := readGatewayPins(path)
-		i, ok := f.find(env)
-		if !ok || f.Pins[i].Proposed == "" {
+		g, state := f.lookup(env)
+		switch {
+		case f.broken:
+			// A person clears a file that cannot be read. The next join pins
+			// what the directory names.
+			return os.Remove(path)
+		case state == pinTrouble:
+			f.dropGroup(g.pin)
+			return writeGatewayPins(path, f)
+		case state != pinFound || g.pin.Proposed == "":
 			return errors.New("no change waits for a confirmation")
 		}
 
-		p := &f.Pins[i]
+		p := g.pin
 		if !isGatewayCandidate(p.Tenant, p.Proposed) {
 			return errors.New("the proposed name is not a gateway name of this organization")
 		}
@@ -465,20 +618,35 @@ func ConfirmGateway(env Env) (string, error) {
 		p.Name, p.MemberID, p.Created = p.Proposed, p.ProposedID, p.ProposedCreated
 		p.Proposed, p.ProposedID, p.ProposedCreated, p.PinnedMs = "", "", "", judgeNow().UnixMilli()
 		name = p.Name
+		f.put(p)
 		return writeGatewayPins(path, f)
 	})
 	return name, err
 }
 
+// dropGroup removes every entry of the directory and organization of p.
+func (f *gatewayPins) dropGroup(p gatewayPin) {
+	kept := f.Pins[:0:0]
+	for _, e := range f.Pins {
+		if !(SameDirectory(e.Directory, p.Directory) && e.Tenant == p.Tenant) {
+			kept = append(kept, e)
+		}
+	}
+
+	f.Pins = kept
+}
+
 // GatewayStatus says, in one line, what is pinned for env.
 func GatewayStatus(env Env) string {
-	f := readGatewayPins(gatewayPinPath(env))
-	i, ok := f.find(env)
-	if !ok {
+	g, state := readGatewayPins(gatewayPinPath(env)).lookup(env)
+	switch state {
+	case pinTrouble:
+		return "the Slack gateway pin cannot be trusted (the file cannot be read, or two pins disagree): nothing is verified until a person runs parley gateway confirm in a terminal; then parley join pins the gateway again"
+	case pinNone:
 		return "no Slack gateway is pinned for this seat (parley join or parley arm pins it when the directory lists one)"
 	}
 
-	p := f.Pins[i]
+	p := g.pin
 	s := fmt.Sprintf("Slack gateway of %s: %s", p.Tenant, p.Name)
 	if p.Proposed != "" {
 		s += fmt.Sprintf("; the directory names %s now (another member): run parley gateway confirm in a terminal to accept it", p.Proposed)

@@ -520,7 +520,7 @@ func TestAPinWithNoTenantInTheEnvIsOnlyForTheSeatThatMadeIt(t *testing.T) {
 
 	// The file of an older build has no seat: with no tenant it is not used.
 	f := readGatewayPins(gatewayPinPath(env))
-	f.Pins[0].Seat = ""
+	f.Pins[0].Seat, f.Pins[0].Seats = "", nil
 	_ = writeGatewayPins(gatewayPinPath(env), f)
 	if _, gw := pinnedGateway(env); gw.Name != "" {
 		t.Fatalf("a pin with no seat was used with no tenant: %+v", gw)

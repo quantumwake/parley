@@ -117,7 +117,7 @@ func TestPinsOfTwoSeatsThatAgreeOrNot(t *testing.T) {
 			t.Errorf("%s: the status does not say what to do: %s", name, s)
 		}
 
-		if res, _, err := PinGateway(ctx, base, dirOf(svc(testGW))); err != nil || res != PinChanged {
+		if res, _, err := PinGateway(ctx, base, dirOf(svc(testGW))); err != nil || res != PinTrouble {
 			t.Errorf("%s: PinGateway %v %v", name, res, err)
 		}
 

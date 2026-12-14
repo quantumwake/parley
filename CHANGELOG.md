@@ -7,6 +7,15 @@ its GitHub release.
 
 ### Posts from Slack
 
+- A body never carries a mark: the opening bracket of any text in a body that
+  reads as a mark (other letter case, spaces or invisible characters,
+  full-width brackets) becomes a parenthesis, in every text route. `--json`
+  stays raw.
+- One pin for each directory and organization, shared by the seats of one
+  data folder. A pin file that cannot be read, or pins that disagree, fail
+  closed: the mark asks for `parley gateway confirm`, and a person clears the
+  file with it. A short mark key file is made again, in one step.
+
 - A Slack gateway copies Slack messages into a channel. parley now shows
   what the writer may do, first in the line of the post, right after the
   channel name and before any text that a client wrote: `[VERIFIED member

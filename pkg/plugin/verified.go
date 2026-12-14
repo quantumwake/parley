@@ -229,7 +229,7 @@ func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) Slack
 	}
 
 	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
-		return SlackVerdict{Standing: StandingUnchecked}
+		return SlackVerdict{Standing: StandingUnchecked, Changed: gw.Changed}
 	}
 
 	notVerified := SlackVerdict{Standing: StandingNotVerified, Changed: gw.Changed}

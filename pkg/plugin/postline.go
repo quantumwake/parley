@@ -37,6 +37,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -209,30 +210,58 @@ var (
 // another process, so a kept line is shown without it.
 func newMarkAuth(env Env) markAuth {
 	if env.DataDir != "" {
-		path := filepath.Join(env.DataDir, "slack-mark.key")
-		if b, err := os.ReadFile(path); err == nil && len(b) >= 32 {
-			return markAuth{key: b}
-		}
-
-		if key := freshKey(); key != nil && os.MkdirAll(env.DataDir, 0o700) == nil {
-			hexKey := []byte(hex.EncodeToString(key))
-			if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-				_, werr := f.Write(hexKey)
-				f.Close()
-				if werr == nil {
-					return markAuth{key: hexKey}
-				}
-			}
-
-			// Another process made it first.
-			if b, err := os.ReadFile(path); err == nil && len(b) >= 32 {
-				return markAuth{key: b}
-			}
+		if key := loadMarkKey(filepath.Join(env.DataDir, "slack-mark.key")); key != nil {
+			return markAuth{key: key}
 		}
 	}
 
 	memKeyOnce.Do(func() { memKey = freshKey() })
 	return markAuth{key: memKey}
+}
+
+// loadMarkKey reads the key file. A file that is missing, empty or short is
+// made again under a lock, in one step: the new key is written to a temporary
+// file (mode 0600) and renamed, so no other process reads half a key. nil
+// means this process has no key file and uses its own key.
+func loadMarkKey(path string) []byte {
+	if key := readMarkKey(path); key != nil {
+		return key
+	}
+
+	var key []byte
+	err := withPinLock(path, func() error {
+		if key = readMarkKey(path); key != nil {
+			return nil // another process made it while this one waited
+		}
+
+		fresh := freshKey()
+		if fresh == nil {
+			return errors.New("no random key")
+		}
+
+		hexKey := []byte(hex.EncodeToString(fresh))
+		if err := writeFileAtomic(path, hexKey); err != nil {
+			return err
+		}
+
+		key = hexKey
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+
+	return key
+}
+
+// readMarkKey is the key in the file, or nil when it is missing or short.
+func readMarkKey(path string) []byte {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 32 {
+		return nil
+	}
+
+	return b
 }
 
 func freshKey() []byte {
@@ -244,6 +273,11 @@ func freshKey() []byte {
 	return b
 }
 
+// A local process of the same user can read and write these files (the key and
+// the pin); that is outside of what the mark proves. The mark proves that a
+// line was made by this parley and the gateway's stamp, not that the machine
+// is safe from its own user.
+//
 // sign is the proof for a mark: 12 hex characters of an HMAC over the
 // post's id, the member, the right and the end of the right.
 func (a markAuth) sign(id, member, right, until string) string {
@@ -263,8 +297,8 @@ func (a markAuth) valid(id, member, right, until, sig string) bool {
 }
 
 // neutralizeMarks changes the opening bracket of every text in a body that a
-// reader takes for one of parley's marks ("[VERIFIED member ...",
-// "[NOT VERIFIED ...", "[Slack writer not checked]") into "(". A reader does
+// reader takes for one of parley's marks (the verified mark, the not-verified
+// mark and the writer-not-checked mark) into "(". A reader does
 // not see letter case, spaces, invisible or combining characters, nor the
 // difference between "[" and its full-width or look-alike forms, so the
 // text is judged without them. Any other text with brackets (a Markdown
