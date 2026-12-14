@@ -53,6 +53,13 @@ func main() {
 	netfence.Set(plugin.CurrentProfile().Policy())
 	http.DefaultTransport = netfence.Transport()
 
+	// Help for `approve check`, wherever the words stand, is a usage line and
+	// exit 2, never 0 (approveHelp).
+	if approveHelp(os.Args[1:]) {
+		fmt.Println("no proof, do not act: " + approveUsage)
+		os.Exit(2)
+	}
+
 	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
 		usage()
 		os.Exit(0)

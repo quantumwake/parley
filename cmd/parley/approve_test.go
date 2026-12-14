@@ -128,6 +128,25 @@ func TestApproveCheckNeverEndsInZeroByHelp(t *testing.T) {
 		}
 	}
 
+	// Help in front of, or around, the command: with check among the
+	// arguments, help ends with 2. `parley help approve` alone may show help.
+	for _, args := range [][]string{
+		{"--help", "approve", "check", "01Q", "--channel", "platform"},
+		{"-h", "approve", "check", "01Q"},
+		{"help", "approve", "check", "01Q", "--channel", "platform"},
+		{"help", "approve", "check"},
+		{"--profile", "x", "--help", "approve", "check", "01Q"},
+		{"--profile", "x", "help", "approve", "check", "01Q"},
+		{"conversation", "approve", "check", "01Q", "--channel", "platform", "-h"},
+		{"conversation", "approve", "check", "--help"},
+		{"approve", "check", "help"},
+		{"check", "approve", "--help"},
+	} {
+		if code, out := runParley(t, bin, nil, args...); code != 2 {
+			t.Errorf("%q: exit %d, want 2:\n%s", args, code, out)
+		}
+	}
+
 	// The same with the option on a profile flag in front.
 	if code, _ := runParley(t, bin, nil, "--profile", "x", "approve", "check", "01Q", "--help"); code == 0 {
 		t.Errorf("a profile flag in front gave exit 0")

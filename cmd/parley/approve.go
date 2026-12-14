@@ -69,3 +69,36 @@ func cmdApprove(ctx context.Context, args []string, env plugin.Env, w io.Writer)
 
 	return code, nil
 }
+
+// approveHelp says whether args ask for help while `approve` and `check` are
+// among them. A help flag counts anywhere; the word "help" only before
+// "approve" (a channel can be named help).
+func approveHelp(args []string) bool {
+	at, check := -1, false
+	for i, a := range args {
+		switch a {
+		case "approve":
+			if at < 0 {
+				at = i
+			}
+		case "check":
+			check = true
+		}
+	}
+
+	if at < 0 || !check {
+		return false
+	}
+
+	for i, a := range args {
+		if a == "--" {
+			return false
+		}
+
+		if isHelpFlag(a) || (a == "help" && i < at) {
+			return true
+		}
+	}
+
+	return false
+}
