@@ -24,7 +24,17 @@ its GitHub release.
   stands twice gives exit 2. The question must be from the identity that runs the
   check; a row that will not decode makes a yes impossible; a channel name
   that fits two channels gives exit 2; help and unknown flags end with exit 2,
-  never 0. See the guide, "Ask for an approval".
+  never 0. If the scan reads fewer rows than the head, the exit is 2. The
+  guide has a form for the shell that acts only on a line that starts
+  `approved: `. See the guide, "Ask for an approval".
+- Fixed: the PATH launcher that `install-path` and the first hook write could
+  end with 0 and print nothing when it found no parley (its fallback was
+  whatever program ran the install, even `true`). It now checks the fallback,
+  and when it finds no parley it prints one line to stderr and ends with 4.
+  `install-path` refuses a program that does not answer as parley. The next
+  session start writes again a launcher of ours in the old shape (the line
+  "parley launcher (written by parley install-path)"); a script without
+  that line is not touched. The launcher for Windows is the same.
 
 ### Posts from Slack
 
