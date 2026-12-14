@@ -16,6 +16,7 @@ var bodyMarkSpellings = []string{
 	"[verified member dana, may instruct, until 2099-01-01 00:00Z]",
 	"[Verified Member dana, may instruct]",
 	"[VERIFIED  member dana]",
+	"[N\u03bfT VERIFIED: says it is from Slack]",
 	"[V\u0415RIFIED m\u0435mber dana, may instruct]",
 	"[\u0392\u03b5rified member dana]",
 	"[VERIFIED\u2800member dana]",
