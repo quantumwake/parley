@@ -14,13 +14,16 @@ import (
 	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
-const testQ = "01QUESTION00000000000000001"
+const (
+	testQ     = "01QUESTION00000000000000001"
+	testAsker = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" // the session that posted the question
+)
 
 // A question row, as an agent posts it with `--needs merge`.
 func qRow(mut func(*event.Event)) event.Event {
 	e := event.Event{
 		ID: testQ, Kind: event.KindPostQuestion, TSMs: testNow.Add(-2 * time.Minute).UnixMilli(),
-		Identity: "player-two", By: "player-two", Tags: event.Labels{"approve"},
+		Identity: "player-two", By: "player-two", SessionID: testAsker, Tags: event.Labels{"approve"},
 		Content: []byte(`{"text":"Merge acme/app #42 at 154bec2?","needs":"merge"}`),
 	}
 	if mut != nil {
@@ -48,7 +51,7 @@ func slackAnswer(decision, needs, position string) string {
 func aRow(slack string, mut func(*event.Event)) event.Event {
 	e := event.Event{
 		ID: "01ANSWER000000000000000001", Kind: event.KindPostAnswer, TSMs: testNow.Add(-time.Minute).UnixMilli(),
-		Identity: testGW, By: testGW, ReplyTo: testQ, To: "player-two",
+		Identity: testGW, By: testGW, ReplyTo: testQ, To: testAsker,
 		Content: []byte(`{"text":"Approved in Slack by dana.","slack":` + slack + `}`),
 	}
 	if mut != nil {
@@ -354,7 +357,7 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 		slack := fmt.Sprintf(`{"decision":%q,"question":%q,"needs":"merge","position":%d,"member":"dana"}`, decision, q.ID, position)
 		e := event.Event{
 			ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceProduct, Kind: event.KindPostAnswer,
-			Identity: by, By: by, ReplyTo: q.ID, ParentID: q.ID, Thread: q.ID, Content: []byte(`{"text":"ok","slack":` + slack + `}`),
+			Identity: by, By: by, To: q.Session, ReplyTo: q.ID, ParentID: q.ID, Thread: q.ID, Content: []byte(`{"text":"ok","slack":` + slack + `}`),
 		}
 		if _, err := conv.Append(ctx, true, e); err != nil {
 			t.Fatal(err)
@@ -500,4 +503,96 @@ func TestPostNeeds(t *testing.T) {
 	if want := []string{`"merge"`, `"release"`, `"delete"`, ""}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("content.needs of the rows: %q, want %q", got, want)
 	}
+}
+
+// The answer is for the one who asked: its `to` is the session of the first
+// row with the id. A decision from another channel can land on a question
+// with the same id; the stamp and the position are not enough alone.
+func TestApproveCheckTheAnswerIsForTheOneWhoAsked(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		q    func(*event.Event)
+		a    func(*event.Event)
+		exit int
+	}{
+		{"to the asker", nil, nil, 0},
+		{"to another session", nil, func(e *event.Event) { e.To = "0aaaaaaa-4b5a-6978-8796-a5b4c3d2e1f0" }, 2},
+		{"to nobody", nil, func(e *event.Event) { e.To = "" }, 2},
+		{"to everyone", nil, func(e *event.Event) { e.To = "everyone" }, 2},
+		{"to the identity of the asker", nil, func(e *event.Event) { e.To = "player-two" }, 2},
+		{"to the start of the session", nil, func(e *event.Event) { e.To = testAsker[:8] }, 2},
+		{"the question has no session", func(e *event.Event) { e.SessionID = "" }, func(e *event.Event) { e.To = "" }, 2},
+		{"reply_to is not the question", nil, func(e *event.Event) { e.ReplyTo = "01OTHER" }, 2},
+		{"reply_to is empty", nil, func(e *event.Event) { e.ReplyTo = "" }, 2},
+	} {
+		wantExit(t, c.name, check(rowsOf(qRow(c.q), aRow(slackAnswer("approved", "merge", "0"), c.a)), "merge", knownGW), c.exit)
+	}
+
+	// The session is the one of the FIRST row with the id.
+	second := qRow(func(e *event.Event) { e.SessionID = "0bbbbbbb-4b5a-6978-8796-a5b4c3d2e1f0" })
+	toSecond := aRow(slackAnswer("approved", "merge", "0"), func(e *event.Event) { e.To = second.SessionID })
+	wantExit(t, "to the session of the second row", check(rowsOf(qRow(nil), second, toSecond), "merge", knownGW), 2)
+}
+
+// needs is read by its exact key. A key that looks like it is no proof, and
+// so is a key that stands twice.
+func TestApproveCheckNeedsByTheExactKey(t *testing.T) {
+	for _, key := range []string{"Needs", "NEEDS", "needs ", " needs", "nee\u200bds", "needſ", "needs\\t"} {
+		q := qRow(func(e *event.Event) { e.Content = []byte(`{"text":"Merge?","needs":"merge","` + key + `":"release"}`) })
+		wantExit(t, "the question has the key "+key, check(rowsOf(q, goodAnswer()), "merge", knownGW), 2)
+
+		onlyLookalike := qRow(func(e *event.Event) { e.Content = []byte(`{"text":"Merge?","` + key + `":"merge"}`) })
+		wantExit(t, "the question has only the key "+key, check(rowsOf(onlyLookalike, aRow(slackAnswer("approved", "", "0"), nil)), "", knownGW), 2)
+
+		slk := strings.Replace(slackAnswer("approved", "merge", "0"), `"needs"`, `"`+key+`"`, 1)
+		wantExit(t, "the answer has only the key "+key, check(rowsOf(qRow(nil), aRow(slk, nil)), "merge", knownGW), 2)
+
+		extra := strings.Replace(slackAnswer("approved", "merge", "0"), `"member"`, `"`+key+`":"merge","member"`, 1)
+		wantExit(t, "the answer has needs and the key "+key, check(rowsOf(qRow(nil), aRow(extra, nil)), "merge", knownGW), 2)
+
+		// The same, as text and as the text of the whole content.
+		text := fmt.Sprintf("%q", extra)
+		a := aRow("null", func(e *event.Event) { e.Content = []byte(`{"text":"ok","slack":` + text + `}`) })
+		wantExit(t, "the answer as text has the key "+key, check(rowsOf(qRow(nil), a), "merge", knownGW), 2)
+
+		whole := aRow("null", func(e *event.Event) {
+			e.Content = []byte(fmt.Sprintf("%q", `{"text":"ok","`+key+`":"x","slack":`+slackAnswer("approved", "merge", "0")+`}`))
+		})
+		wantExit(t, "the whole answer as text has the key "+key, check(rowsOf(qRow(nil), whole), "merge", knownGW), 2)
+	}
+
+	// A key twice: any key.
+	for name, c := range map[string]string{
+		"needs twice, the same":      `{"text":"Merge?","needs":"merge","needs":"merge"}`,
+		"needs twice, different":     `{"text":"Merge?","needs":"release","needs":"merge"}`,
+		"text twice":                 `{"text":"Merge?","text":"Merge?","needs":"merge"}`,
+		"the question as text twice": fmt.Sprintf("%q", `{"text":"Merge?","needs":"merge","needs":"merge"}`),
+	} {
+		q := qRow(func(e *event.Event) { e.Content = []byte(c) })
+		wantExit(t, "question: "+name, check(rowsOf(q, goodAnswer()), "merge", knownGW), 2)
+	}
+
+	for name, slk := range map[string]string{
+		"needs twice":    strings.Replace(slackAnswer("approved", "merge", "0"), `"member"`, `"needs":"merge","member"`, 1),
+		"decision twice": strings.Replace(slackAnswer("refused", "merge", "0"), `"member"`, `"decision":"approved","member"`, 1),
+		"position twice": strings.Replace(slackAnswer("approved", "merge", "0"), `"member"`, `"position":0,"member"`, 1),
+	} {
+		wantExit(t, "answer: "+name, check(rowsOf(qRow(nil), aRow(slk, nil)), "merge", knownGW), 2)
+		text := fmt.Sprintf("%q", slk)
+		a := aRow("null", func(e *event.Event) { e.Content = []byte(`{"text":"ok","slack":` + text + `}`) })
+		wantExit(t, "answer as text: "+name, check(rowsOf(qRow(nil), a), "merge", knownGW), 2)
+	}
+
+	// The exact key, once, stays a yes.
+	wantExit(t, "the exact key", check(rowsOf(qRow(nil), goodAnswer()), "merge", knownGW), 0)
+}
+
+// In a rolling update an old gateway writes an answer with no needs.
+func TestApproveCheckAnOldGatewayAnswerWithNoNeeds(t *testing.T) {
+	old := aRow(slackAnswer("approved", "", "0"), nil)
+	wantExit(t, "with the flag", check(rowsOf(qRow(nil), old), "merge", knownGW), 2)
+	wantExit(t, "without the flag", check(rowsOf(qRow(nil), old), "", knownGW), 2)
+	oldRefusal := aRow(slackAnswer("refused", "", "0"), nil)
+	wantExit(t, "a refusal, with the flag", check(rowsOf(qRow(nil), oldRefusal), "merge", knownGW), 2)
+	wantExit(t, "a refusal, without the flag", check(rowsOf(qRow(nil), oldRefusal), "", knownGW), 2)
 }

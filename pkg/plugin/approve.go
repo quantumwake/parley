@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/quantumwake/parley/pkg/conversation"
 	"github.com/quantumwake/parley/pkg/event"
@@ -141,6 +142,67 @@ func present(raw json.RawMessage) bool {
 	return text != "" && text != "[]" && text != "null"
 }
 
+// keyProblem says why the keys of a JSON object cannot be trusted, or "".
+// A key must stand once, and no key may look like "needs" and not be exactly
+// "needs" ("Needs", "needs ", "needſ"). The object can be given as text that
+// holds JSON. The keys are read from the raw text, with a map and a decoder,
+// never with a struct: encoding/json matches the keys of a struct without
+// regard to letter case.
+func keyProblem(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+
+	if text, ok := textOf(raw); ok {
+		raw = json.RawMessage(text)
+	}
+
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return ""
+	}
+
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return "has JSON that parley cannot read"
+		}
+
+		if seen[key] {
+			return "has a key twice"
+		}
+
+		seen[key] = true
+		if key != "needs" && looksLike(key, "needs") {
+			return "has a key that looks like needs and is not"
+		}
+
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return "has JSON that parley cannot read"
+		}
+	}
+
+	return ""
+}
+
+// looksLike says whether a key is word with another letter case, with
+// spaces, or with invisible characters.
+func looksLike(key, word string) bool {
+	var b strings.Builder
+	for _, r := range key {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+
+		b.WriteRune(r)
+	}
+
+	return strings.EqualFold(b.String(), word) || strings.EqualFold(strings.TrimSpace(key), word)
+}
+
 // needsOf reads the needs of a row: "" when it has none. ok is false when
 // it has a value that is not one of NeedsWords.
 func needsOf(m map[string]json.RawMessage) (word string, ok bool) {
@@ -189,13 +251,17 @@ func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now 
 		return noProof("the Slack gateway member changed; ask your user to run `parley gateway confirm` in a terminal")
 	}
 
-	question, copies := firstRowWithID(rows, qid)
+	question := firstRowWithID(rows, qid)
 	if question == nil {
 		return noProof("no row with this id in the channel")
 	}
 
 	if question.E.Kind != event.KindPostQuestion {
 		return noProof("the first row with this id is not a question")
+	}
+
+	if why := keyProblem(question.E.Content); why != "" {
+		return noProof("the question " + why)
 	}
 
 	qc := contentMap(question.E.Content)
@@ -219,7 +285,7 @@ func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now 
 
 	var verdicts []Approval
 	for _, a := range stamped {
-		verdicts = append(verdicts, judgeAnswer(a, *question, qNeeds, copies, now))
+		verdicts = append(verdicts, judgeAnswer(a, *question, qNeeds, now))
 	}
 
 	first := verdicts[0]
@@ -244,21 +310,15 @@ func needsReason(question, flag string) string {
 	}
 }
 
-// firstRowWithID is the first row with this id, and how many rows have it.
-func firstRowWithID(rows []approvalRow, id string) (first *approvalRow, n int) {
+// firstRowWithID is the first row with this id, or nil.
+func firstRowWithID(rows []approvalRow, id string) *approvalRow {
 	for i := range rows {
-		if rows[i].E.ID != id {
-			continue
+		if rows[i].E.ID == id {
+			return &rows[i]
 		}
-
-		if first == nil {
-			first = &rows[i]
-		}
-
-		n++
 	}
 
-	return first, n
+	return nil
 }
 
 // stampedAnswers are the answers to the question that carry the gateway's
@@ -284,8 +344,24 @@ func stampedAnswers(rows []approvalRow, question *approvalRow, qid string, gw Ga
 }
 
 // judgeAnswer judges one answer that has the gateway's stamp.
-func judgeAnswer(a, question approvalRow, qNeeds string, copies int, now time.Time) Approval {
-	slack := objectOf(contentMap(a.E.Content)["slack"])
+func judgeAnswer(a, question approvalRow, qNeeds string, now time.Time) Approval {
+	content := contentMap(a.E.Content)
+	slack := objectOf(content["slack"])
+
+	if why := keyProblem(a.E.Content); why != "" {
+		return noProof("the answer " + why)
+	}
+
+	if why := keyProblem(content["slack"]); why != "" {
+		return noProof("the answer " + why)
+	}
+
+	// The answer is for the one who asked: the session of the question. The
+	// stamp and the position are not enough alone: a decision from another
+	// channel can land on a question that has the same id.
+	if question.E.SessionID == "" || a.E.To != question.E.SessionID {
+		return noProof("the answer is not to the session that asked")
+	}
 
 	position, ok := positionOf(slack["position"])
 	if !ok {
