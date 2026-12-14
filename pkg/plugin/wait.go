@@ -1989,7 +1989,7 @@ func waitFailure(env Env, failed map[string]error, report []string, allFailed bo
 	detail := make([]string, 0, len(report))
 	refused := true
 	for _, name := range report {
-		detail = append(detail, fmt.Sprintf("%s: %v", name, failed[name]))
+		detail = append(detail, plainLine(fmt.Sprintf("%s: %v", name, failed[name])))
 		refused = refused && refusedForGood(env, failed[name])
 	}
 
@@ -2032,7 +2032,7 @@ func describeFailures(failed map[string]error) string {
 	sort.Strings(names)
 	parts := make([]string, len(names))
 	for i, name := range names {
-		parts[i] = fmt.Sprintf("%s: %v", name, failed[name])
+		parts[i] = plainLine(fmt.Sprintf("%s: %v", name, failed[name]))
 	}
 
 	return strings.Join(parts, "; ")

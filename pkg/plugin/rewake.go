@@ -513,7 +513,7 @@ func takeHeld(ctx context.Context, env Env, w io.Writer) error {
 			}
 
 			msg = strings.ReplaceAll(msg, "then run `parley wait` again", "then end your turn")
-			if _, err := fmt.Fprintf(w, "parley: %s\nThe other conversations are still listened for: end your turn and parley's hook carries on.\n", msg); err != nil {
+			if _, err := fmt.Fprintf(w, "parley: %s\nThe other conversations are still listened for: end your turn and parley's hook carries on.\n", plainLine(msg)); err != nil {
 				return err
 			}
 

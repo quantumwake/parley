@@ -144,7 +144,7 @@ func workflowContext(ctx context.Context, env Env) string {
 	joined := joinGranted(ctx, env)
 	joinedLine := ""
 	if len(joined) > 0 {
-		joinedLine = "Joined this session to the channels it was granted: " + strings.Join(joined, ", ") + "."
+		joinedLine = "Joined this session to the channels it was granted: " + plainLine(strings.Join(joined, ", ")) + "."
 		switch {
 		case WaitLive(env):
 		case rewakeShell(env):
@@ -208,7 +208,7 @@ func stageIsMine(s agentaccess.WorkflowStage, seat, identity string) bool {
 }
 
 func formatWorkflow(name, id, seat, identity string, wf agentaccess.Workflow) string {
-	field := func(s string) string { return firstLine(s, maxStartField) }
+	field := func(s string) string { return plainLine(firstLine(s, maxStartField)) }
 	label := field(name)
 	if label == "" {
 		label = field(id)
@@ -250,7 +250,7 @@ func formatWorkflow(name, id, seat, identity string, wf agentaccess.Workflow) st
 				fmt.Fprintf(&b, " (and %d more);", len(wf.Objectives)-i)
 				break
 			}
-			fmt.Fprintf(&b, " %s (--objective %s);", firstLine(o.Goal, maxStartGoal), field(o.EventID()))
+			fmt.Fprintf(&b, " %s (--objective %s);", plainLine(firstLine(o.Goal, maxStartGoal)), field(o.EventID()))
 		}
 	}
 	b.WriteString(" A move out of a ready stage needs an assessment on your claim from another seat; out of approved, from an approver.\n")

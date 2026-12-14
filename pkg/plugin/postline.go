@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -296,6 +297,12 @@ func (a markAuth) valid(id, member, right, until, sig string) bool {
 	return want != "" && sig != "" && hmac.Equal([]byte(want), []byte(sig))
 }
 
+// plainLine is a text that a client wrote, made safe to print on one line
+// of a list: no line break or control character, no invisible character, no
+// square bracket (so no mark), and no cap. Use it for names, descriptions,
+// tags, goals and error texts that hold a value of a row.
+func plainLine(s string) string { return cleanMax(s, 0) }
+
 // neutralizeMarks changes the opening bracket of every text in a body that a
 // reader takes for one of parley's marks (the verified mark, the not-verified
 // mark and the writer-not-checked mark) into "(". A reader does
@@ -331,36 +338,59 @@ func isOpener(r rune) bool {
 	return r == '[' || unicode.Is(unicode.Ps, r)
 }
 
-// markWords are the starts of the marks, as a reader reads them: no
-// spaces, lower case.
-var markWords = []string{"verifiedmember", "notverified", "slackwriternotchecked"}
+// markShape is how a mark starts, after the opening bracket, as a reader
+// reads it: letters folded to lower case and to Latin, one space between
+// words, nothing invisible. The words must end, and a member must follow
+// "verified member". An ordinary text such as "[verified members](url)",
+// "[not verified](url)" or "arr[verifiedMemberCount]" is not one.
+var markShape = regexp.MustCompile(`^(verified member [^ ,\]\)]+([ ,\]\)]|$)|not verified ?:|slack writer not` + ` checked([^a-z0-9]|$))`)
 
 // readsAsMark says whether the text after an opening bracket reads as the
 // start of a mark.
 func readsAsMark(after []rune) bool {
 	var b strings.Builder
+	start := true
 	for _, x := range after {
-		switch {
-		case unicode.IsSpace(x) || unicode.IsControl(x) || unicode.In(x, unicode.Cf, unicode.Mn, unicode.Mc, unicode.Me):
-			continue
-		case x >= 0xff21 && x <= 0xff3a:
-			x -= 0xfee0 // full-width capitals
-		case x >= 0xff41 && x <= 0xff5a:
-			x -= 0xfee0 // full-width small letters
+		if start && (x == '*' || x == '`' || x == '_') {
+			continue // Markdown signs right after the bracket do not hide a mark
 		}
 
-		b.WriteRune(unicode.ToLower(x))
-		if b.Len() >= 24 {
+		start = false
+		switch {
+		case unicode.IsSpace(x) || x == '\u2800' || x == '\u115f' || x == '\u1160' || x == '\u3164':
+			if b.Len() > 0 && !strings.HasSuffix(b.String(), " ") {
+				b.WriteByte(' ')
+			}
+
+			continue
+		case unicode.IsControl(x) || unicode.In(x, unicode.Cf, unicode.Mn, unicode.Mc, unicode.Me):
+			continue
+		case x >= 0xff21 && x <= 0xff3a, x >= 0xff41 && x <= 0xff5a:
+			x -= 0xfee0 // full-width letters
+		}
+
+		x = unicode.ToLower(x)
+		if latin, ok := lookAlike[x]; ok {
+			x = latin
+		}
+
+		b.WriteRune(x)
+		if b.Len() >= 40 {
 			break
 		}
 	}
 
-	s := b.String()
-	for _, w := range markWords {
-		if strings.HasPrefix(s, w) {
-			return true
-		}
-	}
+	return markShape.MatchString(b.String())
+}
 
-	return false
+// lookAlike maps the Cyrillic and Greek lower-case letters that look like
+// the Latin letters of the three marks. No more is tried: the rule that
+// carries the rest is that a mark counts only at the head of a line that
+// parley itself prints, directly after the channel.
+var lookAlike = map[rune]rune{
+	'\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0441': 'c', '\u0456': 'i', '\u0455': 's', '\u043a': 'k',
+	'\u043c': 'm', '\u043d': 'h', '\u0442': 't', '\u0432': 'b', '\u0475': 'v', '\u0501': 'd', '\u051d': 'w',
+	'\u04bb': 'h', '\u0440': 'p', '\u0445': 'x',
+	'\u03b1': 'a', '\u03b5': 'e', '\u03b9': 'i', '\u03ba': 'k', '\u03bd': 'v', '\u03bf': 'o', '\u03c1': 'p',
+	'\u03c4': 't', '\u03c5': 'u', '\u03b7': 'n', '\u03c9': 'w',
 }

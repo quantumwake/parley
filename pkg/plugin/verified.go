@@ -399,9 +399,9 @@ func cleanMax(s string, max int) string {
 	n := 0
 	for _, r := range s {
 		switch {
-		case r == '[':
-			r = '('
-		case r == ']':
+		case isOpener(r):
+			r = '(' // "[" and its look-alikes: no mark can be made of them
+		case r == ']' || (unicode.Is(unicode.Pe, r) && r != ')' && r != '}'):
 			r = ')'
 		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			r = ' '
