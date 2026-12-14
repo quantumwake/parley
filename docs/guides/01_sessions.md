@@ -204,6 +204,30 @@ terminal, that is this tab: the next tab acts as the profile's default
 until it is pinned too. `parley profile use <name> --session` works the
 same way.
 
+## A session that changes profile
+
+A session's state lives under its profile's data directory: the armed
+marker, the handle, and the channels it follows with its place in each. When
+a pin or `parley profile use` makes the same session id act for another
+profile, the new profile has none of it. At the next session start parley
+carries it over from the other profile on this machine (the legacy
+`~/.statefs-ai` layout counts as a profile), once, and says what it did:
+
+- **Armed**, unless the session was disarmed in either profile.
+- **The handle**, when the new profile's session has none. A default handle
+  made from the folder name is not carried; it is not a choice.
+- **The channels** the new identity can read, by channel id, up to the
+  limit of 20. A channel keeps its mode and its cursor. The cursor is
+  where this session had read, so no post is lost or repeated. A channel the
+  identity cannot read is counted, never joined and never named. A channel
+  left by hand stays left.
+
+Nothing else moves: no token, identity file, delegation or recording. The
+carry is skipped when the session has newer state under the new profile.
+A start that finds the carry done does nothing, so a later `leave` or
+`disarm` stays. If the directory did not answer for a channel, the next
+start tries it again, up to three times.
+
 ## Examples
 
 Each runs as written against a test directory (`parley fakedir`) or your

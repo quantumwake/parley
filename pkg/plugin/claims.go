@@ -147,6 +147,7 @@ func claimsOf(ctx context.Context, env Env) (Claims, error) {
 	}
 
 	recordSeat(env, before, cl)
+	rememberKind(env, cl)
 	return cl, nil
 }
 

@@ -239,6 +239,9 @@ func RewakeHook(ctx context.Context, env Env, stdin io.Reader, stderr io.Writer)
 	machine := env // the profile's own identity: the terminal's
 	env = env.ResolveActing(in.SessionID, in.CWD)
 	_ = writeMarker(rewakeHostPath(env))
+	// The session start carries state from another profile (carry.go); this
+	// hook starts beside it and must see the armed marker it writes.
+	carryProfileState(ctx, env)
 	if !rewakeArmed(env) {
 		return 0
 	}
