@@ -651,15 +651,7 @@ func TestEveryClientIsFenced(t *testing.T) {
 		t.Errorf("store: %v", err)
 	}
 
-	// The relay has no Env: it follows the process policy.
-	netfence.Set(netfence.Policy{Scope: netfence.Loopback})
-	res, err := relayClient.Get(public)
-	if err == nil {
-		res.Body.Close()
-	}
-	if !errors.Is(err, netfence.ErrRefused) {
-		t.Errorf("relay: %v", err)
-	}
+	checkRelayFence(t, public)
 }
 
 // TestFenceFollowsTheProfileBothWays is the review's case: a long-lived

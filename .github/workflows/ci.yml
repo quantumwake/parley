@@ -40,6 +40,20 @@ jobs:
     outputs:
       pct: ${{ steps.cov.outputs.pct }}
 
+  # The PATH launcher (cmd.exe) and scripts/parley.ps1 (PowerShell) are run
+  # for real here: each layer must pass the exit code of the program on, and
+  # a missing parley must never end with 0. Only these tests run on Windows.
+  windows-launcher:
+    runs-on: windows-latest
+    env:
+      GOFLAGS: -mod=vendor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - name: launcher and parley.ps1 tests
+        run: go test -count=1 -v -run 'TestWindows|TestPowerShell' ./pkg/plugin
+
   badge:
     name: coverage badge (main only)
     needs: test

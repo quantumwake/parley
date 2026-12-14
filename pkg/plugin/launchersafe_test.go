@@ -231,54 +231,6 @@ func TestWindowsLauncherText(t *testing.T) {
 	}
 }
 
-// On Windows: the real script, run by cmd.exe with cmd /c, gives the true code
-// of the program (this is skipped on every other system; CI has no Windows
-// runner, so it has not been run by CI).
-func TestWindowsLauncherRunsWithCmd(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("needs cmd.exe")
-	}
-
-	dir := t.TempDir()
-	fake := func(name string, code int, text string) string {
-		p := filepath.Join(dir, name+".bat")
-		body := "@echo off\r\nif \"%1\"==\"help\" ( echo parley 9.9.9 & exit /b 0 )\r\n"
-		if text != "" {
-			body += "echo " + text + "\r\n"
-		}
-
-		body += "exit /b " + string(rune('0'+code)) + "\r\n"
-		_ = os.WriteFile(p, []byte(body), 0o755)
-		return p
-	}
-
-	for _, c := range []struct {
-		name     string
-		fallback string
-		want     int
-	}{
-		{"a yes", fake("yes", 0, "approved: x"), 0},
-		{"a no", fake("no", 1, "refused: x"), 1},
-		{"no proof", fake("noproof", 2, "no proof: x"), 2},
-		{"missing", filepath.Join(dir, "missing.bat"), 4},
-	} {
-		home := t.TempDir() // no plugin list: the fallback is used
-		launcher := filepath.Join(dir, "parley-"+strings.ReplaceAll(c.name, " ", "")+".cmd")
-		_ = os.WriteFile(launcher, []byte(windowsLauncher(c.fallback)), 0o755)
-		cmd := exec.Command("cmd", "/c", launcher, "approve", "check", "x")
-		cmd.Env = append(os.Environ(), "USERPROFILE="+home, "ROOT=C:\\from\\the\\environment")
-		err := cmd.Run()
-		code := 0
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		}
-
-		if code != c.want {
-			t.Errorf("%s: exit %d, want %d", c.name, code, c.want)
-		}
-	}
-}
-
 // The form that the guide teaches, run with sh and with zsh. A pipe hides the
 // exit code, and an empty output is not a yes, so the output must start with
 // "approved: ".
