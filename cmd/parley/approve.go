@@ -15,13 +15,19 @@ import (
 
 const approveUsage = "usage: parley approve check <question id> --channel <name> [--needs merge|release|delete]"
 
-// cmdApprove answers the exit code. A usage error is exit 2 ("no proof"),
-// never 0 and never 1. An error is a channel that cannot be read (the
-// caller maps it to exit 3 or 4, as for the other commands).
+// cmdApprove answers the exit code. Only a true answer gives 0, and only
+// plugin.CheckApproval can say so. A usage error, help, an unknown flag and
+// every error are not 0: a caller that forgets the error is safe too. An error
+// is a channel that cannot be read (the caller maps it to exit 3 or 4, as
+// for the other commands).
 func cmdApprove(ctx context.Context, args []string, env plugin.Env, w io.Writer) (int, error) {
 	if len(args) == 0 || args[0] != "check" {
 		fmt.Fprintln(w, "no proof, do not act: "+approveUsage)
 		return plugin.ApproveNoProof, nil
+	}
+
+	if ctx.Err() != nil {
+		return plugin.ApproveNoProof, ctx.Err()
 	}
 
 	fs := flag.NewFlagSet("approve check", flag.ContinueOnError)
@@ -58,7 +64,7 @@ func cmdApprove(ctx context.Context, args []string, env plugin.Env, w io.Writer)
 
 	code, err := plugin.CheckApproval(ctx, env, *channel, positional[0], *needs, w)
 	if err != nil {
-		return 0, fmt.Errorf("approve check: %w", err)
+		return plugin.ApproveNoProof, fmt.Errorf("approve check: %w", err)
 	}
 
 	return code, nil

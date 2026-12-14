@@ -58,7 +58,9 @@ func main() {
 		os.Exit(0)
 	}
 
-	if help, ok := commandHelp(os.Args[1:]); ok {
+	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
+	// through the help path, which ends in 0. Its help is a usage line, exit 2.
+	if help, ok := commandHelp(os.Args[1:]); ok && os.Args[1] != "approve" {
 		fmt.Print(help)
 		os.Exit(0)
 	}
