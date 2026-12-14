@@ -47,6 +47,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/statefs/pkg/identityfile"
+
 	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/store"
 )
@@ -95,18 +97,37 @@ var carrySources = func(env Env) []carrySource {
 	return slices.DeleteFunc(all, func(s carrySource) bool { return filepath.Clean(s.Data) == self })
 }
 
-// legacyDirectory is the directory the legacy layout talks to: the
-// environment, else its config file. "" when neither names one.
+// legacyDirectory is the directory the legacy layout talked to, read from
+// the legacy records only. In a named profile LoadConfig answers that
+// profile's own config, and STATEFS_DIRECTORY says where this process goes
+// now: neither proves where the old profile was.
+//
+// The proof is the legacy config file, which `parley enroll` writes with the
+// directory. When it names none, the enrolled identity file it points at (or
+// the default one) records the directory it was enrolled with; an older
+// identity file may record none. "" is unknown, and unknown counts as
+// another installation.
 func legacyDirectory() string {
-	if d := strings.TrimSpace(os.Getenv("STATEFS_DIRECTORY")); d != "" {
+	var cfg Config
+	if b, err := os.ReadFile(legacyConfigPath()); err == nil {
+		_ = json.Unmarshal(b, &cfg)
+	}
+
+	if d := strings.TrimSpace(cfg.Directory); d != "" {
 		return d
 	}
 
-	if d := strings.TrimSpace(LoadConfig().Directory); d != "" {
-		return d
+	path := cfg.Identity
+	if path == "" {
+		path = identityfile.DefaultPath()
 	}
 
-	return DefaultDirectory
+	f, err := identityfile.Read(path)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(f.Directory)
 }
 
 // sameInstallation says two directory URLs name one statefs installation:

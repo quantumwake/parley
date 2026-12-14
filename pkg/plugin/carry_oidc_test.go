@@ -22,9 +22,7 @@ func oidcCarryWorld(t *testing.T, signedIn bool) (w *carryWorld, env Env, hits *
 	w = newCarryWorld(t)
 	hits = new(atomic.Int32)
 	dir := exchangeDirectory(t, "x", "demo.alice", hits)
-	if err := SaveConfig(Config{Directory: dir.URL}); err != nil { // legacy: the same installation
-		t.Fatal(err)
-	}
+	writeLegacyConfig(t, Config{Directory: dir.URL}) // legacy: the same installation
 
 	readableID = w.channel("alpha", 4)
 	carryFollow(t, w.old, "alpha", readableID, "digest", 2)
@@ -41,6 +39,7 @@ func oidcCarryWorld(t *testing.T, signedIn bool) (w *carryWorld, env Env, hits *
 	carryAge(t, w.old, time.Hour)
 
 	paths := oidcProfile(t, "sso", dir.URL)
+	SetProfileFlag("sso")
 	env = EnvFromProcess()
 	env.Session = w.sid
 	if signedIn {

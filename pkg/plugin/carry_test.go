@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -67,9 +68,10 @@ func newCarryWorld(t *testing.T) *carryWorld {
 	w.cur.Directory = "http://127.0.0.1:1"
 	w.old.Directory = "http://127.0.0.1:1"
 	// The legacy layout names the same installation in its config file.
-	if err := SaveConfig(Config{Directory: "http://127.0.0.1:1"}); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyConfig(t, Config{Directory: "http://127.0.0.1:1"})
+	// The process really acts for the named profile, as a hook does after a
+	// pin: reading "the config" then gives the NEW profile's, never legacy's.
+	SetProfileFlag("new")
 
 	return w
 }
@@ -618,5 +620,21 @@ func TestTheCarryRunsBeforeTheMachineFollowsAreInherited(t *testing.T) {
 
 	if n := len(Subscriptions(w.cur)); n != 3 {
 		t.Fatalf("follows %d, want the two carried and the machine's", n)
+	}
+}
+
+// writeLegacyConfig writes the legacy layout's config file directly. A
+// test must not use SaveConfig for it: that writes the config of the
+// profile the process acts for.
+func writeLegacyConfig(t *testing.T, c Config) {
+	t.Helper()
+	b, _ := json.Marshal(c)
+	path := legacyConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

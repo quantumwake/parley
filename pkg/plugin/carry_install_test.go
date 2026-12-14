@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/quantumwake/statefs/pkg/identityfile"
+
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -44,9 +46,7 @@ func countStoreCalls(t *testing.T, w *carryWorld) *atomic.Int32 {
 func TestAnotherInstallationIsNeverAskedAboutTheseChannelIds(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
-	if err := SaveConfig(Config{Directory: "https://rig.example.com"}); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyConfig(t, Config{Directory: "https://rig.example.com"})
 
 	calls := countStoreCalls(t, w)
 	w.carry()
@@ -68,9 +68,7 @@ func TestAnotherInstallationIsNeverAskedAboutTheseChannelIds(t *testing.T) {
 func TestAnUnknownOldDirectoryKeepsNoChannels(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
-	if err := SaveConfig(Config{}); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyConfig(t, Config{})
 
 	calls := countStoreCalls(t, w)
 	w.carry()
@@ -84,9 +82,7 @@ func TestTheSameDirectoryWrittenTwoWaysKeepsChannels(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
 	w.cur.Directory = "http://Rig.Example.com:80/"
-	if err := SaveConfig(Config{Directory: "HTTP://rig.example.com"}); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyConfig(t, Config{Directory: "HTTP://rig.example.com"})
 
 	w.carry()
 	if n := len(Subscriptions(w.cur)); n != 2 {
@@ -110,5 +106,43 @@ func TestSameInstallation(t *testing.T) {
 		if got := sameInstallation(c.a, c.b); got != c.want {
 			t.Errorf("%q %q: %v", c.a, c.b, got)
 		}
+	}
+}
+
+// The legacy layout's directory is read from the legacy file, also when the
+// process acts for a named profile. With no directory in the config, the
+// enrolled identity file's record is the next proof. The environment is
+// not: it says where THIS process goes, not where the old profile was.
+func TestTheLegacyDirectoryComesFromLegacyRecordsOnly(t *testing.T) {
+	w := newCarryWorld(t)
+	t.Setenv("STATEFS_DIRECTORY", "http://127.0.0.1:1")
+	if got := legacyDirectory(); got != "http://127.0.0.1:1" {
+		t.Fatalf("from the legacy config: %q", got)
+	}
+
+	writeLegacyConfig(t, Config{})
+	if got := legacyDirectory(); got != "" {
+		t.Fatalf("the environment is not a record of the old profile: %q", got)
+	}
+
+	// The identity file the legacy config names records its directory.
+	f, err := identityfile.Read(w.old.IdentityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeLegacyConfig(t, Config{Identity: w.old.IdentityPath})
+	if got := legacyDirectory(); got != f.Directory || got == "" {
+		t.Fatalf("from the identity file: %q", got)
+	}
+
+	// An identity file with no directory proves nothing.
+	f.Directory = ""
+	if err := identityfile.Write(w.old.IdentityPath, f); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := legacyDirectory(); got != "" {
+		t.Fatalf("unknown must stay unknown: %q", got)
 	}
 }
