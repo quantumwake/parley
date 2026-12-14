@@ -162,3 +162,15 @@ func TestAnOIDCCarryWhoseDirectoryIsDownRetries(t *testing.T) {
 		t.Fatalf("note %+v armed=%v", note, rewakeArmed(env))
 	}
 }
+
+// The legacy config decides in the oidc case too: with another directory in
+// it, the oidc profile is another installation and nothing is asked.
+func TestAnOIDCProfileOnAnotherInstallationKeepsNoChannels(t *testing.T) {
+	w, env, _, _ := oidcCarryWorld(t, true)
+	writeLegacyConfig(t, Config{Directory: "https://rig.example.com"})
+	calls := countStoreCalls(t, w)
+	line := sessionStart(context.Background(), env, true)
+	if calls.Load() != 0 || !strings.Contains(line, "Another installation: channels are not kept.") || len(Subscriptions(env)) != 0 {
+		t.Fatalf("store calls %d, text %q", calls.Load(), line)
+	}
+}

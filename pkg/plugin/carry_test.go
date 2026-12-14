@@ -566,14 +566,87 @@ func TestACarryCopiesNoCredentialsOrRecordings(t *testing.T) {
 	}
 }
 
-// A viewer (a person's terminal) and a refused profile carry nothing.
-func TestATerminalCarriesNothing(t *testing.T) {
+// A process with no session, a viewer (a person's terminal tab) and a
+// refused profile carry nothing, although the old profile has state for
+// their session id.
+func TestATerminalAViewerAndARefusedProfileCarryNothing(t *testing.T) {
+	cases := map[string]func(w *carryWorld) Env{
+		"no session": func(w *carryWorld) Env { e := w.cur; e.Session = ""; return e },
+		"viewer": func(w *carryWorld) Env {
+			e := w.cur
+			e.Session = derivedSession()
+			old := w.old
+			old.Session = e.Session
+			_ = writeMarker(armedPath(old)) // state the viewer's id has in the old profile
+			_ = writeJSONFile(sessionFile(old, "alpha"), sessionState{Joined: true})
+			carryAge(t, old, time.Hour)
+			return e
+		},
+		"refused": func(w *carryWorld) Env { e := w.cur; e.Refused = errors.New("profile refused"); return e },
+	}
+
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newCarryWorld(t)
+			w.seatedOld()
+			env := mk(w)
+			if name == "viewer" && !isViewer(env) {
+				t.Fatal("the test session is not a viewer")
+			}
+
+			carryProfileState(context.Background(), env)
+			if entries, err := os.ReadDir(w.cur.DataDir); err == nil && len(entries) > 0 {
+				t.Fatalf("wrote %d entries in the new profile", len(entries))
+			}
+		})
+	}
+}
+
+// A name the user gave a channel with `join --as` is a choice: the carry
+// keeps it and does not replace it with the old session's handle.
+func TestACarryKeepsANameGivenWithJoinAs(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
-	w.cur.Session = ""
+	x := w.channel("xray", 1)
+	carryFollow(t, w.cur, "xray", x, "full", 0)
+	if err := writeJSONFile(sessionFile(w.cur, "xray"), sessionState{Joined: true, Participant: "reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	carryAge(t, w.cur, 2*time.Hour)
 	w.carry()
-	if _, err := os.Stat(sessionsDir(w.cur)); err == nil {
-		t.Fatal("a sessionless process wrote session state")
+	if h := Participant(w.cur); h != "" {
+		t.Fatalf("the session handle became %q", h)
+	}
+
+	if s, _ := subOfID(Subscriptions(w.cur), x); s.Participant != "reviewer" {
+		t.Fatalf("the channel's name became %q", s.Participant)
+	}
+}
+
+// A default (folder) handle does not travel as a channel's name either, so
+// the new profile's own default is not blocked.
+func TestADefaultHandleIsNotCopiedToTheCarriedChannels(t *testing.T) {
+	w := newCarryWorld(t)
+	a := w.channel("alpha", 1)
+	carryFollow(t, w.old, "alpha", a, "full", 0)
+	if _, err := SetParticipant(w.old, "statefs"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(autoHandlePath(w.old), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	carryAge(t, w.old, time.Hour)
+	w.carry()
+	if s, ok := subOfID(Subscriptions(w.cur), a); !ok || s.Participant != "" {
+		t.Fatalf("%+v %v", s, ok)
+	}
+
+	rememberKind(w.cur, Claims{Kind: "person"})
+	if h := ensureDefaultHandle(w.cur, filepath.Join(t.TempDir(), "newfolder")); h != "newfolder" {
+		t.Fatalf("the new profile's own default: %q", h)
 	}
 }
 

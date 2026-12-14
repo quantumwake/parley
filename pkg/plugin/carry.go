@@ -520,6 +520,14 @@ func carryHandle(env Env, from seatState, note *carryNote) bool {
 		return true
 	}
 
+	// A name given to one channel with `join --as` is a choice too.
+	for _, sub := range Subscriptions(env) {
+		if sub.Participant != "" && sub.Participant != note.Handle {
+			note.Handle = ""
+			return true
+		}
+	}
+
 	note.Handle = from.handle
 	if !saveNote(env, *note) {
 		return true
@@ -652,7 +660,7 @@ func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote
 		case readUnknown:
 			note.Retry = append(note.Retry, s.ID)
 		default:
-			carryChannel(env, s, heads[i], nameOf, note)
+			carryChannel(env, s, heads[i], nameOf, from.auto, note)
 			if saveNote(env, *note) && carryStop("channel") {
 				return false
 			}
@@ -663,7 +671,7 @@ func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote
 }
 
 // carryChannel follows one readable channel in this session.
-func carryChannel(env Env, s Subscription, head store.Position, nameOf map[string]string, note *carryNote) {
+func carryChannel(env Env, s Subscription, head store.Position, nameOf map[string]string, autoHandle bool, note *carryNote) {
 	if len(Subscriptions(env)) >= MaxSubscriptions {
 		note.OverCap++
 		return
@@ -684,8 +692,10 @@ func carryChannel(env Env, s Subscription, head store.Position, nameOf map[strin
 		mode, pick = "full", "all"
 	}
 
+	// A default handle (made from the old folder) is not a choice: it is not
+	// copied to the channel, so the new profile can make its own.
 	as := Participant(env)
-	if as == "" && ValidHandle(s.Participant) == nil {
+	if as == "" && !autoHandle && ValidHandle(s.Participant) == nil {
 		as = s.Participant
 	}
 
