@@ -10,7 +10,7 @@ its GitHub release.
 - A Slack gateway copies Slack messages into a channel. parley now shows
   what the writer may do, first in the line of the post, right after the
   channel name and before any text that a client wrote: `[VERIFIED member
-  dana, may instruct, until 2026-12-14 11:59Z, sig 1a2b3c4d5e6f]` (or `may
+  dana, may instruct, until 2026-12-14 11:59Z]` (or `may
   talk`). This is in the text that wakes an agent, in `parley read`, and in
   the rows that the terminal UI reads (`PostRow.Slack`).
 - The mark is shown only when the post has the gateway's own writer stamp
@@ -31,8 +31,10 @@ its GitHub release.
 - A line that parley keeps for a later prompt, and a wake file that waits
   for the session, are checked again when they are printed: a verified mark
   is shown only while its right lasts, and only with parley's own proof (a
-  signature made with a key in the data directory). A line from an older
-  parley, or one made to look like parley's, shows no mark.
+  signature made with a key in the data directory). The proof is in the
+  stored text only; a reader never sees it. A line with no valid proof (a
+  shown line that was kept again, a line from an older parley, or one made
+  to look like parley's) shows `[Slack writer not checked]`.
 - parley pins the gateway name once. `parley join` and `parley arm` look up
   the member list of your organization (`slack-gateway-<org>` or
   `<org>.slack-gateway-<org>`: the live member of kind `service`) and write

@@ -21,6 +21,11 @@ package plugin
 // The mark stands first, right after the channel name, before any text a
 // client wrote.
 //
+// The line is built in its stored form: a verified mark carries parley's
+// proof (sig), because a line can be kept and printed later. Every route that
+// shows a line runs it through markAuth.checkMarks first, which takes the
+// proof out and judges the mark again. A reader never sees "sig".
+//
 // A body stays on the header line only when it is short and holds no "["
 // and nothing that looks like a header. Any other body goes on its own
 // lines, each starting with four spaces, so no body line can pass for a
@@ -107,7 +112,7 @@ func renderPostLine(p postLine) string {
 		b.WriteString("[" + channel + "] ")
 	}
 
-	if mark := p.Judge.judge(e).Mark(); mark != "" {
+	if mark := p.Judge.judge(e).StoredMark(); mark != "" {
 		b.WriteString(mark + " ")
 	}
 

@@ -909,6 +909,14 @@ func printWake(ctx context.Context, env Env, w io.Writer, wake []pendingPost) er
 // printScreened is printWake with the screen's flags already known, so a
 // wake written under the handled lock runs no screen there.
 func printScreened(env Env, w io.Writer, wake []pendingPost, flags []string) error {
+	return printScreenedAs(env, w, wake, flags, false)
+}
+
+// printScreenedAs is printScreened for text that is shown at once (stored
+// false: the proof of a mark is taken out) or kept as finished lines in a
+// wake file (stored true: the proof stays, and takeWake takes it out when
+// the file is printed).
+func printScreenedAs(env Env, w io.Writer, wake []pendingPost, flags []string, stored bool) error {
 	var first error
 	note := func(_ int, err error) {
 		if err != nil && first == nil {
@@ -916,11 +924,18 @@ func printScreened(env Env, w io.Writer, wake []pendingPost, flags []string) err
 		}
 	}
 	judge := newPostJudge(env)
+	auth, now := newMarkAuth(env), judgeNow()
 	for i, it := range wake {
 		if flags[i] != "" {
 			note(fmt.Fprintln(w, flags[i]))
 		}
-		note(fmt.Fprintln(w, renderPostLine(postLine{Form: formWake, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos})))
+
+		line := renderPostLine(postLine{Form: formWake, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos})
+		if !stored {
+			line = auth.checkMarks(line, now)
+		}
+
+		note(fmt.Fprintln(w, line))
 	}
 
 	note(fmt.Fprint(w, wakeTrailer(env, len(wake))))
@@ -938,7 +953,7 @@ func wakeTrailer(env Env, n int) string {
 
 func formatWake(env Env, wake []pendingPost) string {
 	var b strings.Builder
-	_ = printWake(context.Background(), env, &b, wake)
+	_ = printScreenedAs(env, &b, wake, screenPosts(context.Background(), env, wake), true)
 	return b.String()
 }
 
@@ -951,7 +966,7 @@ func formatScreened(env Env, wake []pendingPost, flags map[string]string) string
 	}
 
 	var b strings.Builder
-	_ = printScreened(env, &b, wake, f)
+	_ = printScreenedAs(env, &b, wake, f, true)
 	return b.String()
 }
 

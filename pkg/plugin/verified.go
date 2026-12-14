@@ -72,15 +72,23 @@ type SlackVerdict struct {
 }
 
 // Mark is the text that is shown first in a post's line, or "" for no
-// mark. It is the only place in parley that writes a mark. Everything a
-// client writes is cleaned of square brackets before it is shown, so no
-// client text can make a mark.
-func (v SlackVerdict) Mark() string {
+// mark. A reader (an agent, a person, a screen) never sees a proof: see
+// StoredMark. Everything a client writes is cleaned of square brackets
+// before it is shown, so no client text can make a mark.
+func (v SlackVerdict) Mark() string { return v.mark(false) }
+
+// StoredMark is Mark with parley's proof (sig) in a verified mark. A line
+// is built with it, because a line can be kept for later; checkMarks takes
+// the proof out at the last moment, when the line is shown. It is the only
+// place in parley that writes a mark, together with Mark.
+func (v SlackVerdict) StoredMark() string { return v.mark(true) }
+
+func (v SlackVerdict) mark(withSig bool) string {
 	m := ""
 	switch v.Standing {
 	case StandingVerified:
 		m = "[VERIFIED member " + v.Member + ", may " + v.Right + ", until " + v.Until.UTC().Format(untilLayout)
-		if v.Sig != "" {
+		if withSig && v.Sig != "" {
 			m += ", sig " + v.Sig
 		}
 
@@ -88,17 +96,22 @@ func (v SlackVerdict) Mark() string {
 	case StandingNotVerified:
 		m = "[NOT VERIFIED: says it is from Slack]"
 	case StandingUnchecked:
-		m = "[Slack writer not checked]"
+		m = uncheckedMark
 	default:
 		return ""
 	}
 
 	if v.Changed {
-		m += " [the Slack gateway member changed: ask your user to run `parley gateway confirm` in a terminal]"
+		m += changedNotice
 	}
 
 	return m
 }
+
+const (
+	uncheckedMark = "[Slack writer not checked]"
+	changedNotice = " [the Slack gateway member changed: ask your user to run `parley gateway confirm` in a terminal]"
+)
 
 // Gateway is the pinned gateway member of this organization.
 type Gateway struct {
@@ -307,25 +320,52 @@ func (a markAuth) checkMarks(text string, now time.Time) string {
 
 // checkLine is checkMarks for one header line.
 func (a markAuth) checkLine(line string, now time.Time) string {
-	prefix, rest := "", line
-	if m := markedLine.FindStringSubmatchIndex(line); m != nil {
-		member, right, untilText, sig := line[m[4]:m[5]], line[m[6]:m[7]], line[m[8]:m[9]], ""
-		if m[10] >= 0 {
-			sig = line[m[10]:m[11]]
+	m := markedLine.FindStringSubmatchIndex(line)
+	if m == nil {
+		// No mark where parley writes one. A verified mark elsewhere in a
+		// header line is text that a client made, or a line of an older
+		// parley: it goes, and the line says that its writer is not checked.
+		prefix := headerPrefix.FindString(line)
+		rest := line[len(prefix):]
+		clean := looseMark.ReplaceAllString(rest, "")
+		if clean == rest || markStart.MatchString(clean) {
+			return line
 		}
 
-		prefix, rest = line[m[2]:m[3]], line[m[1]:]
-		until, err := time.Parse(untilLayout, untilText)
-		id := headerID(line[m[1]:])
-		if err == nil && now.Before(until.Add(time.Minute)) && a.valid(id, member, right, untilText, sig) {
-			prefix, rest = line[:m[1]], line[m[1]:]
-			// The mark stays. Any other mark later in the line goes.
-			return prefix + looseMark.ReplaceAllString(rest, "")
-		}
+		return prefix + uncheckedMark + " " + clean
 	}
 
-	return prefix + looseMark.ReplaceAllString(rest, "")
+	member, right, untilText, sig := line[m[4]:m[5]], line[m[6]:m[7]], line[m[8]:m[9]], ""
+	if m[10] >= 0 {
+		sig = line[m[10]:m[11]]
+	}
+
+	notice := ""
+	if m[12] >= 0 {
+		notice = line[m[12]:m[13]]
+	}
+
+	prefix, after := line[m[2]:m[3]], looseMark.ReplaceAllString(line[m[1]:], "")
+	until, err := time.Parse(untilLayout, untilText)
+	if err != nil || !a.valid(headerID(line[m[1]:]), member, right, untilText, sig) {
+		// A line with no valid proof: one that was shown and kept again, one
+		// from an older parley, one a client made. It says that it is from
+		// Slack, so it must not read as an ordinary post.
+		return prefix + uncheckedMark + " " + after
+	}
+
+	if !now.Before(until.Add(time.Minute)) {
+		return prefix + after // the right ended: a post with no right
+	}
+
+	return prefix + "[VERIFIED member " + member + ", may " + right + ", until " + untilText + "]" + notice + " " + after
 }
+
+// headerPrefix is the "- [channel] " or "[channel] " that starts a line.
+var headerPrefix = regexp.MustCompile(`^(?:- )?(?:\[[^\[\]\n]*\] )?`)
+
+// markStart finds a mark of any kind at the start of a text.
+var markStart = regexp.MustCompile(`^\[(VERIFIED member|NOT VERIFIED|Slack writer not checked)`)
 
 // maxFieldRunes caps a client field that is shown in a header.
 const maxFieldRunes = 80

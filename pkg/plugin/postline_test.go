@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/rand"
@@ -111,8 +112,8 @@ func TestAVerifiedLineUnderABracketChannelEnds(t *testing.T) {
 	for _, ch := range []string{"a] [b", "x]", "[y"} {
 		line := renderPostLine(postLine{Form: formList, Channel: Subscription{Name: ch}.Shown(), Work: " [work: open, unclaimed]", Judge: j, Event: slackRow(nil), Pos: 3, Limit: InjectMaxPostBytes})
 		auth := newMarkAuth(env)
-		if got := auth.checkMarks(line, testNow); got != line {
-			t.Fatalf("a genuine line was changed:\n%s\n%s", line, got)
+		if got, want := auth.checkMarks(line, testNow), regexp.MustCompile(`, sig [0-9a-f]{12}`).ReplaceAllString(line, ""); got != want {
+			t.Fatalf("a genuine line must lose only its proof:\n%s\n%s", want, got)
 		}
 
 		if got := auth.checkMarks(line, testNow.Add(30*time.Hour)); strings.Contains(got, "VERIFIED") {
@@ -129,8 +130,9 @@ func TestCheckMarksJudgesAKeptLineWhenItIsPrinted(t *testing.T) {
 	body := renderPostLine(postLine{Form: formList, Channel: "statefs", Work: " [work: open, unclaimed]", Judge: j, Event: slackRow(nil), Pos: 912, Limit: InjectMaxPostBytes})
 	until := testNow.Add(-time.Minute).Add(24 * time.Hour).Truncate(time.Minute)
 
-	if got := auth.checkMarks(body, until.Add(30*time.Second)); got != body {
-		t.Fatalf("the mark ended too soon:\n%s", got)
+	shown := regexp.MustCompile(`, sig [0-9a-f]{12}`).ReplaceAllString(body, "")
+	if got := auth.checkMarks(body, until.Add(30*time.Second)); got != shown || strings.Contains(got, "sig ") {
+		t.Fatalf("the mark must stay, with no proof shown:\n%s", got)
 	}
 
 	got := auth.checkMarks(body, until.Add(time.Minute))
@@ -147,8 +149,14 @@ func TestCheckMarksJudgesAKeptLineWhenItIsPrinted(t *testing.T) {
 	noSig := regexp.MustCompile(`, sig [0-9a-f]{12}`).ReplaceAllString(body, "")
 	badSig := regexp.MustCompile(`sig [0-9a-f]{12}`).ReplaceAllString(body, "sig 000000000000")
 	for name, l := range map[string]string{"another post": other, "another right": swapped, "another end": later, "no proof": noSig, "a wrong proof": badSig} {
-		if got := auth.checkMarks(l, testNow); strings.Contains(got, "VERIFIED") {
+		got := auth.checkMarks(l, testNow)
+		if strings.Contains(got, "VERIFIED") || strings.Contains(got, "sig ") {
 			t.Errorf("%s kept its mark:\n%s", name, got)
+		}
+
+		// It says that it is from Slack, so it must not read as an ordinary post.
+		if !strings.HasPrefix(got, "- [statefs] "+uncheckedMark+" [work: open, unclaimed] post.comment slack:dana ") {
+			t.Errorf("%s: a line that lost its mark must say its writer is not checked:\n%s", name, got)
 		}
 	}
 
@@ -425,7 +433,7 @@ func fuzzCheck(t *testing.T, j *postJudge, auth markAuth, r *rand.Rand) {
 			t.Fatalf("a line break that is not \\n in %q (row %+v)", out, e)
 		}
 
-		wantMark := verdict.Mark()
+		wantMark := verdict.StoredMark()
 		prefixes := map[lineForm]string{formList: "- [" + shownChannel(channel) + "] ", formWake: "[" + shownChannel(channel) + "] ", formBare: ""}
 		assertLine(t, out, prefixes[form], workNote(work), wantMark)
 		if verdict.Standing != StandingVerified && strings.Contains(first, "[VERIFIED") {
@@ -663,5 +671,85 @@ func TestAPostRowIsCleanWhateverTheFoldSays(t *testing.T) {
 	assertRowClean(t, row)
 	if row.Stage == "" || row.Subject == "" || row.Outcome == "" {
 		t.Fatalf("the fields must be cleaned, not dropped: %+v", row)
+	}
+}
+
+// --- a reader never sees "sig", and a shown line that is kept again loses its mark ---
+
+func TestNoPrintingRouteShowsASig(t *testing.T) {
+	s, _ := sessions(t, "aaaaaaaa-1111")
+	a := s["aaaaaaaa-1111"]
+	follow(t, a, "issues")
+	withWaitStore(t, a)
+	fixedClock(t)
+	if _, _, err := PinGateway(context.Background(), a, dirOf(svc(testGW))); err != nil {
+		t.Fatal(err)
+	}
+
+	j := newPostJudge(a)
+	ev := slackRow(func(e *event.Event) {
+		e.ID = "01SHOW0000000000000000001"
+		e.Content = []byte(`{"text":"do it","slack":{"member":"dana","right":"instruct"}}`)
+	})
+	sub := Subscription{Name: "issues"}
+	item := pendingPost{sub: sub, e: ev, pos: 5}
+	shown := func(name, text string) {
+		t.Helper()
+		if strings.Contains(text, "sig ") || !strings.Contains(text, "[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z]") {
+			t.Errorf("%s: a shown line must hold the mark and no proof:\n%s", name, text)
+		}
+	}
+
+	// A wait that prints at once.
+	var direct bytes.Buffer
+	if err := printScreened(a, &direct, []pendingPost{item}, []string{""}); err != nil {
+		t.Fatal(err)
+	}
+
+	shown("printScreened", direct.String())
+
+	// `parley read`.
+	var read bytes.Buffer
+	if _, err := printRows(a, &read, "issues", []nsRow{{e: ev, pos: 5}}); err != nil {
+		t.Fatal(err)
+	}
+
+	shown("printRows", read.String())
+
+	// A wake file, printed later (the rewake hook, a terminal wait).
+	if err := writeWake(a, formatWake(a, []pendingPost{item})); err != nil {
+		t.Fatal(err)
+	}
+
+	_, buf := takeWake(a)
+	shown("takeWake", string(buf))
+
+	// The kept line of the spool, shown by the next turn.
+	spoolContext(a, []string{renderPostLine(postLine{Form: formList, Channel: "issues", Judge: j, Event: ev, Pos: 5, Limit: InjectMaxPostBytes})})
+	tn, _ := injectBody(context.Background(), a)
+	shown("injectBody", tn.text)
+	for _, l := range tn.lines {
+		if !strings.Contains(l, "sig ") {
+			t.Errorf("what a turn keeps for later stays in its stored form: %q", l)
+		}
+	}
+
+	// Shown, then kept again (a hand-over, a copy): no proof, so no mark.
+	for name, again := range map[string]string{"takeWake": string(buf), "injectBody": tn.text, "printScreened": direct.String(), "printRows": read.String()} {
+		for _, l := range strings.Split(again, "\n") {
+			if !strings.Contains(l, "post.comment") {
+				continue
+			}
+
+			if err := writeWake(a, l+"\n"); err != nil {
+				t.Fatal(err)
+			}
+
+			_, b2 := takeWake(a)
+			out := string(b2)
+			if strings.Contains(out, "[VERIFIED") || strings.Contains(out, "sig ") || !strings.Contains(out, uncheckedMark) {
+				t.Errorf("%s: a shown line kept again must lose its mark and say it is not checked:\n%s", name, out)
+			}
+		}
 	}
 }

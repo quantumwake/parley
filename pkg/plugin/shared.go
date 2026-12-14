@@ -888,8 +888,9 @@ func printRows(env Env, w io.Writer, name string, rows []nsRow) (int, error) {
 	var shown []string
 	defer func() { unspool(env, shown) }()
 	judge := newPostJudge(env)
+	auth, now := newMarkAuth(env), judgeNow()
 	for i, r := range rows {
-		if _, err := fmt.Fprintln(w, renderPostLine(postLine{Form: formBare, Channel: name, Judge: judge, Event: r.e, Pos: r.pos})); err != nil {
+		if _, err := fmt.Fprintln(w, auth.checkMarks(renderPostLine(postLine{Form: formBare, Channel: name, Judge: judge, Event: r.e, Pos: r.pos}), now)); err != nil {
 			return i, err
 		}
 
@@ -1432,7 +1433,6 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 	now := judgeNow()
 	auth := newMarkAuth(env)
 	add := func(l string) {
-		l = auth.checkMarks(l, now)
 		if k := lineKey(l, ""); !shown[k] {
 			shown[k] = true
 			lines = append(lines, l)
@@ -1459,7 +1459,9 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 			break
 		}
 
-		b.WriteString(line + "\n")
+		// The line is judged again here, at the last moment: what is kept for
+		// later (turn.lines) stays in its stored form.
+		b.WriteString(auth.checkMarks(line, now) + "\n")
 		n++
 		bytes += len(line)
 	}

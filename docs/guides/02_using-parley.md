@@ -277,7 +277,7 @@ when the post has the gateway's own writer stamp. The mark is the first
 thing in the line, before any text that a client wrote:
 
 ```text
-[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z, sig 1a2b3c4d5e6f] post.comment slack:dana (slack-gateway-acme) (01J...) @912: Fix the login bug
+[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z] post.comment slack:dana (slack-gateway-acme) (01J...) @912: Fix the login bug
 ```
 
 | Mark | Meaning |
