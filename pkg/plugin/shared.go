@@ -292,7 +292,7 @@ func ListShared(ctx context.Context, env Env, tag, q string, w io.Writer) error 
 
 	fmt.Fprintf(w, "%-28s %-10s %-10s  %s\n", "name", "access", "subscribed", "description [tags]")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%-28s %-10s %-10s  %s %s\n", r.Name, r.Access, r.Subscribed, r.Description, r.Tags)
+		fmt.Fprintf(w, "%-28s %-10s %-10s  %s %s\n", plainLine(r.Name), r.Access, r.Subscribed, plainLine(r.Description), plainLine(r.Tags))
 	}
 	return nil
 }
@@ -575,7 +575,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 
 	fmt.Fprintf(w, "posted %s to %s at position %d (event %s)\n", k, name, pos, e.ID)
 	if len(routed) > 0 {
-		fmt.Fprintf(w, "routed to stage %s: %s\n", stage, strings.Join(routed, ", "))
+		fmt.Fprintf(w, "routed to stage %s: %s\n", stage, plainLine(strings.Join(routed, ", ")))
 	}
 
 	// Two claims can pass the check at once, and a claim on a subject is

@@ -51,11 +51,11 @@ func Find(ctx context.Context, env Env, pairs []string, limit int, heads bool, w
 
 	for i, m := range metas {
 		if heads {
-			fmt.Fprintf(w, "%-58s %s %5d  %s\n", m.DisplayName, m.ID, hs[i], titleOf(m))
+			fmt.Fprintf(w, "%-58s %s %5d  %s\n", plainLine(m.DisplayName), m.ID, hs[i], plainLine(titleOf(m)))
 			continue
 		}
 
-		fmt.Fprintf(w, "%-58s %s  %s\n", m.DisplayName, m.ID, titleOf(m))
+		fmt.Fprintf(w, "%-58s %s  %s\n", plainLine(m.DisplayName), m.ID, plainLine(titleOf(m)))
 	}
 
 	return nil
