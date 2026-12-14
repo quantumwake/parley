@@ -67,6 +67,7 @@ type SlackVerdict struct {
 	Right    string    // talk or instruct; only with StandingVerified
 	Member   string    // the Slack member's name, safe to print; only with StandingVerified
 	Until    time.Time // the right ends; only with StandingVerified
+	Sig      string    // parley's own proof of this mark, for a line that is kept; only with StandingVerified
 	Changed  bool      // the directory names another gateway than the pin: a person must confirm
 }
 
@@ -78,7 +79,12 @@ func (v SlackVerdict) Mark() string {
 	m := ""
 	switch v.Standing {
 	case StandingVerified:
-		m = "[VERIFIED member " + v.Member + ", may " + v.Right + ", until " + v.Until.UTC().Format(untilLayout) + "]"
+		m = "[VERIFIED member " + v.Member + ", may " + v.Right + ", until " + v.Until.UTC().Format(untilLayout)
+		if v.Sig != "" {
+			m += ", sig " + v.Sig
+		}
+
+		m += "]"
 	case StandingNotVerified:
 		m = "[NOT VERIFIED: says it is from Slack]"
 	case StandingUnchecked:
@@ -257,52 +263,86 @@ func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) Slack
 	return SlackVerdict{Standing: StandingVerified, Right: c.right, Member: c.member, Until: until, Changed: gw.Changed}
 }
 
-// markedLine finds a verified mark at the start of a rendered line, after
-// the "- [channel] [work: ...] " prefix that parley itself writes.
-var markedLine = regexp.MustCompile(`^(- \[[^\]\n]*\](?: \[work: [^\]\n]*\])? )?\[VERIFIED member [a-z0-9_.@-]+, may (?:talk|instruct), until (\d{4}-\d\d-\d\d \d\d:\d\dZ)\] ?`)
+// markedLine finds a verified mark at the start of a rendered line: after
+// the "- [channel] " or "[channel] " prefix that postLine writes, or at the
+// very start. A channel name is cleaned of square brackets when it is shown,
+// so the prefix has one pair and no more.
+var markedLine = regexp.MustCompile(`^((?:- )?(?:\[[^\[\]\n]*\] )?)\[VERIFIED member ([a-z0-9_.@-]+), may (talk|instruct), until (\d{4}-\d\d-\d\d \d\d:\d\dZ)(?:, sig ([0-9a-f]{12}))?\]( \[the Slack gateway member changed[^\[\]\n]*\])?( |$)`)
 
-// expireMarks judges a finished line again when it is shown. parley can
-// keep a line for a later prompt, with its mark already in it. The mark
-// names when its right ends; from then on the line shows as a post with no
-// right, as a post older than 24 hours does. The mark stands where only
-// parley writes it (first, and client text has no square brackets), so
-// this reads nothing a client wrote.
-func expireMarks(line string, now time.Time) string {
-	m := markedLine.FindStringSubmatchIndex(line)
-	if m == nil {
-		return line
+// looseMark finds a verified mark anywhere in a line. parley writes one only
+// at the start; one anywhere else came from text that a client wrote.
+var looseMark = regexp.MustCompile(`\[VERIFIED member [^\[\]\n]*\] ?`)
+
+// checkMarks judges the lines of finished text again when it is printed.
+// parley keeps finished lines for a later prompt, and wake files hold them
+// until the session asks: the mark in such a line is only as good as the
+// moment it was made. Every route that prints kept text calls this (the
+// wake files in takeWake, the spool and held files in injectBody), so a
+// line shows a verified mark only when all of these hold:
+//   - the mark stands at the start of the line, where parley writes it;
+//   - its right has not ended (the time it names, to the minute);
+//   - it carries parley's own proof (sig), made with a key that only this
+//     machine's data directory holds, over the post's id, the member, the
+//     right and the end. A line from an older parley, or one a client made
+//     to look like parley's, has no valid proof.
+//
+// Any other verified mark in a header line is removed. Body lines (indented)
+// are left alone: a body may quote anything.
+func (a markAuth) checkMarks(text string, now time.Time) string {
+	if !strings.Contains(text, "[VERIFIED") {
+		return text
 	}
 
-	until, err := time.Parse(untilLayout, line[m[4]:m[5]])
-	if err == nil && now.Before(until.Add(time.Minute)) {
-		return line
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "    ") || !strings.Contains(l, "[VERIFIED") {
+			continue
+		}
+
+		lines[i] = a.checkLine(l, now)
 	}
 
-	rest := line[m[1]:]
-	if i := strings.Index(rest, "[the Slack gateway member changed"); i == 0 {
-		if j := strings.Index(rest, "] "); j > 0 {
-			rest = rest[j+2:]
+	return strings.Join(lines, "\n")
+}
+
+// checkLine is checkMarks for one header line.
+func (a markAuth) checkLine(line string, now time.Time) string {
+	prefix, rest := "", line
+	if m := markedLine.FindStringSubmatchIndex(line); m != nil {
+		member, right, untilText, sig := line[m[4]:m[5]], line[m[6]:m[7]], line[m[8]:m[9]], ""
+		if m[10] >= 0 {
+			sig = line[m[10]:m[11]]
+		}
+
+		prefix, rest = line[m[2]:m[3]], line[m[1]:]
+		until, err := time.Parse(untilLayout, untilText)
+		id := headerID(line[m[1]:])
+		if err == nil && now.Before(until.Add(time.Minute)) && a.valid(id, member, right, untilText, sig) {
+			prefix, rest = line[:m[1]], line[m[1]:]
+			// The mark stays. Any other mark later in the line goes.
+			return prefix + looseMark.ReplaceAllString(rest, "")
 		}
 	}
 
-	prefix := ""
-	if m[2] >= 0 {
-		prefix = line[m[2]:m[3]]
-	}
-
-	return prefix + rest
+	return prefix + looseMark.ReplaceAllString(rest, "")
 }
 
 // maxFieldRunes caps a client field that is shown in a header.
 const maxFieldRunes = 80
 
 // cleanField makes a piece of text that a client chose safe for the header
-// line of a post (a handle, an identity, a session, a recipient, a stage):
-// no control character, no line break of any kind (also U+0085, U+2028 and
-// U+2029), no invisible or bidi format character, no square bracket, and
-// at most maxFieldRunes characters. A normal name is not changed. The mark
-// is made of square brackets, so no cleaned field can imitate it.
-func cleanField(s string) string {
+// line of a post (a handle, an identity, a session, a stage, a channel
+// name): no control character, no line break of any kind (also U+0085,
+// U+2028 and U+2029), no invisible or bidi format character, no square
+// bracket (shown as a parenthesis, so a name such as dev[bot] stays
+// readable), and at most maxFieldRunes characters. A normal name is not
+// changed. A mark is made of square brackets, so no cleaned field can
+// imitate one.
+func cleanField(s string) string { return cleanMax(s, maxFieldRunes) }
+
+// cleanMax is cleanField with its own cap. max <= 0 means no cap: the list
+// of addressees of a post is never cut, because a cut could hide a name.
+func cleanMax(s string, max int) string {
 	if s == "" {
 		return s
 	}
@@ -311,15 +351,17 @@ func cleanField(s string) string {
 	n := 0
 	for _, r := range s {
 		switch {
-		case r == '[' || r == ']':
-			continue
+		case r == '[':
+			r = '('
+		case r == ']':
+			r = ')'
 		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			r = ' '
 		case unicode.Is(unicode.Cf, r):
 			continue
 		}
 
-		if n == maxFieldRunes {
+		if max > 0 && n == max {
 			b.WriteString("…")
 			break
 		}

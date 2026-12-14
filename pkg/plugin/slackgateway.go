@@ -49,6 +49,8 @@ type DirMember struct {
 	Username string
 	Kind     string
 	Retired  bool
+	ID       string // the seat's own id, when the directory gives one
+	Created  string // when the seat was made, when the directory says
 }
 
 // MemberDirectory is the port to the organization's member list.
@@ -131,8 +133,10 @@ func (d liveMemberDirectory) Members(ctx context.Context) ([]DirMember, error) {
 	// a member is in the body and is never decoded.
 	var out struct {
 		Members []struct {
+			ID        string  `json:"id"`
 			Username  string  `json:"username"`
 			Kind      string  `json:"kind"`
+			CreatedAt string  `json:"created_at"`
 			RetiredAt *string `json:"retired_at"`
 		} `json:"members"`
 	}
@@ -142,7 +146,7 @@ func (d liveMemberDirectory) Members(ctx context.Context) ([]DirMember, error) {
 
 	list := make([]DirMember, 0, len(out.Members))
 	for _, m := range out.Members {
-		list = append(list, DirMember{Username: m.Username, Kind: m.Kind, Retired: m.RetiredAt != nil && *m.RetiredAt != ""})
+		list = append(list, DirMember{Username: m.Username, Kind: m.Kind, Retired: m.RetiredAt != nil && *m.RetiredAt != "", ID: m.ID, Created: m.CreatedAt})
 	}
 
 	return list, nil
@@ -173,13 +177,23 @@ func gatewayOf(slug string, list []DirMember) (name string, ambiguous bool) {
 }
 
 // gatewayPin is one pinned gateway: the member of one organization of one
-// directory.
+// directory, as the seat of this machine saw it.
 type gatewayPin struct {
 	Directory string `json:"directory"`
 	Tenant    string `json:"tenant"`
+	Seat      string `json:"seat,omitempty"` // which seat of this machine pinned it (seatKey)
 	Name      string `json:"name"`
-	Proposed  string `json:"proposed,omitempty"` // another name that the directory gave later; waits for a person
-	PinnedMs  int64  `json:"pinned_ms"`
+	MemberID  string `json:"member_id,omitempty"` // the member's own id, when the directory gave one
+	Created   string `json:"created,omitempty"`   // when the member was made, when the directory said
+
+	// Proposed is what the directory names now, when it is not the pin: a
+	// different name, or the same name on another member (one that was
+	// removed and made again). It waits for a person (ConfirmGateway).
+	Proposed        string `json:"proposed,omitempty"`
+	ProposedID      string `json:"proposed_id,omitempty"`
+	ProposedCreated string `json:"proposed_created,omitempty"`
+
+	PinnedMs int64 `json:"pinned_ms"`
 }
 
 // gatewayPins is the file: one entry for each directory and organization
@@ -228,16 +242,59 @@ func writeGatewayPins(path string, f gatewayPins) error {
 	return writeFileAtomic(path, append(b, '\n'))
 }
 
-// find is the entry for env's directory and tenant. With no tenant named,
-// it is the one entry for the directory; with several, none.
+// withPinLock runs fn while it holds the lock of the pin file, so two
+// commands that run together (two joins) do not write over each other.
+// It waits up to three seconds for the lock.
+func withPinLock(path string, fn func() error) error {
+	if path == "" {
+		return errors.New("no data directory to keep the Slack gateway pin in")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+
+	var lock *os.File
+	var err error
+	for i := 0; i < 60; i++ {
+		if lock, err = tryLock(path + ".lock"); err == nil {
+			break
+		}
+
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if err != nil {
+		return fmt.Errorf("the Slack gateway pin is in use by another parley: %w", err)
+	}
+
+	defer lock.Close()
+	return fn()
+}
+
+// seatKey names the seat of this machine that acts: the profile and the
+// identity. A pin made by one seat is used by that seat, and by no other.
+func seatKey(env Env) string {
+	return env.Profile.Label() + "/" + IdentityName(env)
+}
+
+// find is the entry for env. With a tenant named (STATEFS_TENANT, or the
+// profile's), the entry of that organization. With none, only an entry that
+// this very seat pinned: no seat takes the pin of another organization.
+// Anything else is no entry, and the gateway is "not checked".
 func (f gatewayPins) find(env Env) (int, bool) {
 	at, n := -1, 0
+	tenant := strings.TrimSpace(env.Tenant)
 	for i, p := range f.Pins {
 		if !SameDirectory(p.Directory, env.Directory) {
 			continue
 		}
 
-		if t := strings.TrimSpace(env.Tenant); t != "" && t != p.Tenant {
+		if tenant != "" && tenant != p.Tenant {
+			continue
+		}
+
+		if tenant == "" && (p.Seat == "" || p.Seat != seatKey(env)) {
 			continue
 		}
 
@@ -261,7 +318,7 @@ func pinnedGateway(env Env) (slug string, gw Gateway) {
 		return "", Gateway{}
 	}
 
-	return p.Tenant, Gateway{Name: p.Name, Changed: p.Proposed != "" && p.Proposed != p.Name}
+	return p.Tenant, Gateway{Name: p.Name, Changed: p.Proposed != ""}
 }
 
 // PinResult says what PinGateway did.
@@ -276,10 +333,37 @@ const (
 	PinFailed    PinResult = "the directory did not answer"
 )
 
+// memberNamed is the live member with this name.
+func memberNamed(list []DirMember, name string) DirMember {
+	for _, m := range list {
+		if m.Username == name && m.Kind == "service" && !m.Retired {
+			return m
+		}
+	}
+
+	return DirMember{}
+}
+
+// sameMember says whether the member of the directory is the pinned one:
+// the same name, and the same id and creation time where both sides have
+// them. A member removed and made again under the same name is not.
+func (p gatewayPin) sameMember(m DirMember) bool {
+	if p.Name != m.Username {
+		return false
+	}
+
+	if p.MemberID != "" && m.ID != "" && p.MemberID != m.ID {
+		return false
+	}
+
+	return p.Created == "" || m.Created == "" || p.Created == m.Created
+}
+
 // PinGateway looks up the member list one time and pins the gateway. It is
 // for commands (`parley join`, `parley arm`), never for a hook. It writes
 // nothing when nothing changes, and never changes a pin that exists: a
-// different name only becomes "proposed".
+// different member only becomes "proposed". The file is locked while it is
+// changed.
 func PinGateway(ctx context.Context, env Env, dir MemberDirectory) (PinResult, string, error) {
 	if dir == nil {
 		dir = liveMemberDirectory{env}
@@ -302,41 +386,61 @@ func PinGateway(ctx context.Context, env Env, dir MemberDirectory) (PinResult, s
 	}
 
 	name, ambiguous := gatewayOf(slug, list)
+	m := memberNamed(list, name)
 	path := gatewayPinPath(env)
-	f := readGatewayPins(path)
-	at := -1
-	for i, p := range f.Pins {
-		if SameDirectory(p.Directory, env.Directory) && p.Tenant == slug {
-			at = i
+	res := PinNone
+	err = withPinLock(path, func() error {
+		f := readGatewayPins(path)
+		at := -1
+		for i, p := range f.Pins {
+			if SameDirectory(p.Directory, env.Directory) && p.Tenant == slug && (p.Seat == "" || p.Seat == seatKey(env)) {
+				at = i
+			}
 		}
+
+		switch {
+		case ambiguous && at < 0:
+			res = PinAmbiguous
+			return nil
+		case ambiguous, name == "":
+			res = PinNone
+			return nil
+		case at < 0:
+			f.Pins = append(f.Pins, gatewayPin{Directory: env.Directory, Tenant: slug, Seat: seatKey(env), Name: name, MemberID: m.ID, Created: m.Created, PinnedMs: judgeNow().UnixMilli()})
+			res = PinSet
+			return writeGatewayPins(path, f)
+		}
+
+		p := &f.Pins[at]
+		switch {
+		case p.sameMember(m) && p.Proposed == "":
+			res = PinKept
+			return nil
+		case p.sameMember(m):
+			p.Proposed, p.ProposedID, p.ProposedCreated = "", "", ""
+			res = PinKept
+			return writeGatewayPins(path, f)
+		case p.Proposed == name && p.ProposedID == m.ID && p.ProposedCreated == m.Created:
+			res = PinChanged
+			return nil
+		}
+
+		p.Proposed, p.ProposedID, p.ProposedCreated = name, m.ID, m.Created
+		res = PinChanged
+		return writeGatewayPins(path, f)
+	})
+	if err != nil {
+		return PinFailed, "", err
 	}
 
-	switch {
-	case ambiguous && at < 0:
-		return PinAmbiguous, "", nil
-	case ambiguous, name == "":
-		return PinNone, "", nil
-	case at < 0:
-		f.Pins = append(f.Pins, gatewayPin{Directory: env.Directory, Tenant: slug, Name: name, PinnedMs: judgeNow().UnixMilli()})
-		return PinSet, name, writeGatewayPins(path, f)
-	case f.Pins[at].Name == name && f.Pins[at].Proposed == "":
-		return PinKept, name, nil
-	case f.Pins[at].Name == name:
-		f.Pins[at].Proposed = ""
-		return PinKept, name, writeGatewayPins(path, f)
-	case f.Pins[at].Proposed == name:
-		return PinChanged, name, nil
-	}
-
-	f.Pins[at].Proposed = name
-	return PinChanged, name, writeGatewayPins(path, f)
+	return res, name, nil
 }
 
 // ErrNotInTerminal is the refusal of `parley gateway confirm` in an agent
 // session.
 var ErrNotInTerminal = errors.New("a person must confirm this in a terminal")
 
-// ConfirmGateway makes the proposed gateway name the pin. It refuses in an
+// ConfirmGateway makes the proposed gateway the pin. It refuses in an
 // agent session, as `parley delegate allow` does: an agent must not be able
 // to change who the gateway is.
 func ConfirmGateway(env Env) (string, error) {
@@ -345,19 +449,25 @@ func ConfirmGateway(env Env) (string, error) {
 	}
 
 	path := gatewayPinPath(env)
-	f := readGatewayPins(path)
-	i, ok := f.find(env)
-	if !ok || f.Pins[i].Proposed == "" {
-		return "", errors.New("no change waits for a confirmation")
-	}
+	var name string
+	err := withPinLock(path, func() error {
+		f := readGatewayPins(path)
+		i, ok := f.find(env)
+		if !ok || f.Pins[i].Proposed == "" {
+			return errors.New("no change waits for a confirmation")
+		}
 
-	p := &f.Pins[i]
-	if !isGatewayCandidate(p.Tenant, p.Proposed) {
-		return "", errors.New("the proposed name is not a gateway name of this organization")
-	}
+		p := &f.Pins[i]
+		if !isGatewayCandidate(p.Tenant, p.Proposed) {
+			return errors.New("the proposed name is not a gateway name of this organization")
+		}
 
-	p.Name, p.Proposed, p.PinnedMs = p.Proposed, "", judgeNow().UnixMilli()
-	return p.Name, writeGatewayPins(path, f)
+		p.Name, p.MemberID, p.Created = p.Proposed, p.ProposedID, p.ProposedCreated
+		p.Proposed, p.ProposedID, p.ProposedCreated, p.PinnedMs = "", "", "", judgeNow().UnixMilli()
+		name = p.Name
+		return writeGatewayPins(path, f)
+	})
+	return name, err
 }
 
 // GatewayStatus says, in one line, what is pinned for env.
@@ -365,13 +475,13 @@ func GatewayStatus(env Env) string {
 	f := readGatewayPins(gatewayPinPath(env))
 	i, ok := f.find(env)
 	if !ok {
-		return "no Slack gateway is pinned (parley join or parley arm pins it when the directory lists one)"
+		return "no Slack gateway is pinned for this seat (parley join or parley arm pins it when the directory lists one)"
 	}
 
 	p := f.Pins[i]
 	s := fmt.Sprintf("Slack gateway of %s: %s", p.Tenant, p.Name)
-	if p.Proposed != "" && p.Proposed != p.Name {
-		s += fmt.Sprintf("; the directory names %s now: run parley gateway confirm in a terminal to accept it", p.Proposed)
+	if p.Proposed != "" {
+		s += fmt.Sprintf("; the directory names %s now (another member): run parley gateway confirm in a terminal to accept it", p.Proposed)
 	}
 
 	return s
@@ -386,6 +496,9 @@ type postJudge struct {
 	once sync.Once
 	slug string
 	gw   Gateway
+
+	authOnce sync.Once
+	auth     markAuth
 }
 
 // newPostJudge is the judge of env.
@@ -400,5 +513,11 @@ func (j *postJudge) judge(e event.Event) SlackVerdict {
 	}
 
 	j.once.Do(func() { j.slug, j.gw = pinnedGateway(j.env) })
-	return JudgeSlackPost(e, j.slug, j.gw, j.now())
+	v := JudgeSlackPost(e, j.slug, j.gw, j.now())
+	if v.Standing == StandingVerified {
+		j.authOnce.Do(func() { j.auth = newMarkAuth(j.env) })
+		v.Sig = j.auth.sign(cleanField(e.ID), v.Member, v.Right, v.Until.UTC().Format(untilLayout))
+	}
+
+	return v
 }

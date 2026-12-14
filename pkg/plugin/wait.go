@@ -566,7 +566,10 @@ func takeWake(env Env) ([]string, []byte) {
 		taken, buf = append(taken, t...), append(buf, b...)
 	}
 
-	return taken, buf
+	// Wake files hold finished lines, sometimes for days. Every route that
+	// prints them comes here, so the age of a mark is judged when it is
+	// printed, not when it was made (verified.go, checkMarks).
+	return taken, []byte(newMarkAuth(env).checkMarks(string(buf), judgeNow()))
 }
 
 // takeWakeIn is takeWake for one seat's directory.
@@ -917,7 +920,7 @@ func printScreened(env Env, w io.Writer, wake []pendingPost, flags []string) err
 		if flags[i] != "" {
 			note(fmt.Fprintln(w, flags[i]))
 		}
-		note(fmt.Fprintf(w, "[%s]%s %s\n", it.sub.Shown(), it.work, formatPostJudged(judge, it.e, it.sub.Shown(), it.pos-1, 0)))
+		note(fmt.Fprintln(w, renderPostLine(postLine{Form: formWake, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos})))
 	}
 
 	note(fmt.Fprint(w, wakeTrailer(env, len(wake))))

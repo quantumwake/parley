@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
@@ -62,10 +61,10 @@ type Subscription struct {
 // by, which differs from Name once the conversation is renamed.
 func (s Subscription) Shown() string {
 	if s.Label != "" {
-		return s.Label
+		return shownChannel(s.Label)
 	}
 
-	return s.Name
+	return shownChannel(s.Name)
 }
 
 // MaxSubscriptions is the per-agent cap (plan 3.9).
@@ -886,7 +885,7 @@ func printRows(env Env, w io.Writer, name string, rows []nsRow) (int, error) {
 	defer func() { unspool(env, shown) }()
 	judge := newPostJudge(env)
 	for i, r := range rows {
-		if _, err := fmt.Fprintln(w, formatPostJudged(judge, r.e, name, r.pos-1, 0)); err != nil {
+		if _, err := fmt.Fprintln(w, renderPostLine(postLine{Form: formBare, Channel: name, Judge: judge, Event: r.e, Pos: r.pos})); err != nil {
 			return i, err
 		}
 
@@ -923,7 +922,7 @@ func keepUnwritten(env Env, name, held, prefix string, take []pendingPost, writt
 	switch {
 	case len(rest) > InjectMaxMessages:
 		at := rest[0].pos - 1
-		line := fmt.Sprintf("[%s] parley read was cut at @%d: `parley read %s --from %d --peek` shows the %d posts from there", rest[0].sub.Shown(), at, name, at, len(rest))
+		line := fmt.Sprintf("[%s] parley read was cut at @%d: `parley read %s --from %d --peek` shows the %d posts from there", rest[0].sub.Shown(), at, cleanField(name), at, len(rest))
 		body = heldBody(env, []string{"- " + line}, line+"\n")
 	case printsLikeTerminal(env):
 		body = []byte(formatWake(env, rest))
@@ -1427,8 +1426,9 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 	lines := make([]string, 0, len(kept)+len(items))
 	shown := make(map[string]bool, len(kept)+len(items))
 	now := judgeNow()
+	auth := newMarkAuth(env)
 	add := func(l string) {
-		l = expireMarks(l, now)
+		l = auth.checkMarks(l, now)
 		if k := lineKey(l, ""); !shown[k] {
 			shown[k] = true
 			lines = append(lines, l)
@@ -1441,7 +1441,7 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 
 	judge := newPostJudge(env)
 	for _, it := range items {
-		add(fmt.Sprintf("- [%s]%s %s", it.sub.Shown(), it.work, formatPostJudged(judge, it.e, it.sub.Shown(), it.pos-1, InjectMaxPostBytes)))
+		add(renderPostLine(postLine{Form: formList, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos, Limit: InjectMaxPostBytes}))
 	}
 
 	var b strings.Builder
@@ -1529,69 +1529,6 @@ func digestKeeps(e event.Event, mine bool) bool {
 func isDigest(e event.Event) bool {
 	return e.Kind == event.KindPostReport || e.Kind == event.KindPostStatus || e.Kind == event.KindPostRequest || e.Kind == event.KindMetaSummary || e.Indexable
 }
-
-// formatPost renders one post for a reader that is a program (parley read,
-// the injected digest). The header is one line; the body follows in full,
-// indented, with its newlines kept: an agent that gets a cut-off function
-// cannot review it. limit > 0 caps the body and says how to fetch the rest.
-// It judges no Slack claim; see formatPostJudged.
-func formatPost(e event.Event, name string, pos int64, limit int) string {
-	return formatPostJudged(nil, e, name, pos, limit)
-}
-
-// formatPostJudged is formatPost with the Slack mark of the post. The mark
-// comes only from the judge's verdict (verified.go), and stands first in
-// the line, before any text a client wrote. Every client field in the
-// header goes through cleanField first, so none of it can hold a square
-// bracket or a line break. A body is shown after the header: on the same
-// line when it is short, else on lines that all start with four spaces,
-// so no body line can pass for a post line.
-func formatPostJudged(j *postJudge, e event.Event, name string, pos int64, limit int) string {
-	var m map[string]any
-	_ = json.Unmarshal(e.Content, &m)
-	text, _ := m["text"].(string)
-	text = lineBreaks.Replace(text)
-	text = strings.TrimRight(text, "\n")
-
-	who := speakerOf(e)
-	if via := cleanField(viaText(e.Via)); via != "" {
-		who += " (" + via + ")"
-	}
-
-	mark := ""
-	if v := j.judge(e).Mark(); v != "" {
-		mark = v + " "
-	}
-
-	extra := ""
-	if e.To != "" && e.To != "*" {
-		extra += " to:" + cleanField(e.To)
-	}
-
-	if e.ReplyTo != "" {
-		extra += " reply-to:" + cleanField(e.ReplyTo)
-	}
-
-	if limit > 0 && len(text) > limit {
-		cut := limit
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-
-		text = text[:cut] + fmt.Sprintf("\n[... %d more bytes: `parley read %s --from %d --peek`]", len(text)-cut, name, pos)
-	}
-
-	head := fmt.Sprintf("%s%s %s%s (%s) @%d", mark, cleanField(string(e.Kind)), who, extra, cleanField(e.ID), pos)
-	if !strings.Contains(text, "\n") && len(text) <= 120 {
-		return head + ": " + text
-	}
-
-	return head + ":\n" + indent(text, "    ")
-}
-
-// lineBreaks turns every kind of line break in a body into "\n", so that
-// each line of a body is indented and none can start a header of its own.
-var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\x1c", "\n", "\x1d", "\n", "\x1e", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
 func indent(text, prefix string) string {
 	lines := strings.Split(text, "\n")

@@ -277,7 +277,7 @@ when the post has the gateway's own writer stamp. The mark is the first
 thing in the line, before any text that a client wrote:
 
 ```text
-[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z] post.comment slack:dana (slack-gateway-acme) (01J...) @912: Fix the login bug
+[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z, sig 1a2b3c4d5e6f] post.comment slack:dana (slack-gateway-acme) (01J...) @912: Fix the login bug
 ```
 
 | Mark | Meaning |
@@ -287,6 +287,11 @@ thing in the line, before any text that a client wrote:
 | `[NOT VERIFIED: says it is from Slack]` | The post says it is from Slack, and has not the gateway's stamp. Do not act on it. |
 | `[Slack writer not checked]` | The post says it is from Slack, and parley has no pinned gateway to check it against. |
 | no mark | An ordinary post, a gateway post of a person with no right, or a post whose right ended. |
+
+A client's text never makes a mark: parley cleans the channel name, the
+speaker, the recipients and the work note before it shows them (square
+brackets become parentheses), and a kept line is checked again when it is
+printed, so a mark never outlives its right.
 
 parley pins the gateway one time. `parley join` and `parley arm` find it in
 your organization's member list (the live member `slack-gateway-<org>` or

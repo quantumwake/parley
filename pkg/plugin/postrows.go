@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/conversation"
+	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -83,16 +84,7 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 			continue
 		}
 
-		row := PostRow{
-			Pos: pos, ID: cleanField(e.ID), Kind: cleanField(strings.TrimPrefix(string(e.Kind), "post.")), Speaker: speakerOf(e),
-			Identity: cleanField(e.Identity), Participant: cleanField(e.Participant), Session: cleanField(e.SessionID), ReplyTo: cleanField(e.ReplyTo),
-			At: time.UnixMilli(e.TSMs), Via: cleanField(viaText(e.Via)),
-		}
-		if e.To != "" && e.To != "*" && !toEveryone(e.To) {
-			row.To = cleanField(e.To)
-		}
-
-		fillContent(&row, e.Content)
+		row := newPostRow(e, pos)
 		row.Slack = judge.judge(e)
 		rows = append(rows, row)
 		shown = append(shown, e.ID)
@@ -100,6 +92,23 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 
 	unspool(env, shown)
 	return rows, next, nil
+}
+
+// newPostRow is the row of a post. Every field a screen draws on one line is
+// cleaned (cleanField), whatever the work fold says of the post: a client
+// chose them. The body stays Markdown.
+func newPostRow(e event.Event, pos int64) PostRow {
+	row := PostRow{
+		Pos: pos, ID: cleanField(e.ID), Kind: cleanField(strings.TrimPrefix(string(e.Kind), "post.")), Speaker: speakerOf(e),
+		Identity: cleanField(e.Identity), Participant: cleanField(e.Participant), Session: cleanField(e.SessionID), ReplyTo: cleanField(e.ReplyTo),
+		At: time.UnixMilli(e.TSMs), Via: cleanField(viaText(e.Via)),
+	}
+	if e.To != "" && e.To != "*" && !toEveryone(e.To) {
+		row.To = cleanMax(e.To, 0)
+	}
+
+	fillContent(&row, e.Content)
+	return row
 }
 
 // fillContent reads the body fields a screen shows from a post's content.

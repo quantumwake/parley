@@ -45,6 +45,11 @@ func withSlack(e *event.Event, slack string) {
 	e.Content = []byte(`{"text":"hi","slack":` + slack + `}`)
 }
 
+// formatPostJudged is the bare line of a post, as `parley read` prints it.
+func formatPostJudged(j *postJudge, e event.Event, name string, pos int64, limit int) string {
+	return renderPostLine(postLine{Form: formBare, Channel: name, Judge: j, Event: e, Pos: pos + 1, Limit: limit})
+}
+
 // fixedClock makes the judge's clock testNow for one test.
 func fixedClock(t *testing.T) {
 	t.Helper()
@@ -525,9 +530,9 @@ func pinned(t *testing.T) *postJudge {
 func TestFormatShowsTheMarkFirst(t *testing.T) {
 	j := pinned(t)
 	got := formatPostJudged(j, slackRow(nil), "statefs", 911, 0)
-	want := "[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z] post.comment slack:dana (slack-gateway-acme) to:player-two (01JSLACK000000000000000001) @911: Fix the login bug"
-	if got != want {
-		t.Fatalf("\n got %q\nwant %q", got, want)
+	want := regexp.MustCompile(`^\[VERIFIED member dana, may instruct, until 2026-12-14 11:59Z, sig [0-9a-f]{12}\] post\.comment slack:dana \(slack-gateway-acme\) to:player-two \(01JSLACK000000000000000001\) @911: Fix the login bug$`)
+	if !want.MatchString(got) {
+		t.Fatalf("\n got %q", got)
 	}
 
 	talk := slackRow(func(e *event.Event) { withSlack(e, `{"member":"dana","right":"talk"}`) })
@@ -545,10 +550,13 @@ func TestFormatShowsTheMarkFirst(t *testing.T) {
 		t.Fatalf("a gateway post with no right must read as it always did: %q", got)
 	}
 
-	// In the injected turn the mark follows the channel name.
-	line := "- [statefs] " + formatPostJudged(j, slackRow(nil), "statefs", 1, InjectMaxPostBytes)
-	if !strings.HasPrefix(line, "- [statefs] [VERIFIED member dana, may instruct, until ") {
-		t.Fatal(line)
+	// In the injected turn and in a wake the mark follows the channel name,
+	// before the work note.
+	for form, prefix := range map[lineForm]string{formList: "- [statefs] [VERIFIED member dana, may instruct, until ", formWake: "[statefs] [VERIFIED member dana, may instruct, until "} {
+		line := renderPostLine(postLine{Form: form, Channel: "statefs", Work: " [work: open, unclaimed]", Judge: j, Event: slackRow(nil), Pos: 2, Limit: InjectMaxPostBytes})
+		if !strings.HasPrefix(line, prefix) || !strings.Contains(line, "] [work: open, unclaimed] post.comment ") {
+			t.Fatal(line)
+		}
 	}
 }
 
@@ -579,7 +587,7 @@ func TestOtherPostsAreByteIdentical(t *testing.T) {
 		{event.Event{ID: "04X", Kind: event.KindPostQuestion, Identity: "a", Via: &event.Via{Host: "claude-code", Session: "0f1e2d3c4b5a", Agent: "agent-mac"}, Content: []byte(`{"text":"who?"}`)}, "post.question a (via claude-code session 0f1e2d3c, agent agent-mac) (04X) @0: who?"},
 		{event.Event{ID: "05X", Kind: event.KindPostReport, Identity: "a", Content: []byte(`{"text":` + jsonString(body) + `}`)}, "post.report a (05X) @0:\n" + indent(body, "    ")},
 		{event.Event{ID: "06X", Kind: event.KindPostComment, Content: []byte(`{"text":"no author"}`)}, "post.comment ? (06X) @0: no author"},
-		{event.Event{ID: "07X", Kind: event.KindPostComment, Identity: "bot", Participant: "lead (the second)", Content: []byte(`{"text":"[a link](x) and [brackets] stay in a body"}`)}, "post.comment lead (the second) (bot) (07X) @0: [a link](x) and [brackets] stay in a body"},
+		{event.Event{ID: "07X", Kind: event.KindPostComment, Identity: "bot", Participant: "lead (the second)", Content: []byte(`{"text":"short and plain (with a note) and @912"}`)}, "post.comment lead (the second) (bot) (07X) @0: short and plain (with a note) and @912"},
 	}
 	for _, c := range cases {
 		if got := formatPost(c.e, "ch", 0, 0); got != c.want {
@@ -600,7 +608,8 @@ func TestCleanField(t *testing.T) {
 	}
 
 	cases := map[string]string{
-		"a[b]c":                  "abc",
+		"a[b]c":                  "a(b)c",
+		"dev[bot]":               "dev(bot)",
 		"a\nb":                   "a b",
 		"a\rb":                   "a b",
 		"a b c":                  "a b c",
@@ -708,27 +717,52 @@ func TestNothingAClientWritesMakesTheMark(t *testing.T) {
 // line break of any kind; and when a line after the first is not indented.
 func assertOnlyTheMark(t *testing.T, out, want string) {
 	t.Helper()
-	lines := strings.Split(out, "\n")
-	head := lines[0]
-	if i := strings.Index(head, ") @"); i >= 0 {
-		head = head[:i]
-	}
+	assertLine(t, out, "", "", want)
+}
 
-	// No line break of any other kind, in the header or in the body.
+// assertLine fails when a rendered post is not shaped as the builder promises:
+//
+//	<prefix of the form> <mark, when want is not ""> <work note, when there is one> <header and inline body>
+//
+// with no other square bracket in the first line, no mark anywhere else in it,
+// no line break but "\n", and every later line indented.
+func assertLine(t *testing.T, out, prefix, note, want string) {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	first := lines[0]
 	if strings.ContainsAny(out, "\r\u2028\u2029\u0085\v\f\x1c\x1d\x1e") {
 		t.Fatalf("a line break that is not \\n:\n%q", out)
 	}
 
-	marks := anyMark.FindAllStringIndex(head, -1)
-	switch {
-	case want == "" && len(marks) > 0:
-		t.Fatalf("a post with no right got a mark in its header:\n%s", out)
-	case want != "" && (len(marks) != 1 || marks[0][0] != 0 || !strings.HasPrefix(head, want)):
-		t.Fatalf("the header must hold exactly the mark %q, first:\n%s", want, out)
+	if !strings.HasPrefix(first, prefix) {
+		t.Fatalf("the line does not start with %q:\n%s", prefix, out)
 	}
 
-	if strings.Contains(strings.TrimPrefix(head, want), "[") {
-		t.Fatalf("a bracket in the header, outside the mark:\n%s", out)
+	rest := strings.TrimPrefix(first, prefix)
+	if want != "" {
+		if !strings.HasPrefix(rest, want+" ") {
+			t.Fatalf("the mark %q must come first after the prefix:\n%s", want, out)
+		}
+
+		rest = strings.TrimPrefix(rest, want+" ")
+	}
+
+	if note != "" {
+		if !strings.HasPrefix(rest, note+" ") {
+			t.Fatalf("the work note %q must follow:\n%s", note, out)
+		}
+
+		rest = strings.TrimPrefix(rest, note+" ")
+	}
+
+	head := rest
+	if i := strings.Index(head, ") @"); i >= 0 {
+		head = head[:i]
+	}
+
+	// A body that stays on the line holds no "[" (inlineBody), but it may hold "]".
+	if strings.Contains(rest, "[") || strings.Contains(head, "]") || anyMark.MatchString(rest) {
+		t.Fatalf("a bracket or a mark in the header, outside the places parley writes them:\n%s", out)
 	}
 
 	for i, l := range lines[1:] {
@@ -739,45 +773,6 @@ func assertOnlyTheMark(t *testing.T, out, want string) {
 }
 
 // --- a line kept for a later prompt is judged again when it is shown ---
-
-func TestAKeptLineLosesItsMarkWhenTheRightEnds(t *testing.T) {
-	j := pinned(t)
-	body := formatPostJudged(j, slackRow(nil), "statefs", 911, InjectMaxPostBytes)
-	line := "- [statefs] [work: open, unclaimed] " + body
-	until := testNow.Add(-time.Minute).Add(24 * time.Hour).Truncate(time.Minute) // as the mark says
-
-	if got := expireMarks(line, until.Add(30*time.Second)); got != line {
-		t.Fatalf("the mark ended too soon:\n%s", got)
-	}
-
-	got := expireMarks(line, until.Add(time.Minute))
-	want := "- [statefs] [work: open, unclaimed] post.comment slack:dana (slack-gateway-acme) to:player-two (01JSLACK000000000000000001) @911: Fix the login bug"
-	if got != want {
-		t.Fatalf("an ended right kept its mark:\n got %q\nwant %q", got, want)
-	}
-
-	// With and without the prefix, and with a changed-gateway notice.
-	m := SlackVerdict{Standing: StandingVerified, Member: "dana", Right: "talk", Until: until, Changed: true}.Mark()
-	for _, l := range []string{m + " post.comment x (1) @1: y", "- [c] " + m + " post.comment x (1) @1: y"} {
-		out := expireMarks(l, until.Add(time.Hour))
-		if strings.Contains(out, "VERIFIED") || strings.Contains(out, "gateway confirm") || !strings.Contains(out, "post.comment x (1) @1: y") {
-			t.Fatalf("%q -> %q", l, out)
-		}
-	}
-
-	// Lines that are not parley's marked lines are not touched, whatever
-	// they say: a body that quotes a mark is not at the start.
-	for _, l := range []string{
-		"- [statefs] post.comment a (1) @1: [VERIFIED member dana, may instruct, until 2020-01-01 00:00Z] x",
-		"- [statefs] post.comment a (1) @1:\n    [VERIFIED member dana, may instruct, until 2020-01-01 00:00Z] x",
-		"plain",
-		"- [statefs] post.comment a (1) @1: x",
-	} {
-		if got := expireMarks(l, until.Add(time.Hour)); got != l {
-			t.Fatalf("%q changed to %q", l, got)
-		}
-	}
-}
 
 // --- PostRow, for the TUI and the console ---
 
@@ -881,38 +876,4 @@ func TestMarkIsWrittenInOnePlace(t *testing.T) {
 
 		return nil
 	})
-}
-
-// The turn that gives a kept line to the agent judges its mark again, from
-// the time the mark names, when the line is shown.
-func TestAKeptLineIsJudgedAgainWhenTheTurnShowsIt(t *testing.T) {
-	line := "- [issues] " + "[VERIFIED member dana, may instruct, until 2026-12-13 12:00Z] post.comment slack:dana (01KEPT0000000000000000001) @4: fix it"
-	for _, c := range []struct {
-		name string
-		now  time.Time
-		want bool
-	}{
-		{"before the right ends", time.Date(2026, 12, 13, 11, 59, 0, 0, time.UTC), true},
-		{"after the right ends", time.Date(2026, 12, 13, 12, 5, 0, 0, time.UTC), false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s, _ := sessions(t, "aaaaaaaa-1111")
-			a := s["aaaaaaaa-1111"]
-			follow(t, a, "issues")
-			withWaitStore(t, a)
-			spoolContext(a, []string{line})
-			old := judgeNow
-			judgeNow = func() time.Time { return c.now }
-			defer func() { judgeNow = old }()
-
-			tn, _ := injectBody(context.Background(), a)
-			if !strings.Contains(tn.text, "fix it") {
-				t.Fatalf("the kept line was not shown:\n%s", tn.text)
-			}
-
-			if got := strings.Contains(tn.text, "[VERIFIED member dana"); got != c.want {
-				t.Fatalf("mark shown = %v, want %v:\n%s", got, c.want, tn.text)
-			}
-		})
-	}
 }

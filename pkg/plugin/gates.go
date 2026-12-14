@@ -841,7 +841,7 @@ func splitByVerdict(ctx context.Context, env Env, items []pendingPost) (wake []p
 		case VerdictReact:
 			wake = append(wake, it)
 		case VerdictContext:
-			kept = append(kept, fmt.Sprintf("- [%s]%s %s", it.sub.Shown(), it.work, formatPostJudged(judge, it.e, it.sub.Shown(), it.pos-1, InjectMaxPostBytes)))
+			kept = append(kept, renderPostLine(postLine{Form: formList, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos, Limit: InjectMaxPostBytes}))
 		}
 	}
 
