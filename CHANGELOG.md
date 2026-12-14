@@ -3,6 +3,20 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+### Sessions and profiles
+
+- A session that changes profile keeps its seat. When a pin or `parley
+  profile use` makes the same session id act for another profile, the next
+  session start carries over, once: armed (never after `disarm`), the
+  handle, and the channels the new identity can read, each from its old
+  cursor. Channels it cannot read are not followed and not named. The start
+  text says what was kept. Channels are carried only between profiles of the same directory. No credential, token or recording moves.
+- An agent session that acts as a person's account and has no handle gets a
+  default handle from its folder name, and is told it can choose another
+  with `parley participant <name>`. Posts still show the account beside it.
+
 ## 0.4.1 — sign in by default
 
 ### Sign in and profiles
