@@ -42,6 +42,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/quantumwake/parley/pkg/event"
@@ -78,7 +79,7 @@ func renderPostLine(p postLine) string {
 	var m map[string]any
 	_ = json.Unmarshal(e.Content, &m)
 	text, _ := m["text"].(string)
-	text = lineBreaks.Replace(text)
+	text = neutralizeMarks(lineBreaks.Replace(text))
 	text = strings.TrimRight(text, "\n")
 
 	who := speakerOf(e)
@@ -259,4 +260,73 @@ func (a markAuth) sign(id, member, right, until string) string {
 func (a markAuth) valid(id, member, right, until, sig string) bool {
 	want := a.sign(id, member, right, until)
 	return want != "" && sig != "" && hmac.Equal([]byte(want), []byte(sig))
+}
+
+// neutralizeMarks changes the opening bracket of every text in a body that a
+// reader takes for one of parley's marks ("[VERIFIED member ...",
+// "[NOT VERIFIED ...", "[Slack writer not checked]") into "(". A reader does
+// not see letter case, spaces, invisible or combining characters, nor the
+// difference between "[" and its full-width or look-alike forms, so the
+// text is judged without them. Any other text with brackets (a Markdown
+// link, "[x]", an array, code) is left as it is. Only the header of a line
+// carries a true mark; a body never does. Every route that shows a body
+// calls this. `--json` output is raw by design.
+func neutralizeMarks(s string) string {
+	if !strings.ContainsFunc(s, isOpener) {
+		return s
+	}
+
+	r := []rune(s)
+	for i, c := range r {
+		if isOpener(c) && readsAsMark(r[i+1:]) {
+			r[i] = '('
+		}
+	}
+
+	return string(r)
+}
+
+// isOpener says whether a character opens a bracket: "[" and the other
+// opening brackets, but not "(" and "{" (what a mark is changed to).
+func isOpener(r rune) bool {
+	switch r {
+	case '(', '{', '（', '｛':
+		return false
+	}
+
+	return r == '[' || unicode.Is(unicode.Ps, r)
+}
+
+// markWords are the starts of the marks, as a reader reads them: no
+// spaces, lower case.
+var markWords = []string{"verifiedmember", "notverified", "slackwriternotchecked"}
+
+// readsAsMark says whether the text after an opening bracket reads as the
+// start of a mark.
+func readsAsMark(after []rune) bool {
+	var b strings.Builder
+	for _, x := range after {
+		switch {
+		case unicode.IsSpace(x) || unicode.IsControl(x) || unicode.In(x, unicode.Cf, unicode.Mn, unicode.Mc, unicode.Me):
+			continue
+		case x >= 0xff21 && x <= 0xff3a:
+			x -= 0xfee0 // full-width capitals
+		case x >= 0xff41 && x <= 0xff5a:
+			x -= 0xfee0 // full-width small letters
+		}
+
+		b.WriteRune(unicode.ToLower(x))
+		if b.Len() >= 24 {
+			break
+		}
+	}
+
+	s := b.String()
+	for _, w := range markWords {
+		if strings.HasPrefix(s, w) {
+			return true
+		}
+	}
+
+	return false
 }
