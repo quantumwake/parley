@@ -128,9 +128,8 @@ func renderPostLine(p postLine) string {
 // workNote is work.go's text for a post, as a bracketed note. It holds text
 // that clients chose (a stage, a holder, an outcome), so it is cleaned as a
 // whole: the note keeps its own pair of brackets and nothing inside it can
-// close it. Its first word is one that work.go writes; any other text gets
-// "note:" first, so a note is never a bracket that opens with a mark's
-// words. A cap of 300 characters keeps a long stage from filling the line.
+// close it. A note that would open with the words of a mark gets "note:"
+// first, so a note is never taken for a mark. A cap of 300 characters keeps a long stage from filling the line.
 func workNote(w string) string {
 	w = strings.TrimSpace(w)
 	if w == "" {
@@ -140,13 +139,23 @@ func workNote(w string) string {
 	w = strings.TrimPrefix(w, "[")
 	w = strings.TrimSuffix(w, "]")
 	w = cleanMax(w, 300)
-	for _, ok := range []string{"work: ", "question: ", "answers ", "claim ", "close ", "move "} {
-		if strings.HasPrefix(w, ok) {
-			return "[" + w + "]"
+	if markish(w) {
+		return "[note: " + w + "]"
+	}
+
+	return "[" + w + "]"
+}
+
+// markish says whether a text opens with the words of a mark.
+func markish(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	for _, w := range []string{"verified", "not verified", "slack writer"} {
+		if strings.HasPrefix(lower, w) {
+			return true
 		}
 	}
 
-	return "[note: " + w + "]"
+	return false
 }
 
 // shownChannel is a channel's name as it is shown inside "[...]". It is
@@ -154,11 +163,8 @@ func workNote(w string) string {
 // front, so the name's own brackets never read as a mark.
 func shownChannel(name string) string {
 	name = cleanField(name)
-	lower := strings.ToLower(strings.TrimSpace(name))
-	for _, w := range []string{"verified", "not verified", "slack writer"} {
-		if strings.HasPrefix(lower, w) {
-			return "#" + name
-		}
+	if markish(name) {
+		return "#" + name
 	}
 
 	return name
