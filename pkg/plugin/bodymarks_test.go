@@ -136,7 +136,7 @@ var readerMarks = []*regexp.Regexp{
 
 // readerView is what a reader sees of the text after a bracket.
 func readerView(r []rune) string {
-	swap := map[rune]rune{'\u0415': 'E', '\u0435': 'e', '\u043e': 'o', '\u0455': 's', '\u0392': 'B', '\u03b5': 'e'}
+	swap := map[rune]rune{'\u0415': 'E', '\u0435': 'e', '\u043e': 'o', '\u0455': 's', '\u0392': 'B', '\u03b5': 'e', '\u03bf': 'o'}
 	var out []rune
 	lead := true
 	for _, x := range r {
