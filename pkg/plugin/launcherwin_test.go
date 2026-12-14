@@ -148,26 +148,93 @@ func TestWindowsPowerShellWrapperGivesTheCodeOfTheProgram(t *testing.T) {
 	}
 }
 
-// A program that cannot start, and no program at all, never end with 0.
+// fakeGH is gh when it is not signed in: it writes on stderr and ends with 1.
+const fakeGH = `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	fmt.Fprintln(os.Stderr, "You are not logged into any GitHub hosts. To log in, run: gh auth login")
+	os.Exit(1)
+}
+`
+
+// buildFakeGH builds gh.exe into a new directory and returns the directory.
+func buildFakeGH(t *testing.T) string {
+	t.Helper()
+	src, bin := t.TempDir(), t.TempDir()
+	_ = os.WriteFile(filepath.Join(src, "main.go"), []byte(fakeGH), 0o644)
+	_ = os.WriteFile(filepath.Join(src, "go.mod"), []byte("module fakegh\n\ngo 1.21\n"), 0o644)
+	cmd := exec.Command("go", "build", "-o", filepath.Join(bin, "gh.exe"), ".")
+	cmd.Dir = src
+	cmd.Env = append(os.Environ(), "GOFLAGS=")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build gh: %v\n%s", err, b)
+	}
+
+	return bin
+}
+
+// closed is an environment in which nothing can be downloaded: the release
+// address is a closed port (PARLEY_RELEASE_BASE), and gh, when it is on the
+// PATH, is the fake that is not signed in.
+func closed(t *testing.T, home, data string, extra ...string) []string {
+	t.Helper()
+	gh := buildFakeGH(t)
+	env := winEnv(home, data, "PARLEY_RELEASE_BASE=http://127.0.0.1:1", "PATH="+gh+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return append(env, extra...)
+}
+
+// A program that cannot start, and no program at all, never end with 0; and
+// "no program" ends with 4 although gh is on the PATH and not signed in
+// (Windows PowerShell 5 makes an error of its stderr text, and under Stop the
+// script ended with 1, which means "a true no" to `approve check`).
 func TestWindowsPowerShellWrapperNeverEndsWithZeroWithoutAProgram(t *testing.T) {
 	needWindows(t)
+	ps1 := func(root string) *exec.Cmd {
+		return exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "scripts", "parley.ps1"), "approve", "check", "x")
+	}
+
 	t.Run("cannot start", func(t *testing.T) {
 		root, data := pluginRoot(t, "")
 		junk := filepath.Join(data, "bin", "parley.exe")
 		_ = os.WriteFile(junk, []byte("this is not a program"), 0o755)
-		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "scripts", "parley.ps1"), "approve", "check", "x")
-		cmd.Env = winEnv(t.TempDir(), data)
-		if code, out := codeOf(t, cmd); code == 0 {
-			t.Errorf("a program that cannot start ended with 0: %s", out)
+		cmd := ps1(root)
+		cmd.Env = closed(t, t.TempDir(), data)
+		if code, out := codeOf(t, cmd); code != 4 {
+			t.Errorf("a program that cannot start: exit %d, want 4: %s", code, out)
 		}
 	})
-	t.Run("no program", func(t *testing.T) {
+	t.Run("no program, gh not signed in", func(t *testing.T) {
 		root, data := pluginRoot(t, "")
-		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644) // no such release
-		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "scripts", "parley.ps1"), "approve", "check", "x")
-		cmd.Env = winEnv(t.TempDir(), data)
+		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
+		cmd := ps1(root)
+		cmd.Env = closed(t, t.TempDir(), data)
 		if code, out := codeOf(t, cmd); code != 4 {
 			t.Errorf("no program: exit %d, want 4: %s", code, out)
+		}
+	})
+	t.Run("no program, no gh", func(t *testing.T) {
+		root, data := pluginRoot(t, "")
+		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
+		cmd := ps1(root)
+		cmd.Env = winEnv(t.TempDir(), data, "PARLEY_RELEASE_BASE=http://127.0.0.1:1")
+		if code, out := codeOf(t, cmd); code != 4 {
+			t.Errorf("no program, no gh: exit %d, want 4: %s", code, out)
+		}
+	})
+	t.Run("an older program, the way without gh", func(t *testing.T) {
+		// gh is not signed in and the address is closed, so the script runs
+		// the installed older parley (the fake says 9.9.9) and passes its code.
+		root, data := pluginRoot(t, buildFake(t))
+		_ = os.WriteFile(filepath.Join(root, "cmd", "parley", "VERSION"), []byte("999.0.0\n"), 0o644)
+		cmd := ps1(root)
+		cmd.Env = closed(t, t.TempDir(), data, "FAKE_EXIT=2")
+		if code, out := codeOf(t, cmd); code != 2 || !strings.Contains(out, "fake ran") {
+			t.Errorf("older program: exit %d, want 2: %s", code, out)
 		}
 	})
 }

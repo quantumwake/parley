@@ -288,6 +288,10 @@ func TestPowerShellWrapperChecksTheCodeOfAProgramThatDidNotStart(t *testing.T) {
 
 	s := string(b)
 	for n, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "*> $null") || strings.Contains(line, "gh auth status *>") {
+			t.Errorf("parley.ps1:%d runs a native program under Stop: %s", n+1, line)
+		}
+
 		if strings.Contains(line, "@args; exit $LASTEXITCODE") {
 			t.Errorf("parley.ps1:%d runs a program and ends with its $LASTEXITCODE: %s", n+1, line)
 		}
