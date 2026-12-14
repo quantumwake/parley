@@ -192,11 +192,90 @@ func TestEnsurePathRepairsOurOldLauncher(t *testing.T) {
 	}
 }
 
-// The windows launcher has the marker and checks its fallback.
-func TestWindowsLauncherChecksItsFallback(t *testing.T) {
-	s := windowsLauncher(`C:\bin\parley.exe`)
-	if !strings.Contains(s, "parley launcher (written by parley install-path)") || !strings.Contains(s, `if exist "C:\bin\parley.exe"`) || !strings.Contains(s, "exit /b 4") {
-		t.Fatalf("%s", s)
+// The windows launcher has the marker, no block in brackets, and never puts
+// %ERRORLEVEL% on the line of the command whose code it reports: cmd expands a
+// whole block before it runs the commands in it, so the code would be the old
+// one (usually 0). This runs on every system; the next test runs cmd.exe.
+func TestWindowsLauncherText(t *testing.T) {
+	for _, fb := range []string{`C:\bin\parley.exe`, `C:\100%\a (x86)\parley.exe`} {
+		s := windowsLauncher(fb)
+		if !strings.Contains(s, launcherMarker) || !strings.Contains(s, "exit /b 4") {
+			t.Fatalf("%s", s)
+		}
+
+		if strings.Contains(strings.ReplaceAll(s, "\r\n", ""), "\n") || !strings.HasSuffix(s, "\r\n") {
+			t.Errorf("the lines must end with CR LF only")
+		}
+
+		for _, line := range strings.Split(strings.TrimSuffix(s, "\r\n"), "\r\n") {
+			if strings.HasPrefix(line, "rem ") || strings.HasPrefix(line, "for /f") {
+				continue
+			}
+
+			if strings.ContainsAny(line, "()") && !strings.HasPrefix(line, "set \"FB=") {
+				t.Errorf("a bracket on a line of the launcher: %q", line)
+			}
+
+			if strings.Contains(line, "%ERRORLEVEL%") && line != "exit /b %ERRORLEVEL%" {
+				t.Errorf("%%ERRORLEVEL%% on the line of a command: %q", line)
+			}
+		}
+
+		if strings.Contains(s, "set ROOT=") || !strings.Contains(s, "set \"ROOT=\"\r\n") {
+			t.Errorf("ROOT must start empty")
+		}
+
+		if strings.Contains(fb, "%") && (strings.Contains(s, "100%\\") || !strings.Contains(s, "100%%\\")) {
+			t.Errorf("a %% in the fallback path must be doubled")
+		}
+	}
+}
+
+// On Windows: the real script, run by cmd.exe with cmd /c, gives the true code
+// of the program (this is skipped on every other system; CI has no Windows
+// runner, so it has not been run by CI).
+func TestWindowsLauncherRunsWithCmd(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("needs cmd.exe")
+	}
+
+	dir := t.TempDir()
+	fake := func(name string, code int, text string) string {
+		p := filepath.Join(dir, name+".bat")
+		body := "@echo off\r\nif \"%1\"==\"help\" ( echo parley 9.9.9 & exit /b 0 )\r\n"
+		if text != "" {
+			body += "echo " + text + "\r\n"
+		}
+
+		body += "exit /b " + string(rune('0'+code)) + "\r\n"
+		_ = os.WriteFile(p, []byte(body), 0o755)
+		return p
+	}
+
+	for _, c := range []struct {
+		name     string
+		fallback string
+		want     int
+	}{
+		{"a yes", fake("yes", 0, "approved: x"), 0},
+		{"a no", fake("no", 1, "refused: x"), 1},
+		{"no proof", fake("noproof", 2, "no proof: x"), 2},
+		{"missing", filepath.Join(dir, "missing.bat"), 4},
+	} {
+		home := t.TempDir() // no plugin list: the fallback is used
+		launcher := filepath.Join(dir, "parley-"+strings.ReplaceAll(c.name, " ", "")+".cmd")
+		_ = os.WriteFile(launcher, []byte(windowsLauncher(c.fallback)), 0o755)
+		cmd := exec.Command("cmd", "/c", launcher, "approve", "check", "x")
+		cmd.Env = append(os.Environ(), "USERPROFILE="+home, "ROOT=C:\\from\\the\\environment")
+		err := cmd.Run()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+
+		if code != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, code, c.want)
+		}
 	}
 }
 
@@ -242,6 +321,29 @@ func TestTheGuideFormActsOnlyOnAYes(t *testing.T) {
 			if ran != c.acts {
 				t.Errorf("%s, %s: gh ran=%v, want %v (%q)", shell, name, ran, c.acts, b)
 			}
+		}
+	}
+}
+
+// scripts/parley.ps1 must not end with `exit $LASTEXITCODE` right after it
+// ran a program: when the program did not start, $LASTEXITCODE is empty or old
+// and the script would end with 0. Every run goes through Invoke-Parley.
+func TestPowerShellWrapperChecksTheCodeOfAProgramThatDidNotStart(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/parley.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := string(b)
+	for n, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "@args; exit $LASTEXITCODE") {
+			t.Errorf("parley.ps1:%d runs a program and ends with its $LASTEXITCODE: %s", n+1, line)
+		}
+	}
+
+	for _, want := range []string{"$global:LASTEXITCODE = $null", "if ($null -eq $global:LASTEXITCODE)", "exit 4"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("parley.ps1 lacks %q", want)
 		}
 	}
 }

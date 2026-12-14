@@ -210,15 +210,42 @@ exit 4
 `
 }
 
+// windowsLauncher is the launcher for cmd.exe. It has no block in brackets:
+// cmd expands %ERRORLEVEL% when it reads a whole block, before the command in
+// it runs, so `( prog & exit /b %ERRORLEVEL% )` ends with the old value, and a
+// `)` inside %* ends the block early. Each command stands alone on its line
+// and the jumps use goto, so each line is expanded when it runs. A `%` in the
+// fallback path is doubled. ROOT starts empty, so no value from the
+// environment is used.
 func windowsLauncher(fallback string) string {
-	return "@echo off\r\n" +
-		"rem " + launcherMarker + "\r\n" +
-		"rem launcher format: " + fmt.Sprint(launcherFormat) + "\r\n" +
-		"for /f \"tokens=*\" %%i in ('powershell -NoProfile -Command \"(Get-Content $env:USERPROFILE\\.claude\\plugins\\installed_plugins.json | ConvertFrom-Json).plugins.'parley@parley'[0].installPath\"') do set ROOT=%%i\r\n" +
-		"if exist \"%ROOT%\\scripts\\parley.ps1\" ( powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%\\scripts\\parley.ps1\" %* & exit /b %ERRORLEVEL% )\r\n" +
-		"if exist \"" + fallback + "\" ( \"" + fallback + "\" %* & exit /b %ERRORLEVEL% )\r\n" +
-		"echo parley: cannot find parley 1>&2\r\n" +
-		"exit /b 4\r\n"
+	fb := strings.ReplaceAll(fallback, "%", "%%")
+	lines := []string{
+		"@echo off",
+		"rem " + launcherMarker,
+		"rem launcher format: " + fmt.Sprint(launcherFormat),
+		"rem When it finds no parley it never ends with 0: it says so and ends with 4.",
+		"setlocal",
+		`set "ROOT="`,
+		`for /f "tokens=*" %%i in ('powershell -NoProfile -Command "(Get-Content $env:USERPROFILE\.claude\plugins\installed_plugins.json | ConvertFrom-Json).plugins.'parley@parley'[0].installPath" 2^>nul') do set "ROOT=%%i"`,
+		"if not defined ROOT goto fallback",
+		`if not exist "%ROOT%\scripts\parley.ps1" goto fallback`,
+		`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\parley.ps1" %*`,
+		"exit /b %ERRORLEVEL%",
+		":fallback",
+		`set "FB=` + fb + `"`,
+		`if not exist "%FB%" goto none`,
+		`set "W1="`,
+		`set "W2="`,
+		`for /f "tokens=1,2" %%a in ('"%FB%" help 2^>nul') do if not defined W1 set "W1=%%a" & set "W2=%%b"`,
+		`if not "%W1%"=="parley" goto none`,
+		`echo %W2%| findstr /r "^[0-9]" >nul || goto none`,
+		`"%FB%" %*`,
+		"exit /b %ERRORLEVEL%",
+		":none",
+		"echo parley: cannot find parley 1>&2",
+		"exit /b 4",
+	}
+	return strings.Join(lines, "\r\n") + "\r\n"
 }
 
 // EnsurePath is what SessionStart calls: a no-op when parley resolves on
