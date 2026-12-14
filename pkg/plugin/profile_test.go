@@ -232,6 +232,9 @@ func TestNamedProfileIgnoresTheAmbientEnvironment(t *testing.T) {
 		t.Setenv(k, v)
 	}
 
+	// The warning is once per process: forget what an earlier run said.
+	warned.Clear()
+	t.Cleanup(warned.Clear)
 	stderr := captureStderr(t, func() { _ = EnvFromProcess() })
 	env := EnvFromProcess()
 	if env.Directory != "http://127.0.0.1:30080" || env.IdentityPath != paths.DefaultIdentity || env.Tenant != "" ||

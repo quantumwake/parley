@@ -127,6 +127,9 @@ func SetParticipant(env Env, handle string) (updated int, err error) {
 		return 0, err
 	}
 
+	// A handle somebody chose is not a default made from the folder.
+	_ = removeMarker(autoHandlePath(env))
+
 	// Existing follows are updated too: a handle that only applied to
 	// conversations joined after it was chosen would leave a seat speaking
 	// under two names at once, which is worse than none.

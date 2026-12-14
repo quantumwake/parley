@@ -813,7 +813,14 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 			cmd = env.Self
 		}
 
+		// A session that changed profile keeps its seat (carry.go). It runs
+		// before the machine's follows are inherited, which would make the
+		// session's state look current.
+		cctx, cancelCarry := context.WithTimeout(ctx, 2*carryCheckBudget)
+		carryProfileState(cctx, env)
+		cancelCarry()
 		n := inheritMachineFollows(env)
+		defaultHandle := ensureDefaultHandle(env, hintedCWD())
 		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. This project: `--project`. Machine default: no flag.", cmd)
 		if UsesOIDC(env) {
 			// One sign-in, no identity files: nothing to switch to.
@@ -828,6 +835,11 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 			line += " This session follows conversations: " + listenAdvice(env, claude) + ". " + WorkGuide(cmd) + "."
 			line += resumedWait(env, cmd, claude)
 			line += noHandleYet(env, cmd)
+		}
+
+		line += carryNotice(env)
+		if defaultHandle != "" {
+			line += defaultHandleNotice(defaultHandle, cmd)
 		}
 
 		if s, ok := CheckServer(ctx, env, false); ok {

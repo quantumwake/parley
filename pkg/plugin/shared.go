@@ -468,6 +468,10 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		return err
 	}
 
+	// An agent session that acts as a person must not post as the account
+	// alone (defaulthandle.go). From the cache; no network call.
+	cwd, _ := os.Getwd()
+	ensureDefaultHandle(env, cwd)
 	k := event.Kind("post." + strings.TrimPrefix(kind, "post."))
 	e := event.Event{
 		ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceClaudeCode, Kind: k,
