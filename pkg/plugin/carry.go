@@ -33,7 +33,7 @@ package plugin
 // Later starts do nothing, so a channel the user leaves, or a `disarm`, is
 // never undone. The one exception is a channel that could not be checked
 // (the directory did not answer): its id is kept in the note and tried at
-// the next start, up to carryTries times.
+// later starts for a day (carryRetryEvery, carryGiveUpAfter).
 
 import (
 	"context"
@@ -292,7 +292,8 @@ var carryStop = func(step string) bool { return false }
 const carryRetryEvery = 5 * time.Minute
 
 // carryGiveUpAfter is when an unchecked channel is given up on. A short
-// outage must not lose a channel for good.
+// outage must not lose a channel for good, and neither must a long sleep:
+// the check runs first, and only one that fails after this time is the last.
 const carryGiveUpAfter = 24 * time.Hour
 
 // carryDue says a note still asks for work: the carry was stopped half way,
@@ -302,7 +303,8 @@ func carryDue(n carryNote) bool {
 		return true
 	}
 
-	return len(n.Retry) > 0 && carryNow().UnixMilli()-n.LastTryMs >= carryRetryEvery.Milliseconds()
+	since := carryNow().UnixMilli() - n.LastTryMs
+	return len(n.Retry) > 0 && (since < 0 || since >= carryRetryEvery.Milliseconds()) // < 0: the clock was ahead
 }
 
 // saveNote writes the note. It is written before each step it describes,
@@ -591,13 +593,11 @@ func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote
 	switch mode {
 	case carryRetry:
 		want = slices.DeleteFunc(slices.Clone(want), func(s Subscription) bool { return !slices.Contains(note.Retry, s.ID) })
+		note.Retry = nil
 		if carryNow().UnixMilli()-note.Began > carryGiveUpAfter.Milliseconds() {
-			note.GaveUp += len(note.Retry)
-			note.Retry = nil
-			return true
+			defer func() { note.GaveUp, note.Retry = note.GaveUp+len(note.Retry), nil }()
 		}
 
-		note.Retry = nil
 	default:
 		note.NotReadable, note.OverCap, note.Retry = 0, 0, nil
 	}

@@ -115,6 +115,51 @@ func TestAnOutageDoesNotLoseChannelsForGood(t *testing.T) {
 	}
 }
 
+// A laptop that sleeps over the weekend after one failed check: the next
+// start checks once more before it gives up.
+func TestALongSleepStillGetsALastCheck(t *testing.T) {
+	w := newCarryWorld(t)
+	a := w.channel("alpha", 2)
+	carryFollow(t, w.old, "alpha", a, "full", 1)
+	carryAge(t, w.old, time.Hour)
+	prev, clock := carryStore, carryNow
+	t.Cleanup(func() { carryStore, carryNow = prev, clock })
+	carryStore = func(Env) (store.Store, error) { return brokenHead{w.st}, nil }
+	w.carry()
+
+	carryStore = prev // the directory answers again
+	at := clock().Add(60 * time.Hour)
+	carryNow = func() time.Time { return at }
+	w.carry()
+	if got := idsOf(Subscriptions(w.cur)); len(got) != 1 || got[0] != a {
+		t.Fatalf("follows %v after the sleep", got)
+	}
+
+	if note, _ := readCarried(w.cur); note.GaveUp != 0 || len(note.Retry) != 0 {
+		t.Fatalf("note %+v", note)
+	}
+}
+
+// A clock that was ahead at the first check does not block the next one.
+func TestAWrongClockDoesNotBlockTheNextCheck(t *testing.T) {
+	w := newCarryWorld(t)
+	a := w.channel("alpha", 2)
+	carryFollow(t, w.old, "alpha", a, "full", 1)
+	carryAge(t, w.old, time.Hour)
+	prev, clock := carryStore, carryNow
+	t.Cleanup(func() { carryStore, carryNow = prev, clock })
+	ahead := clock().Add(30 * 24 * time.Hour)
+	carryNow = func() time.Time { return ahead }
+	carryStore = func(Env) (store.Store, error) { return brokenHead{w.st}, nil }
+	w.carry()
+
+	carryStore, carryNow = prev, clock
+	w.carry()
+	if got := idsOf(Subscriptions(w.cur)); len(got) != 1 || got[0] != a {
+		t.Fatalf("follows %v after the clock was corrected", got)
+	}
+}
+
 // The user's last decision wins on the way back.
 func TestADisarmAndALeaveInTheNewProfileWinOnTheWayBack(t *testing.T) {
 	w := newCarryWorld(t)
