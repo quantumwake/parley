@@ -360,7 +360,7 @@ type CC []string
 
 var ccDropped sync.Once
 
-// UnmarshalJSON accepts ["a","b"], "a, b", null, and garbage.
+// UnmarshalJSON accepts ["a","b"], the same as text (listOf), "a, b", null, and garbage.
 func (c *CC) UnmarshalJSON(b []byte) error {
 	var list []string
 	if err := json.Unmarshal(b, &list); err == nil {
@@ -370,14 +370,7 @@ func (c *CC) UnmarshalJSON(b []byte) error {
 
 	var one string
 	if err := json.Unmarshal(b, &one); err == nil {
-		var out []string
-		for _, s := range strings.Split(one, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
-		}
-
-		*c = out
+		*c = listOf(one)
 		return nil
 	}
 
@@ -393,7 +386,7 @@ func (c *CC) UnmarshalJSON(b []byte) error {
 // strings, a single string (comma-separated labels), or null.
 type Labels []string
 
-// UnmarshalJSON accepts ["a","b"], "a, b" and null.
+// UnmarshalJSON accepts ["a","b"], the same as text (listOf), "a, b" and null.
 func (l *Labels) UnmarshalJSON(b []byte) error {
 	var list []string
 	if err := json.Unmarshal(b, &list); err == nil {
@@ -407,6 +400,19 @@ func (l *Labels) UnmarshalJSON(b []byte) error {
 		return nil // an unexpected shape drops the labels, never the row
 	}
 
+	*l = listOf(one)
+	return nil
+}
+
+// listOf reads a list that came as one string. statefs gives a list as it
+// is while a row is new, and as the text of its JSON (`["a","b"]`) when the
+// row is in a sealed block. An older form is "a, b".
+func listOf(one string) []string {
+	var list []string
+	if strings.HasPrefix(strings.TrimSpace(one), "[") && json.Unmarshal([]byte(one), &list) == nil {
+		return list
+	}
+
 	var out []string
 	for _, s := range strings.Split(one, ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -414,6 +420,5 @@ func (l *Labels) UnmarshalJSON(b []byte) error {
 		}
 	}
 
-	*l = out
-	return nil
+	return out
 }
