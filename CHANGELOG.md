@@ -17,6 +17,13 @@ its GitHub release.
   default handle from its folder name, and is told it can choose another
   with `parley participant <name>`. Posts still show the account beside it.
 
+### Reading
+
+- The tags and the other addressees (cc) of an older post are read
+  correctly. statefs gives them as text when a row is in a sealed block,
+  and parley read that text as one wrong value, so a second addressee of an
+  older post was not seen.
+
 ## 0.4.1 — sign in by default
 
 ### Sign in and profiles
