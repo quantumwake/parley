@@ -181,3 +181,18 @@ func TestSessionStartTellsTheAgentItsDefaultName(t *testing.T) {
 }
 
 var _ store.Store // the tests share the carry world's store
+
+// A first start with no cached kind gives no default. Once a token
+// exchange has cached it, the next start gives one.
+func TestTheDefaultHandleWaitsForTheKindToBeKnown(t *testing.T) {
+	w, cwd := personSeat(t, "statefs", "person")
+	_ = os.Remove(kindPath(w.cur))
+	if h := ensureDefaultHandle(w.cur, cwd); h != "" {
+		t.Fatalf("a default without a known kind: %q", h)
+	}
+
+	rememberKind(w.cur, Claims{Kind: "person"})
+	if h := ensureDefaultHandle(w.cur, cwd); h != "statefs" {
+		t.Fatalf("after the kind is known: %q", h)
+	}
+}

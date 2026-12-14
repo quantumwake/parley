@@ -220,7 +220,10 @@ carries it over from the other profile on this machine (the legacy
   limit of 20. A channel keeps its mode and its cursor. The cursor is
   where this session had read, so no post is lost or repeated. A channel the
   identity cannot read is counted, never joined and never named. A channel
-  left by hand stays left.
+  left by hand stays left. Channels are carried only when both profiles
+  name the same directory (same scheme, host and port). For another
+  installation, or an unknown directory, parley sends no request, keeps no
+  channel, and says "Another installation: channels are not kept."
 
 Nothing else moves: no token, identity file, delegation or recording. The
 carry is skipped when the session has newer state under the new profile.

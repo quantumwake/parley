@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,24 +67,70 @@ type carryNote struct {
 	Channels    int      `json:"channels,omitempty"`
 	NotReadable int      `json:"not_readable,omitempty"`
 	OverCap     int      `json:"over_cap,omitempty"`
-	Retry       []string `json:"retry,omitempty"` // ids that could not be checked yet
+	Elsewhere   bool     `json:"elsewhere,omitempty"` // the old profile is another installation: no channels
+	Retry       []string `json:"retry,omitempty"`     // ids that could not be checked yet
 	Tries       int      `json:"tries,omitempty"`
 	Told        bool     `json:"told"` // the agent has been told
 }
 
-// carrySource is another profile's data directory.
-type carrySource struct{ Label, Data string }
+// carrySource is another profile's data directory, and the directory (the
+// statefs installation) that profile talks to. Directory is "" when it is
+// not known.
+type carrySource struct{ Label, Data, Directory string }
 
 // carrySources lists the other profiles on this machine: the legacy layout
 // and every named profile, except the one env acts for. Tests replace it.
 var carrySources = func(env Env) []carrySource {
-	all := []carrySource{{Label: profile.Legacy, Data: legacyPaths().Data}}
+	all := []carrySource{{Label: profile.Legacy, Data: legacyPaths().Data, Directory: legacyDirectory()}}
 	for _, name := range profile.List() {
-		all = append(all, carrySource{Label: name, Data: profile.PathsFor(name).Data})
+		f, _, err := profile.Load(name)
+		if err != nil {
+			f.Directory = "" // a profile that cannot be read has no known directory
+		}
+
+		all = append(all, carrySource{Label: name, Data: profile.PathsFor(name).Data, Directory: f.Directory})
 	}
 
 	self := filepath.Clean(env.DataDir)
 	return slices.DeleteFunc(all, func(s carrySource) bool { return filepath.Clean(s.Data) == self })
+}
+
+// legacyDirectory is the directory the legacy layout talks to: the
+// environment, else its config file. "" when neither names one.
+func legacyDirectory() string {
+	if d := strings.TrimSpace(os.Getenv("STATEFS_DIRECTORY")); d != "" {
+		return d
+	}
+
+	if d := strings.TrimSpace(LoadConfig().Directory); d != "" {
+		return d
+	}
+
+	return DefaultDirectory
+}
+
+// sameInstallation says two directory URLs name one statefs installation:
+// the same scheme, host and port (a default port is the same as none),
+// with case and a trailing slash ignored. A missing or unparsable URL is
+// never the same: a channel id from one installation means nothing in
+// another, so unknown counts as different.
+func sameInstallation(a, b string) bool {
+	ka, kb := installationKey(a), installationKey(b)
+	return ka != "" && ka == kb
+}
+
+func installationKey(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.Scheme == "" {
+		return ""
+	}
+
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" || (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port + strings.TrimRight(u.Path, "/")
 }
 
 // carryStore builds the store that judges what the current identity can
@@ -246,8 +293,8 @@ func carryProfileState(ctx context.Context, env Env) {
 		note = carryNote{From: src.Label, To: env.Profile.Label()}
 	}
 
-	carryOnce(ctx, env, from, &note, had)
-	if note.Armed || note.Handle != "" || note.Channels > 0 || note.NotReadable > 0 || note.OverCap > 0 || len(note.Retry) > 0 {
+	carryOnce(ctx, env, src, from, &note, had)
+	if note.Armed || note.Handle != "" || note.Channels > 0 || note.Elsewhere || note.NotReadable > 0 || note.OverCap > 0 || len(note.Retry) > 0 {
 		note.Told = false
 	} else {
 		note.Told = true
@@ -278,10 +325,17 @@ func sourceNamed(env Env, label string) (carrySource, seatState, bool) {
 
 // carryOnce moves the state. On a retry only the unchecked channels are
 // looked at again.
-func carryOnce(ctx context.Context, env Env, from seatState, note *carryNote, retry bool) {
+func carryOnce(ctx context.Context, env Env, src carrySource, from seatState, note *carryNote, retry bool) {
 	if !retry {
 		carryArmed(env, from, note)
 		carryHandle(env, from, note)
+	}
+
+	// A channel id means something only in the installation that made it.
+	// Another installation is never asked about an id of this one.
+	if !sameInstallation(src.Directory, env.Directory) {
+		note.Elsewhere = len(from.subs) > 0
+		return
 	}
 
 	carryChannels(ctx, env, from, note, retry)
@@ -503,6 +557,10 @@ func (n carryNote) text() string {
 	}
 
 	s := fmt.Sprintf("This session changed profile (%s → %s): kept %s.", n.From, n.To, listWords(kept))
+	if n.Elsewhere {
+		s += " Another installation: channels are not kept."
+	}
+
 	if n.NotReadable > 0 {
 		s += " Not readable here: " + plural(n.NotReadable, "channel") + "."
 	}

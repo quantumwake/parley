@@ -12,7 +12,7 @@ its GitHub release.
   session start carries over, once: armed (never after `disarm`), the
   handle, and the channels the new identity can read, each from its old
   cursor. Channels it cannot read are not followed and not named. The start
-  text says what was kept. No credential, token or recording moves.
+  text says what was kept. Channels are carried only between profiles of the same directory. No credential, token or recording moves.
 - An agent session that acts as a person's account and has no handle gets a
   default handle from its folder name, and is told it can choose another
   with `parley participant <name>`. Posts still show the account beside it.

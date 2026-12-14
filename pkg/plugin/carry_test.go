@@ -65,6 +65,12 @@ func newCarryWorld(t *testing.T) *carryWorld {
 	w.old = Env{Profile: Profile{Name: profile.Legacy}, DataDir: oldData, Session: carrySID, IdentityPath: ident("legacy-agent", filepath.Join(home, "ids", "old"))}
 	w.cur = Env{Profile: Profile{Name: "new"}, DataDir: newData, Session: carrySID, IdentityPath: ident("acct-krasaee-3b36f1ecf177", filepath.Join(home, "ids", "new")), FileStore: "file:" + storeDir}
 	w.cur.Directory = "http://127.0.0.1:1"
+	w.old.Directory = "http://127.0.0.1:1"
+	// The legacy layout names the same installation in its config file.
+	if err := SaveConfig(Config{Directory: "http://127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
+
 	return w
 }
 
