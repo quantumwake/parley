@@ -20,8 +20,11 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"slices"
 	"regexp"
 	"strings"
 	"time"
@@ -29,6 +32,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/conversation"
 	"github.com/quantumwake/parley/pkg/event"
+	"github.com/quantumwake/parley/pkg/naming"
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -238,7 +242,42 @@ func shownWho(slack map[string]json.RawMessage) string {
 // the pinned gateway member, `_act` is empty (both read by their exact key),
 // and the answer says it is for this question. Any other row is ignored, so
 // a false answer that comes first changes nothing.
-func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now time.Time) Approval {
+func judgeApproval(rows []approvalRow, qid, needs string, c approvalWho) Approval {
+	v := judgeRows(rows, qid, needs, c)
+	if v.Exit == ApproveYes && len(c.Unreadable) > 0 {
+		// A row that cannot be read could be the true first row with the id,
+		// or a refusal. Nothing proves a yes then.
+		return noProof(fmt.Sprintf("a row of the channel cannot be read (position %d); a yes is not possible", c.Unreadable[0]))
+	}
+
+	return v
+}
+
+// approvalWho is who asks, and what the check knows around the rows.
+type approvalWho struct {
+	Slug       string  // the organization's slug, from the pin
+	Gateway    Gateway // the pinned gateway
+	Me         string  // the identity that runs the check ("" when it is not known)
+	Session    string  // the session that runs the check
+	Now        time.Time
+	Unreadable []int64 // positions of rows that did not decode
+}
+
+// sameSeat says whether a stored `_by` is this seat. A member of an
+// organization is stored as its name, or with the organization's slug in
+// front ("acme.dana"); both are the same member. Anything else, and an empty
+// name, is not this seat.
+func sameSeat(by, me, slug string) bool {
+	if by == "" || me == "" {
+		return false
+	}
+
+	short := func(n string) string { return strings.TrimPrefix(n, slug+".") }
+	return slug != "" && short(by) == short(me) && short(by) != ""
+}
+
+func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
+	slug, gw, now := c.Slug, c.Gateway, c.Now
 	if needs != "" && !ValidNeeds(needs) {
 		return noProof("--needs is merge, release or delete")
 	}
@@ -258,6 +297,14 @@ func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now 
 
 	if question.E.Kind != event.KindPostQuestion {
 		return noProof("the first row with this id is not a question")
+	}
+
+	if c.Me == "" {
+		return noProof("parley does not know which identity runs this check")
+	}
+
+	if !sameSeat(question.E.By, c.Me, slug) {
+		return noProof("the question was not written by this identity")
 	}
 
 	if why := keyProblem(question.E.Content); why != "" {
@@ -293,6 +340,10 @@ func judgeApproval(rows []approvalRow, qid, needs, slug string, gw Gateway, now 
 		if v.Exit != first.Exit {
 			return noProof("the gateway's answers do not agree")
 		}
+	}
+
+	if asked := question.E.SessionID; first.Exit != ApproveNoProof && asked != c.Session {
+		first.Line += " Asked by another session: " + cleanField(shortSession(asked)) + "."
 	}
 
 	return first
@@ -423,34 +474,99 @@ func staleAnswer(e event.Event, now time.Time) string {
 	return ""
 }
 
-// CheckApproval reads channel and prints one line that says what the rows
-// prove about question qid. It writes nothing to the channel. It answers the
-// exit code of `parley approve check`; an error is for a channel that
-// cannot be read.
-func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
-	st, err := StoreFromEnv(env)
-	if err != nil {
-		return ApproveNoProof, err
-	}
-
-	id, err := resolveShared(ctx, env, st, channel)
-	if err != nil {
-		return ApproveNoProof, err
-	}
-
-	var rows []approvalRow
+// collectApprovalRows reads a scan into rows with their positions. A row
+// that will not decode is skipped, as in the other scans, and counted in the
+// position; its position is answered, so the check can refuse a yes.
+func collectApprovalRows(seq iter.Seq2[event.Event, error]) (rows []approvalRow, unreadable []int64, err error) {
 	var pos int64
-	for e, err := range conversation.Attach(st, id).Scan(ctx, store.Position(0), 0) {
+	for e, err := range seq {
+		if errors.Is(err, event.ErrBadRow) {
+			unreadable = append(unreadable, pos)
+			pos++
+			continue
+		}
+
 		if err != nil {
-			return ApproveNoProof, err
+			return rows, unreadable, err
 		}
 
 		rows = append(rows, approvalRow{Pos: pos, E: e})
 		pos++
 	}
 
+	return rows, unreadable, nil
+}
+
+// channelNamed is the id of the one channel with this name. Two channels
+// that have one name are not guessed between: the ids are answered. ok is
+// false then.
+func channelNamed(ctx context.Context, env Env, st store.Store, name string) (id string, others []string, err error) {
+	if looksLikeID(name) {
+		return name, nil, nil
+	}
+
+	metas, err := st.Find(ctx, store.Scope{"kind": "conversation", "mode": string(naming.ModeShared), "name": name}, 20)
+	if err != nil {
+		return "", nil, err
+	}
+
+	var ids []string
+	for _, m := range metas {
+		if strings.EqualFold(m.DisplayName, name) && !slices.Contains(ids, m.ID) {
+			ids = append(ids, m.ID)
+		}
+	}
+
+	switch len(ids) {
+	case 0:
+		id, err = resolveShared(ctx, env, st, name)
+		return id, nil, err
+	case 1:
+		return ids[0], nil, nil
+	}
+
+	return "", ids, nil
+}
+
+// CheckApproval reads channel and prints one line that says what the rows
+// prove about question qid. It writes nothing to the channel. It answers the
+// exit code of `parley approve check`: 0 only when the rows prove a yes. An
+// error is for a channel that cannot be read; the exit is never 0 then.
+func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
+	st, err := StoreFromEnv(env)
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
+	id, same, err := channelNamed(ctx, env, st, channel)
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
+	if len(same) > 0 {
+		ids := make([]string, len(same))
+		for i, s := range same {
+			ids[i] = cleanField(s)
+		}
+
+		return say(w, Approval{Exit: ApproveNoProof, Line: "no proof, do not act: " + fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"})
+	}
+
+	rows, bad, err := collectApprovalRows(conversation.Attach(st, id).Scan(ctx, store.Position(0), 0))
+	if err != nil {
+		return ApproveNoProof, err
+	}
+
 	slug, gw := pinnedGateway(env)
-	verdict := judgeApproval(rows, qid, needs, slug, gw, judgeNow())
-	fmt.Fprintln(w, verdict.Line)
-	return verdict.Exit, nil
+	return say(w, judgeApproval(rows, qid, needs, approvalWho{Slug: slug, Gateway: gw, Me: authorOf(env), Session: env.Session, Now: judgeNow(), Unreadable: bad}))
+}
+
+// say prints the line of a verdict, and answers its exit. A line that cannot
+// be written is no proof: the caller must be able to read why.
+func say(w io.Writer, v Approval) (int, error) {
+	if _, err := fmt.Fprintln(w, v.Line); err != nil {
+		return ApproveNoProof, err
+	}
+
+	return v.Exit, nil
 }
