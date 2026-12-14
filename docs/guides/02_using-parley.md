@@ -369,9 +369,10 @@ How parley checks:
   the member's name, or the name with the organization in front. Another
   session of the same seat may check; the line then says which session
   asked. If parley does not know the identity, the exit is 2.
-- A row that cannot be decoded is skipped and counted in the positions. With
-  such a row in the channel a yes is not possible (exit 2), because the row
-  could be the true first row with the id, or a refusal.
+- A row that cannot be decoded is skipped and counted in the positions. One
+  before the question has no other effect. One after the question makes a yes
+  impossible (exit 2, "ask again"), because it could be a second answer of
+  the gateway. A new question stands after the bad row.
 - A channel name that fits two channels (letters that differ) gives exit 2
   and the line names the ids. Use the id with `--channel`.
 - `--help`, `-h`, `--version` and any unknown flag end with exit 2, never 0.

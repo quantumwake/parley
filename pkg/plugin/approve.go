@@ -244,10 +244,23 @@ func shownWho(slack map[string]json.RawMessage) string {
 // a false answer that comes first changes nothing.
 func judgeApproval(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 	v := judgeRows(rows, qid, needs, c)
-	if v.Exit == ApproveYes && len(c.Unreadable) > 0 {
-		// A row that cannot be read could be the true first row with the id,
-		// or a refusal. Nothing proves a yes then.
-		return noProof(fmt.Sprintf("a row of the channel cannot be read (position %d); a yes is not possible", c.Unreadable[0]))
+	if v.Exit != ApproveYes {
+		return v
+	}
+
+	// A row that will not decode is counted in the positions and skipped.
+	//   - Before the question it has no other effect. If the gateway had read
+	//     it as the question (it could have the same id), the position in the
+	//     answer would not be the position of the question that parley found,
+	//     and the check would already be exit 2.
+	//   - After the question it could be a second answer of the gateway, a
+	//     refusal. A yes is not possible then. A new question stands after
+	//     the bad row, so asking again always helps.
+	question := firstRowWithID(rows, qid)
+	for _, pos := range c.Unreadable {
+		if question != nil && pos > question.Pos {
+			return noProof(fmt.Sprintf("a row after the question cannot be read (position %d); ask again", pos))
+		}
 	}
 
 	return v
