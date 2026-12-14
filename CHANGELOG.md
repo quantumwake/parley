@@ -21,7 +21,10 @@ its GitHub release.
   yet: a question with choices, or an answer that chose, gives exit 2. It
   writes nothing to the channel. The answer must be to the session that asked
   and name the question; `needs` is read by its exact key, and a key that
-  stands twice gives exit 2. See the guide, "Ask for an approval".
+  stands twice gives exit 2. The question must be from the identity that runs the
+  check; a row that will not decode makes a yes impossible; a channel name
+  that fits two channels gives exit 2; help and unknown flags end with exit 2,
+  never 0. See the guide, "Ask for an approval".
 
 ### Posts from Slack
 

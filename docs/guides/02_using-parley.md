@@ -327,7 +327,12 @@ button. parley then checks the answer, so that no agent needs its own script.
 it, a person with a usual approval can approve the question. With it, only a
 person who has that permission can.
 
-Worked example: merge a pull request.
+**The question names the exact thing, and the command that acts uses
+exactly that.** An approval is for the text that the person saw. If the
+question says commit 154bec2, the command that acts must act on commit
+154bec2 and on nothing else. A new commit is a new question.
+
+Worked example: merge a pull request at one commit.
 
 ```sh
 # 1. Ask. Say the exact thing, with the commit.
@@ -337,7 +342,9 @@ parley post platform --kind question --tags approve --needs merge \
 # 2. Wait. A person answers in Slack. The answer is a post.answer in the channel.
 
 # 3. Check the answer. Give the same --needs and the id of the question.
-parley approve check 01JABC... --channel platform --needs merge && gh pr merge 42
+#    Merge only that commit: GitHub refuses if the pull request has a new one.
+parley approve check 01JABC... --channel platform --needs merge \
+  && gh pr merge 42 --match-head-commit 154bec2...full-sha
 ```
 
 `parley approve check` writes one line and nothing to the channel. **Only
@@ -358,6 +365,16 @@ How parley checks:
 - Only an answer with the gateway's stamp counts (`_by` is the pinned
   gateway member, `_act` is empty). A false answer that comes first changes
   nothing: parley reads all answers.
+- The question must be from the identity that runs the check: its `_by` is
+  the member's name, or the name with the organization in front. Another
+  session of the same seat may check; the line then says which session
+  asked. If parley does not know the identity, the exit is 2.
+- A row that cannot be decoded is skipped and counted in the positions. With
+  such a row in the channel a yes is not possible (exit 2), because the row
+  could be the true first row with the id, or a refusal.
+- A channel name that fits two channels (letters that differ) gives exit 2
+  and the line names the ids. Use the id with `--channel`.
+- `--help`, `-h`, `--version` and any unknown flag end with exit 2, never 0.
 - The answer must be for the one who asked: its `to` is the session that
   wrote the question, and it names the question twice (`reply_to` and
   `content.slack.question`). The stamp and the position are not enough
