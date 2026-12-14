@@ -912,11 +912,12 @@ func printScreened(env Env, w io.Writer, wake []pendingPost, flags []string) err
 			first = err
 		}
 	}
+	judge := newPostJudge(env)
 	for i, it := range wake {
 		if flags[i] != "" {
 			note(fmt.Fprintln(w, flags[i]))
 		}
-		note(fmt.Fprintf(w, "[%s]%s %s\n", it.sub.Shown(), it.work, formatPost(it.e, it.sub.Shown(), it.pos-1, 0)))
+		note(fmt.Fprintf(w, "[%s]%s %s\n", it.sub.Shown(), it.work, formatPostJudged(judge, it.e, it.sub.Shown(), it.pos-1, 0)))
 	}
 
 	note(fmt.Fprint(w, wakeTrailer(env, len(wake))))

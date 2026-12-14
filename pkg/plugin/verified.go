@@ -1,0 +1,332 @@
+package plugin
+
+// verified.go judges one post that says it comes from Slack.
+//
+// A Slack gateway copies Slack messages into a channel. Each message it
+// writes says who wrote it in Slack (content.slack.member) and what that
+// person may do (content.slack.right: talk or instruct). Any seat can
+// write the same words in a post. Only the gateway's own seat has the
+// gateway's writer stamp: the member server removes a `_by` or `_act`
+// that a client sends, and sets `_by` itself.
+//
+// So parley shows a right only when the row has the exact gateway stamp.
+// Everything here is a pure function of the row, the organization slug,
+// the gateway name and a clock. Nothing that the author of a post controls
+// can make the mark: the mark comes from the SlackVerdict, in one place
+// (SlackVerdict.Mark), and formatPost keeps every other part of the header free
+// of the characters that a mark is made of.
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/quantumwake/parley/pkg/event"
+)
+
+// Standing is how far parley trusts the Slack claim of a post.
+type Standing string
+
+const (
+	// StandingNone: the post makes no Slack claim that parley judges.
+	// It is shown as it always was, with no mark.
+	StandingNone Standing = ""
+	// StandingVerified: the gateway wrote it, and it carries a right.
+	StandingVerified Standing = "verified"
+	// StandingNotVerified: the post says it comes from Slack, and it has
+	// not the gateway's stamp (or it breaks a rule of the gateway's rows).
+	StandingNotVerified Standing = "not-verified"
+	// StandingUnchecked: the post says it comes from Slack, and parley has
+	// no pinned gateway name to check the writer against.
+	StandingUnchecked Standing = "unchecked"
+)
+
+// Rights a gateway row may carry.
+const (
+	RightTalk     = "talk"
+	RightInstruct = "instruct"
+)
+
+const (
+	// slackRightMaxAge is how long a verified right stays. An idle agent
+	// must not start work from an old message.
+	slackRightMaxAge = 24 * time.Hour
+	// slackClockSkew is how far in the future a post may be written.
+	slackClockSkew = 5 * time.Minute
+	// untilLayout is how a mark names the end of its right (UTC, to the
+	// minute, rounded down). A line kept for a later prompt is judged again
+	// from this time when it is shown (expireMarks).
+	untilLayout = "2006-01-02 15:04Z"
+)
+
+// SlackVerdict is parley's judgement of one post.
+type SlackVerdict struct {
+	Standing Standing  // none, verified, not-verified or unchecked
+	Right    string    // talk or instruct; only with StandingVerified
+	Member   string    // the Slack member's name, safe to print; only with StandingVerified
+	Until    time.Time // the right ends; only with StandingVerified
+	Changed  bool      // the directory names another gateway than the pin: a person must confirm
+}
+
+// Mark is the text that is shown first in a post's line, or "" for no
+// mark. It is the only place in parley that writes a mark. Everything a
+// client writes is cleaned of square brackets before it is shown, so no
+// client text can make a mark.
+func (v SlackVerdict) Mark() string {
+	m := ""
+	switch v.Standing {
+	case StandingVerified:
+		m = "[VERIFIED member " + v.Member + ", may " + v.Right + ", until " + v.Until.UTC().Format(untilLayout) + "]"
+	case StandingNotVerified:
+		m = "[NOT VERIFIED: says it is from Slack]"
+	case StandingUnchecked:
+		m = "[Slack writer not checked]"
+	default:
+		return ""
+	}
+
+	if v.Changed {
+		m += " [the Slack gateway member changed: ask your user to run `parley gateway confirm` in a terminal]"
+	}
+
+	return m
+}
+
+// Gateway is the pinned gateway member of this organization.
+type Gateway struct {
+	Name    string // the member name; "" when nothing is pinned
+	Changed bool   // the directory names another member now; the pin is kept
+}
+
+// gatewayCandidates are the two names the gateway member can have in an
+// organization with this slug.
+func gatewayCandidates(slug string) [2]string {
+	return [2]string{"slack-gateway-" + slug, slug + ".slack-gateway-" + slug}
+}
+
+// isGatewayCandidate says whether name is one of the two possible names.
+func isGatewayCandidate(slug, name string) bool {
+	if slug == "" || name == "" {
+		return false
+	}
+
+	c := gatewayCandidates(slug)
+	return name == c[0] || name == c[1]
+}
+
+// shownMemberRe is what a member name may look like on screen. It is the
+// directory's own rule for a member name, so a gateway row never fails it.
+var shownMemberRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.@-]{0,62}$`)
+
+// slackClaim is what a post says about Slack.
+type slackClaim struct {
+	claims   bool   // content.slack is there, or the tag slack, or participant or identity starts with "slack:"
+	member   string // content.slack.member, when a string
+	right    string // content.slack.right, when a string
+	hasRight bool   // content.slack.right is there, of any type
+	hasMem   bool   // content.slack.member is there, of any type
+	decision bool   // content.slack.decision is there
+}
+
+// readSlackClaim reads the Slack words of a post.
+func readSlackClaim(e event.Event) slackClaim {
+	var c slackClaim
+	c.claims = hasSlackPrefix(e.Participant) || hasSlackPrefix(e.Identity)
+	for _, t := range e.Tags {
+		if strings.EqualFold(strings.TrimSpace(t), "slack") {
+			c.claims = true
+		}
+	}
+
+	var m map[string]json.RawMessage
+	if len(e.Content) == 0 || json.Unmarshal(e.Content, &m) != nil {
+		return c
+	}
+
+	raw, ok := m["slack"]
+	if !ok {
+		return c
+	}
+
+	c.claims = true
+	var s map[string]json.RawMessage
+	if json.Unmarshal(raw, &s) != nil {
+		// The member's read path can store a nested object as a string.
+		var text string
+		if json.Unmarshal(raw, &text) != nil || json.Unmarshal([]byte(text), &s) != nil {
+			return c
+		}
+	}
+
+	member, hasMem := s["member"]
+	right, hasRight := s["right"]
+	_, c.decision = s["decision"]
+	c.hasMem, c.hasRight = hasMem && !isJSONNull(member), hasRight && !isJSONNull(right)
+	_ = json.Unmarshal(member, &c.member)
+	_ = json.Unmarshal(right, &c.right)
+	return c
+}
+
+func isJSONNull(b json.RawMessage) bool {
+	return strings.TrimSpace(string(b)) == "null"
+}
+
+// hasSlackPrefix says whether a name, as it is shown, starts with "slack:"
+// in any letter case. The name is cleaned first, so an invisible character
+// in front of it does not hide it.
+func hasSlackPrefix(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(cleanField(s))), "slack:")
+}
+
+// claimsSlack says whether a post says it comes from Slack. A reader asks
+// this first: only such a post needs the pinned gateway name.
+func claimsSlack(e event.Event) bool {
+	return readSlackClaim(e).claims
+}
+
+// JudgeSlackPost answers what parley may say of a post. slug is the slug of
+// this organization, gw the pinned gateway, now the clock.
+//
+// A right is verified only when all of these hold:
+//   - the row's `_by` is exactly the pinned gateway member of this
+//     organization (`_by` is read by its exact key: see event.Event);
+//   - `_act` is empty;
+//   - content.slack.member is a plain member name, and content.slack.right
+//     is talk or instruct;
+//   - the row is a post.comment with no content.slack.decision;
+//   - it was written at most 24 hours ago, and not in the future.
+//
+// A row from the gateway with no right is as it always was (no mark), and
+// so is a verified row after 24 hours. A row that says it comes from Slack
+// and has not the gateway's stamp is NOT VERIFIED. With no pinned gateway,
+// such a row is "not checked": never verified, never not verified. A row
+// that does not speak of Slack is not judged.
+func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) SlackVerdict {
+	c := readSlackClaim(e)
+	if !c.claims {
+		return SlackVerdict{}
+	}
+
+	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
+		return SlackVerdict{Standing: StandingUnchecked}
+	}
+
+	notVerified := SlackVerdict{Standing: StandingNotVerified, Changed: gw.Changed}
+	if e.By != gw.Name {
+		return notVerified
+	}
+
+	// The gateway wrote it. With no right it is an ordinary post.
+	if !c.hasRight {
+		return SlackVerdict{}
+	}
+
+	if e.Act != "" || c.decision {
+		return notVerified
+	}
+
+	if c.right != RightTalk && c.right != RightInstruct {
+		return notVerified
+	}
+
+	if !c.hasMem || !shownMemberRe.MatchString(c.member) {
+		return notVerified
+	}
+
+	if e.TimeGuessed || e.TSMs <= 0 {
+		return notVerified
+	}
+
+	at := time.UnixMilli(e.TSMs)
+	age := now.Sub(at)
+	if age < -slackClockSkew {
+		return notVerified
+	}
+
+	if age > slackRightMaxAge {
+		return SlackVerdict{}
+	}
+
+	if e.Kind != event.KindPostComment {
+		return SlackVerdict{}
+	}
+
+	until := at.Add(slackRightMaxAge).UTC().Truncate(time.Minute)
+	return SlackVerdict{Standing: StandingVerified, Right: c.right, Member: c.member, Until: until, Changed: gw.Changed}
+}
+
+// markedLine finds a verified mark at the start of a rendered line, after
+// the "- [channel] [work: ...] " prefix that parley itself writes.
+var markedLine = regexp.MustCompile(`^(- \[[^\]\n]*\](?: \[work: [^\]\n]*\])? )?\[VERIFIED member [a-z0-9_.@-]+, may (?:talk|instruct), until (\d{4}-\d\d-\d\d \d\d:\d\dZ)\] ?`)
+
+// expireMarks judges a finished line again when it is shown. parley can
+// keep a line for a later prompt, with its mark already in it. The mark
+// names when its right ends; from then on the line shows as a post with no
+// right, as a post older than 24 hours does. The mark stands where only
+// parley writes it (first, and client text has no square brackets), so
+// this reads nothing a client wrote.
+func expireMarks(line string, now time.Time) string {
+	m := markedLine.FindStringSubmatchIndex(line)
+	if m == nil {
+		return line
+	}
+
+	until, err := time.Parse(untilLayout, line[m[4]:m[5]])
+	if err == nil && now.Before(until.Add(time.Minute)) {
+		return line
+	}
+
+	rest := line[m[1]:]
+	if i := strings.Index(rest, "[the Slack gateway member changed"); i == 0 {
+		if j := strings.Index(rest, "] "); j > 0 {
+			rest = rest[j+2:]
+		}
+	}
+
+	prefix := ""
+	if m[2] >= 0 {
+		prefix = line[m[2]:m[3]]
+	}
+
+	return prefix + rest
+}
+
+// maxFieldRunes caps a client field that is shown in a header.
+const maxFieldRunes = 80
+
+// cleanField makes a piece of text that a client chose safe for the header
+// line of a post (a handle, an identity, a session, a recipient, a stage):
+// no control character, no line break of any kind (also U+0085, U+2028 and
+// U+2029), no invisible or bidi format character, no square bracket, and
+// at most maxFieldRunes characters. A normal name is not changed. The mark
+// is made of square brackets, so no cleaned field can imitate it.
+func cleanField(s string) string {
+	if s == "" {
+		return s
+	}
+
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		switch {
+		case r == '[' || r == ']':
+			continue
+		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+			r = ' '
+		case unicode.Is(unicode.Cf, r):
+			continue
+		}
+
+		if n == maxFieldRunes {
+			b.WriteString("…")
+			break
+		}
+
+		b.WriteRune(r)
+		n++
+	}
+
+	return b.String()
+}

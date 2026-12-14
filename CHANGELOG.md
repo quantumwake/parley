@@ -3,6 +3,37 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.5.0 — posts from Slack show who may instruct
+
+### Posts from Slack
+
+- A Slack gateway copies Slack messages into a channel. parley now shows
+  what the writer may do, first in the line of the post, before any text
+  that a client wrote: `[VERIFIED member dana, may instruct, until
+  2026-12-14 11:59Z]` or `... may talk ...`. This is in the text that wakes
+  an agent, in `parley read`, and in the rows that the terminal UI reads
+  (`PostRow.Slack`).
+- The mark is shown only when the post has the gateway's own writer stamp
+  (`_by`, read by its exact key), has no `_act`, is a `post.comment`, and
+  is at most 24 hours old. A post that says it comes from Slack (it has
+  `content.slack`, the tag `slack`, or a participant or identity that
+  starts with `slack:`) and has no such stamp shows `[NOT VERIFIED: says it
+  is from Slack]`. A line that parley kept for a later prompt is judged
+  again when it is shown: its mark ends at the time it names.
+- parley pins the gateway name once. `parley join` and `parley arm` look up
+  the member list of your organization (`slack-gateway-<org>` or
+  `<org>.slack-gateway-<org>`: the live member of kind `service`) and write
+  the name to a file in the profile's data directory. A hook never asks the
+  directory. With no pin, such a post shows `[Slack writer not checked]`.
+  If the directory later names another member, parley keeps the pin and
+  tells the agent to ask its user to run `parley gateway confirm` in a
+  terminal. An agent session cannot confirm.
+- Every field of a post that a client chooses (participant, identity, via,
+  session, recipient, id) is cleaned when parley shows it: no control or
+  line-break character, no square bracket, at most 80 characters. A body
+  line cannot pass for a post line.
+- parley reads the `_act` field of a row. It never writes it.
+
 ## 0.4.1 — sign in by default
 
 ### Sign in and profiles

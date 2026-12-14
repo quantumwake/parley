@@ -36,6 +36,11 @@ type PostRow struct {
 	Subject     string    // claim: what is being worked on
 	Via         string    // an agent session wrote it as this identity: "via claude-code session 01J9MYEf"
 	At          time.Time // when it was written (client time)
+
+	// Slack is parley's judgement of a post that says it comes from Slack:
+	// the zero value for any other post. A screen shows Slack.Mark() and
+	// nothing else of the claim; the post's own words are never the mark.
+	Slack SlackVerdict
 }
 
 // ReadPosts answers the posts of conversation name from position from to
@@ -65,6 +70,7 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 
 	var rows []PostRow
 	var shown []string
+	judge := newPostJudge(env)
 	next := from
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
 		if err != nil {
@@ -78,15 +84,16 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 		}
 
 		row := PostRow{
-			Pos: pos, ID: e.ID, Kind: strings.TrimPrefix(string(e.Kind), "post."), Speaker: speakerOf(e),
-			Identity: e.Identity, Participant: e.Participant, Session: e.SessionID, ReplyTo: e.ReplyTo,
-			At: time.UnixMilli(e.TSMs), Via: viaText(e.Via),
+			Pos: pos, ID: cleanField(e.ID), Kind: cleanField(strings.TrimPrefix(string(e.Kind), "post.")), Speaker: speakerOf(e),
+			Identity: cleanField(e.Identity), Participant: cleanField(e.Participant), Session: cleanField(e.SessionID), ReplyTo: cleanField(e.ReplyTo),
+			At: time.UnixMilli(e.TSMs), Via: cleanField(viaText(e.Via)),
 		}
 		if e.To != "" && e.To != "*" && !toEveryone(e.To) {
-			row.To = e.To
+			row.To = cleanField(e.To)
 		}
 
 		fillContent(&row, e.Content)
+		row.Slack = judge.judge(e)
 		rows = append(rows, row)
 		shown = append(shown, e.ID)
 	}
@@ -103,9 +110,9 @@ func fillContent(row *PostRow, content json.RawMessage) {
 	}
 
 	row.Text = strings.TrimRight(str(m["text"]), "\n")
-	row.Stage = str(m["stage"])
-	row.Outcome = str(m["outcome"])
-	row.Subject = str(m["subject"])
+	row.Stage = cleanField(str(m["stage"]))
+	row.Outcome = cleanField(str(m["outcome"]))
+	row.Subject = cleanField(str(m["subject"]))
 }
 
 // Unread answers, for each conversation this reader follows, how many
