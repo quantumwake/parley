@@ -497,7 +497,19 @@ func TestAnUncheckedChannelIsTriedAtTheNextStart(t *testing.T) {
 		t.Fatalf("notice %q", got)
 	}
 
+	// Called again at once (every Stop and the rewake hook call it): no new
+	// check, and the try is not used up.
+	w.carry()
+	w.carry()
 	carryStore = prev
+	w.carry()
+	if _, ok := subOfID(Subscriptions(w.cur), a); ok {
+		t.Fatal("checked again before the wait was over")
+	}
+
+	soon := carryNow
+	t.Cleanup(func() { carryNow = soon })
+	carryNow = func() time.Time { return soon().Add(carryRetryEvery + time.Second) }
 	w.carry()
 	if s, ok := subOfID(Subscriptions(w.cur), a); !ok || s.Cursor != 1 {
 		t.Fatalf("%+v %v", s, ok)

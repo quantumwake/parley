@@ -53,9 +53,6 @@ import (
 	"github.com/quantumwake/parley/pkg/store"
 )
 
-// carryTries bounds the starts that try an unchecked channel again.
-const carryTries = 3
-
 // carryCheckBudget bounds the directory reads one carry makes.
 const carryCheckBudget = 4 * time.Second
 
@@ -71,7 +68,13 @@ type carryNote struct {
 	OverCap     int      `json:"over_cap,omitempty"`
 	Elsewhere   bool     `json:"elsewhere,omitempty"` // the old profile is another installation: no channels
 	Retry       []string `json:"retry,omitempty"`     // ids that could not be checked yet
-	Tries       int      `json:"tries,omitempty"`
+	GaveUp      int      `json:"gave_up,omitempty"`   // ids never checked in carryGiveUpAfter
+	Followed    []string `json:"followed,omitempty"`  // ids this carry followed
+	Disarmed    bool     `json:"disarmed,omitempty"`  // the old profile's newer disarm was applied
+	Left        int      `json:"left,omitempty"`      // leaves from the old profile applied
+	Began       int64    `json:"began_ms"`
+	LastTryMs   int64    `json:"last_try_ms,omitempty"`
+	Done        bool     `json:"done"` // every step ran; false means stopped half way
 	Told        bool     `json:"told"` // the agent has been told
 }
 
@@ -215,7 +218,10 @@ func readSeat(env Env) seatState {
 	newest(armedPath(env))
 	newest(disarmedPath(env))
 	newest(handleFile(env))
-	for _, sub := range s.subs {
+	// A channel left by hand is a decision too, and it is not in subs.
+	machine := env
+	machine.Session = ""
+	for _, sub := range Subscriptions(machine) {
 		newest(sessionFile(env, sub.Name))
 	}
 
@@ -272,16 +278,55 @@ func lockCarry(env Env) (unlock func(), ok bool) {
 	}
 }
 
+// carryNow is the clock of the carry. Tests replace it.
+var carryNow = time.Now
+
+// carryStop is called after each step of a carry; a test answers true to
+// stop the carry there, as a killed process would. Production never stops.
+var carryStop = func(step string) bool { return false }
+
+// carryRetryEvery is the least time between two checks of channels the
+// directory did not answer for. The session start, every Stop and the
+// rewake hook all call the carry, so a count of calls would be used up in
+// two turns; time is not.
+const carryRetryEvery = 5 * time.Minute
+
+// carryGiveUpAfter is when an unchecked channel is given up on. A short
+// outage must not lose a channel for good.
+const carryGiveUpAfter = 24 * time.Hour
+
+// carryDue says a note still asks for work: the carry was stopped half way,
+// or channels wait for a check and the next check is due.
+func carryDue(n carryNote) bool {
+	if !n.Done {
+		return true
+	}
+
+	return len(n.Retry) > 0 && carryNow().UnixMilli()-n.LastTryMs >= carryRetryEvery.Milliseconds()
+}
+
+// saveNote writes the note. It is written before each step it describes,
+// so a carry that is stopped is finished at the next start, not forgotten.
+func saveNote(env Env, note carryNote) bool {
+	if err := writeJSONFile(carriedPath(env), note); err != nil {
+		logLine(env, "profile-carry", err.Error())
+		return false
+	}
+
+	return true
+}
+
 // carryProfileState does the carry described at the top of this file. It
-// never fails a hook: a problem goes to the log, and nothing is half done
-// in a way the next start cannot finish.
+// never fails a hook. The note is written first and marked done last, and
+// every step can run twice, so a carry that was stopped in between is
+// finished at the next start.
 func carryProfileState(ctx context.Context, env Env) {
 	if !carryWanted(env) {
 		return
 	}
 
-	// The common start: already carried, nothing to retry. One file read.
-	if n, ok := readCarried(env); ok && len(n.Retry) == 0 {
+	// The common start: already carried, nothing to do. One file read.
+	if n, ok := readCarried(env); ok && !carryDue(n) {
 		return
 	}
 
@@ -292,43 +337,78 @@ func carryProfileState(ctx context.Context, env Env) {
 
 	defer unlock()
 	note, had := readCarried(env)
-	if had && len(note.Retry) == 0 {
+	if had && !carryDue(note) {
 		return // the other process carried while this one waited
 	}
 
-	src, from, found := newestSource(env)
+	var (
+		src   carrySource
+		from  seatState
+		found bool
+	)
 	if had {
 		src, from, found = sourceNamed(env, note.From)
+	} else {
+		src, from, found = newestSource(env)
 	}
 
 	if !found {
+		if had { // the other profile is gone: what was carried stays
+			note.Done, note.Retry = true, nil
+			saveNote(env, note)
+		}
+
 		return
 	}
 
-	to := readSeat(env)
-	if !had && to.any() && !from.at.After(to.at) {
-		return // the session has newer state here: nothing is stale
-	}
-
 	if !had {
-		note = carryNote{From: src.Label, To: env.Profile.Label()}
+		to := readSeat(env)
+		if to.any() && !from.at.After(to.at) {
+			return // the session has newer state here: nothing is stale
+		}
+
+		note = carryNote{From: src.Label, To: env.Profile.Label(), Began: carryNow().UnixMilli()}
+		if !saveNote(env, note) || carryStop("note") {
+			return
+		}
 	}
 
-	carryOnce(ctx, env, src, from, &note, had)
-	if note.Armed || note.Handle != "" || note.Channels > 0 || note.Elsewhere || note.NotReadable > 0 || note.OverCap > 0 || len(note.Retry) > 0 {
-		note.Told = false
-	} else {
-		note.Told = true
+	mode := carryFirst
+	switch {
+	case had && !note.Done:
+		mode = carryResume
+	case had:
+		mode = carryRetry
 	}
 
-	if err := writeJSONFile(carriedPath(env), note); err != nil {
-		logLine(env, "profile-carry", err.Error())
+	if !carryOnce(ctx, env, src, from, &note, mode) {
+		return
+	}
+
+	note.Done, note.LastTryMs = true, carryNow().UnixMilli()
+	note.Told = !note.worthSaying()
+	if !saveNote(env, note) {
 		return
 	}
 
 	logLine(env, "profile-carry", fmt.Sprintf("from profile %s: armed=%v handle=%v channels=%d not readable=%d over limit=%d unchecked=%d",
 		note.From, note.Armed, note.Handle != "", note.Channels, note.NotReadable, note.OverCap, len(note.Retry)))
 }
+
+// worthSaying says the note has something to tell the agent.
+func (n carryNote) worthSaying() bool {
+	return n.Armed || n.Disarmed || n.Handle != "" || n.Channels > 0 || n.Left > 0 || n.Elsewhere ||
+		n.NotReadable > 0 || n.OverCap > 0 || n.GaveUp > 0 || len(n.Retry) > 0
+}
+
+// carryMode is how much of the carry a run does.
+type carryMode int
+
+const (
+	carryFirst  carryMode = iota // a new carry
+	carryResume                  // a carry that was stopped: every step again
+	carryRetry                   // only the channels that could not be checked
+)
 
 // sourceNamed finds the profile a note says the state came from.
 func sourceNamed(env Env, label string) (carrySource, seatState, bool) {
@@ -344,55 +424,146 @@ func sourceNamed(env Env, label string) (carrySource, seatState, bool) {
 	return carrySource{}, seatState{}, false
 }
 
-// carryOnce moves the state. On a retry only the unchecked channels are
-// looked at again.
-func carryOnce(ctx context.Context, env Env, src carrySource, from seatState, note *carryNote, retry bool) {
-	if !retry {
-		carryArmed(env, from, note)
-		carryHandle(env, from, note)
+// modTime is when path last changed; the zero time when it is not there.
+func modTime(path string) time.Time {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+
+	return fi.ModTime()
+}
+
+// carryOnce moves the state, and answers false when it was stopped.
+func carryOnce(ctx context.Context, env Env, src carrySource, from seatState, note *carryNote, mode carryMode) bool {
+	srcEnv := Env{DataDir: src.Data, Session: env.Session}
+	if mode != carryRetry {
+		if !carryArmed(env, srcEnv, from, note) || !carryHandle(env, from, note) {
+			return false
+		}
 	}
 
 	// A channel id means something only in the installation that made it.
 	// Another installation is never asked about an id of this one.
 	if !sameInstallation(src.Directory, env.Directory) {
 		note.Elsewhere = len(from.subs) > 0
-		return
+		return true
 	}
 
-	carryChannels(ctx, env, from, note, retry)
+	if mode != carryRetry {
+		carryLeaves(env, srcEnv, note)
+	}
+
+	return carryChannels(ctx, env, from, note, mode)
 }
 
-// carryArmed carries the armed marker. A disarm in either profile wins.
-func carryArmed(env Env, from seatState, note *carryNote) {
-	if !from.armed || from.disarmed || markerSet(disarmedPath(env)) || markerSet(armedPath(env)) {
-		return
+// carryArmed carries the armed marker. The user's last decision wins: a
+// disarm in the new profile always blocks it, and a disarm in the old one
+// that is newer than this profile's armed marker is applied here.
+func carryArmed(env, srcEnv Env, from seatState, note *carryNote) bool {
+	if from.disarmed && markerSet(armedPath(env)) && modTime(disarmedPath(srcEnv)).After(modTime(armedPath(env))) {
+		note.Disarmed = true
+		if !saveNote(env, *note) {
+			return true
+		}
+
+		if err := removeMarker(armedPath(env)); err != nil {
+			logLine(env, "profile-carry", "disarm: "+err.Error())
+		}
+
+		if err := writeMarker(disarmedPath(env)); err != nil {
+			logLine(env, "profile-carry", "disarm: "+err.Error())
+		}
+
+		return !carryStop("armed")
 	}
 
-	if err := writeMarker(armedPath(env)); err != nil {
-		logLine(env, "profile-carry", "arm: "+err.Error())
-		return
+	if !from.armed || from.disarmed || markerSet(disarmedPath(env)) {
+		note.Armed = false
+		return true
+	}
+
+	if markerSet(armedPath(env)) && !note.Armed {
+		return true // armed here by the session itself: not ours to claim
 	}
 
 	note.Armed = true
+	if !saveNote(env, *note) {
+		return true
+	}
+
+	if !markerSet(armedPath(env)) {
+		if err := writeMarker(armedPath(env)); err != nil {
+			logLine(env, "profile-carry", "arm: "+err.Error())
+			note.Armed = false
+		}
+	}
+
+	return !carryStop("armed")
 }
 
 // carryHandle carries the session's chosen handle. A default made from the
-// folder is not a choice and does not travel.
-func carryHandle(env Env, from seatState, note *carryNote) {
+// folder is not a choice and does not travel; a handle the new session
+// chose is never replaced.
+func carryHandle(env Env, from seatState, note *carryNote) bool {
 	if from.handle == "" || from.auto {
-		return
+		return true
 	}
 
-	if have := Participant(env); have != "" && !markerSet(autoHandlePath(env)) {
-		return
+	have := Participant(env)
+	if have == from.handle && note.Handle == from.handle {
+		return true // done by an earlier run
+	}
+
+	if have != "" && !markerSet(autoHandlePath(env)) && have != note.Handle {
+		note.Handle = ""
+		return true
+	}
+
+	note.Handle = from.handle
+	if !saveNote(env, *note) {
+		return true
 	}
 
 	if _, err := SetParticipant(env, from.handle); err != nil {
 		logLine(env, "profile-carry", "handle: "+err.Error())
-		return
+		note.Handle = ""
+		return true
 	}
 
-	note.Handle = from.handle
+	return !carryStop("handle")
+}
+
+// carryLeaves applies a leave the user made in the old profile after this
+// profile last touched the channel: the user's last decision wins.
+func carryLeaves(env, srcEnv Env, note *carryNote) {
+	machine := srcEnv
+	machine.Session = ""
+	for _, s := range Subscriptions(machine) {
+		st, ok := readSession(srcEnv, s.Name)
+		if !ok || st.Joined {
+			continue
+		}
+
+		for _, d := range Subscriptions(env) {
+			if d.ID != s.ID || !modTime(sessionFile(srcEnv, s.Name)).After(modTime(sessionFile(env, d.Name))) {
+				continue
+			}
+
+			cur, ok := readSession(env, d.Name)
+			if !ok {
+				continue
+			}
+
+			cur.Joined = false
+			if err := writeJSONFile(sessionFile(env, d.Name), cur); err != nil {
+				logLine(env, "profile-carry", "leave: "+err.Error())
+				continue
+			}
+
+			note.Left++
+		}
+	}
 }
 
 // readable is what the directory said about one channel.
@@ -406,23 +577,41 @@ const (
 
 // carryChannels carries the followed channels the current identity can
 // read. It asks the directory about each id once, all at the same time.
-func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote, retry bool) {
+// It answers false when it was stopped.
+func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote, mode carryMode) bool {
 	want := from.subs
-	if retry {
+	switch mode {
+	case carryRetry:
 		want = slices.DeleteFunc(slices.Clone(want), func(s Subscription) bool { return !slices.Contains(note.Retry, s.ID) })
+		if carryNow().UnixMilli()-note.Began > carryGiveUpAfter.Milliseconds() {
+			note.GaveUp += len(note.Retry)
+			note.Retry = nil
+			return true
+		}
+
 		note.Retry = nil
-		note.Tries++
+	default:
+		note.NotReadable, note.OverCap, note.Retry = 0, 0, nil
 	}
 
 	// What this session follows already, or left by hand, is not touched.
+	// After a stopped carry, what it follows of the old list is what that
+	// carry followed.
 	have := map[string]bool{}
 	for _, s := range Subscriptions(env) {
 		have[s.ID] = true
 	}
 
-	want = slices.DeleteFunc(slices.Clone(want), func(s Subscription) bool { return s.ID == "" || have[s.ID] })
+	want = slices.DeleteFunc(slices.Clone(want), func(s Subscription) bool {
+		if s.ID != "" && have[s.ID] && mode == carryResume && !slices.Contains(note.Followed, s.ID) {
+			note.Followed = append(note.Followed, s.ID)
+		}
+
+		return s.ID == "" || have[s.ID]
+	})
+	note.Channels = len(note.Followed)
 	if len(want) == 0 {
-		return
+		return true
 	}
 
 	st, err := carryStore(env)
@@ -432,8 +621,7 @@ func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote
 			note.Retry = append(note.Retry, s.ID)
 		}
 
-		giveUpRetries(note)
-		return
+		return true
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, carryCheckBudget)
@@ -465,18 +653,13 @@ func carryChannels(ctx context.Context, env Env, from seatState, note *carryNote
 			note.Retry = append(note.Retry, s.ID)
 		default:
 			carryChannel(env, s, heads[i], nameOf, note)
+			if saveNote(env, *note) && carryStop("channel") {
+				return false
+			}
 		}
 	}
 
-	giveUpRetries(note)
-}
-
-// giveUpRetries stops asking after carryTries starts.
-func giveUpRetries(note *carryNote) {
-	if note.Tries >= carryTries {
-		note.NotReadable += len(note.Retry)
-		note.Retry = nil
-	}
+	return true
 }
 
 // carryChannel follows one readable channel in this session.
@@ -517,7 +700,8 @@ func carryChannel(env Env, s Subscription, head store.Position, nameOf map[strin
 		return
 	}
 
-	note.Channels++
+	note.Followed = append(note.Followed, s.ID)
+	note.Channels = len(note.Followed)
 }
 
 // carryName is the name a carried channel is followed under here: the name
@@ -539,7 +723,7 @@ func carryNotice(env Env) string {
 		return ""
 	}
 
-	if n, ok := readCarried(env); !ok || n.Told {
+	if n, ok := readCarried(env); !ok || n.Told || !n.Done {
 		return ""
 	}
 
@@ -550,7 +734,7 @@ func carryNotice(env Env) string {
 
 	defer unlock()
 	n, ok := readCarried(env)
-	if !ok || n.Told {
+	if !ok || n.Told || !n.Done {
 		return ""
 	}
 
@@ -577,7 +761,28 @@ func (n carryNote) text() string {
 		kept = append(kept, plural(n.Channels, "channel"))
 	}
 
-	s := fmt.Sprintf("This session changed profile (%s → %s): kept %s.", n.From, n.To, listWords(kept))
+	s := fmt.Sprintf("This session changed profile (%s → %s)", n.From, n.To)
+	switch {
+	case len(kept) > 0:
+		s += ": kept " + listWords(kept) + "."
+	case n.Disarmed || n.Left > 0:
+		s += "."
+	default:
+		s += ": kept nothing."
+	}
+
+	if n.Disarmed {
+		s += " You disarmed it in the other profile, so it is disarmed here."
+	}
+
+	if n.Left > 0 {
+		s += " You left " + plural(n.Left, "channel") + " in the other profile, so you left here too."
+	}
+
+	if n.GaveUp > 0 {
+		s += " Not checked within 24 hours, so not followed: " + plural(n.GaveUp, "channel") + "."
+	}
+
 	if n.Elsewhere {
 		s += " Another installation: channels are not kept."
 	}

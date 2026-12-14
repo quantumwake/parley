@@ -151,7 +151,7 @@ func ensureDefaultHandle(env Env, cwd string) string {
 // defaultHandleNotice tells the agent its default name, once, at the start
 // that made it.
 func defaultHandleNotice(h, cmd string) string {
-	return fmt.Sprintf(" This identity is a person's account, so your posts would show that account as your name. Your name here is %q, made from the folder. Choose a better one with `%s participant <name>`; your posts always show the account beside it.", h, cmd)
+	return fmt.Sprintf(" This identity is a person's account, so your posts would show that account as your name. Your name here is %q, made from the folder; everyone in the channel sees it, also in Slack. Choose a better one with `%s participant <name>`; your posts always show the account beside it.", h, cmd)
 }
 
 // hintedCWD is the working directory the host named to this hook, else
