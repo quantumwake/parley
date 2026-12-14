@@ -58,13 +58,13 @@ func CleanupConformance(ctx context.Context, env Env, directory string, dryRun b
 	var refused int
 	for id, m := range seen {
 		if dryRun {
-			fmt.Fprintf(w, "  %-45s %s\n", plainLine(plainLine(m.DisplayName)), id)
+			fmt.Fprintf(w, "  %-45s %s\n", plainLine(m.DisplayName), id)
 			continue
 		}
 
 		if _, err := c.DeleteNamespace(ctx, id); err != nil {
 			refused++
-			fmt.Fprintf(w, "  %-45s refused: %v\n", plainLine(plainLine(m.DisplayName)), plainLine(err.Error()))
+			fmt.Fprintf(w, "  %-45s refused: %v\n", plainLine(m.DisplayName), plainLine(err.Error()))
 			continue
 		}
 
