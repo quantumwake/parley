@@ -85,6 +85,18 @@ func TestListsHaveNoForgery(t *testing.T) {
 		t.Errorf("parley list has %d lines for %d channels:\n%s", lines, n, list.String())
 	}
 
+	rows, err := ListSharedRows(ctx, env, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, r := range rows {
+		noForgery(t, "the channel rows", "name, description, tags", r.Name+"\n"+r.Description+"\n"+r.Tags)
+		if strings.ContainsAny(r.Name+r.Description+r.Tags, "\n\r\u2028") {
+			t.Errorf("a line break in a row: %+v", r)
+		}
+	}
+
 	var found bytes.Buffer
 	if err := Find(ctx, env, []string{"kind=conversation"}, 50, false, &found); err != nil {
 		t.Fatal(err)

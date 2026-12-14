@@ -151,7 +151,7 @@ func TestPinsOfTwoSeatsThatAgreeOrNot(t *testing.T) {
 func TestAnUnreadablePinFileIsNotNoPin(t *testing.T) {
 	fixedClock(t)
 	ctx := context.Background()
-	for name, content := range map[string]string{"empty": "", "cut": `{"pins":[{"directory":"https://dir`, "text": "hello", "a list": "[]"} {
+	for name, content := range map[string]string{"empty": "", "cut": `{"pins":[{"directory":"https://dir`, "text": "hello", "a list": "[]", "null": "null", "an object": "{}", "no pins": `{"pins":[]}`, "pins null": `{"pins":null}`} {
 		env := pinEnv(t)
 		if _, _, err := PinGateway(ctx, env, dirOf(svc(testGW))); err != nil {
 			t.Fatal(err)

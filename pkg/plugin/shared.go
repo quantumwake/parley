@@ -277,7 +277,7 @@ func ListSharedRows(ctx context.Context, env Env, tag, q string) ([]SharedRow, e
 			sub = s.Mode
 		}
 
-		rows = append(rows, SharedRow{Name: m.DisplayName, ID: m.ID, Access: access, Subscribed: sub, Description: str(m.Scope["description"]), Tags: fmt.Sprint(m.Scope["tags"])})
+		rows = append(rows, SharedRow{Name: plainLine(m.DisplayName), ID: m.ID, Access: access, Subscribed: sub, Description: plainLine(str(m.Scope["description"])), Tags: plainLine(fmt.Sprint(m.Scope["tags"]))})
 	}
 
 	classifyOwned(ctx, st, me, legacy)

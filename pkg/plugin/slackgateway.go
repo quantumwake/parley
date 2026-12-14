@@ -228,7 +228,10 @@ func readGatewayPins(path string) gatewayPins {
 		return f
 	}
 
-	if err != nil || json.Unmarshal(b, &f) != nil {
+	// A file that exists holds at least one pin. An empty file, null, {} and a
+	// list with no pins are broken, not "no pin": a pending change may be
+	// lost with them. A file with no pin is removed, never written empty.
+	if err != nil || json.Unmarshal(b, &f) != nil || len(f.Pins) == 0 {
 		return gatewayPins{broken: true}
 	}
 
@@ -238,6 +241,10 @@ func readGatewayPins(path string) gatewayPins {
 func writeGatewayPins(path string, f gatewayPins) error {
 	if path == "" {
 		return errors.New("no data directory to keep the Slack gateway pin in")
+	}
+
+	if len(f.Pins) == 0 {
+		return os.Remove(path)
 	}
 
 	b, err := json.Marshal(f)

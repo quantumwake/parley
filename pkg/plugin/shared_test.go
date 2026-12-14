@@ -188,7 +188,7 @@ func TestListSharedPrintsTags(t *testing.T) {
 	if err := ListShared(ctx, env, "", "", &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "[ci]") {
+	if !strings.Contains(out.String(), "(ci)") {
 		t.Fatalf("list must print tags, got %q", out.String())
 	}
 }

@@ -302,6 +302,16 @@ another member, parley keeps the old pin, and the mark tells the agent to
 ask its user to run `parley gateway confirm` in a terminal (an agent session
 is refused). `parley gateway` shows what is pinned.
 
+The rule that carries every spelling: **a mark counts only at the head of a
+line that parley itself prints, directly after the channel**. It never
+counts in an indented line, and never in a text that somebody wrote. parley
+also changes the bracket of the texts it can tell for a mark (and also the
+look-alike Cyrillic and Greek letters, the braille blank and the Hangul
+fillers); it does not try to catch more spellings than that. A name, a
+description, a tag, a goal or an error text that parley prints in a list or
+in the start text of a session is one line, and its square brackets are
+parentheses.
+
 A body never carries a mark. parley changes the opening bracket of any text
 in a post's body that reads as one of these marks (any letter case, spaces or
 invisible characters between the letters, full-width or look-alike brackets)
