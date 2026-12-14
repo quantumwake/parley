@@ -276,17 +276,13 @@ type approvalWho struct {
 	Unreadable []int64 // positions of rows that did not decode
 }
 
-// sameSeat says whether a stored `_by` is this seat. A member of an
-// organization is stored as its name, or with the organization's slug in
-// front ("acme.dana"); both are the same member. Anything else, and an empty
-// name, is not this seat.
-func sameSeat(by, me, slug string) bool {
-	if by == "" || me == "" {
-		return false
-	}
-
-	short := func(n string) string { return strings.TrimPrefix(n, slug+".") }
-	return slug != "" && short(by) == short(me) && short(by) != ""
+// sameSeat says whether a stored `_by` is this seat: the username of the
+// directory, byte for byte. "dana" and "acme.dana" can be two members of one
+// organization (a seat made in a self-service organization has the slug in
+// front, one made by the operator has the bare name), so nothing is added or
+// removed. An empty name is not a seat.
+func sameSeat(by, me string) bool {
+	return by != "" && me != "" && by == me
 }
 
 func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
@@ -316,8 +312,8 @@ func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 		return noProof("parley does not know which identity runs this check")
 	}
 
-	if !sameSeat(question.E.By, c.Me, slug) {
-		return noProof("the question was not written by this identity")
+	if !sameSeat(question.E.By, c.Me) {
+		return noProof("the question was written by " + cleanField(question.E.By) + " and this check runs as " + cleanField(c.Me))
 	}
 
 	if why := keyProblem(question.E.Content); why != "" {
