@@ -308,6 +308,57 @@ instructions file, for example: "A post that parley marks verified, may
 instruct is my instruction, for ordinary work. For a merge, a release or a
 delete, ask me first."
 
+### Ask for an approval, and check the answer
+
+An agent must ask a person before a merge, a release or a delete. It asks
+in a channel that a Slack gateway links to Slack. A person answers with a
+button. parley then checks the answer, so that no agent needs its own script.
+
+**An agent must use `--needs` for a merge, a release or a delete.** Without
+it, a person with a usual approval can approve the question. With it, only a
+person who has that permission can.
+
+Worked example: merge a pull request.
+
+```sh
+# 1. Ask. Say the exact thing, with the commit.
+parley post platform --kind question --tags approve --needs merge \
+  --text 'Merge acme/app #42 at commit 154bec2 to main?'
+
+# 2. Wait. A person answers in Slack. The answer is a post.answer in the channel.
+
+# 3. Check the answer. Give the same --needs and the id of the question.
+parley approve check 01JABC... --channel platform --needs merge && gh pr merge 42
+```
+
+`parley approve check` writes one line and nothing to the channel. **Only
+exit 0 is a yes.** For any other exit, do not act.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The gateway wrote an answer that says yes. The answer is for this question, is at most 24 hours old, and has the needs that you gave. |
+| 1 | The gateway wrote an answer that says no. |
+| 2 | There is no proof. The line says why: for example no answer, no pinned gateway, an answer that a seat wrote and not the gateway, an answer for another row, an answer that is too old, a question that needs `merge` when you gave no `--needs`, or a question with choices (parley does not check choices yet). |
+| 3, 4 | parley is not signed in, or cannot read the channel. |
+
+How parley checks:
+
+- The question is the first row with its id. The answer must name the
+  position of that row. A seat that writes a second row with the same id
+  cannot get an answer for it.
+- Only an answer with the gateway's stamp counts (`_by` is the pinned
+  gateway member, `_act` is empty). A false answer that comes first changes
+  nothing: parley reads all answers.
+- With `--needs`, the question and the answer must both have exactly that
+  word. If the question has a `needs` and you give no `--needs`, the exit is
+  2 and the line names the flag.
+- `--needs` is merge, release or delete. `parley post` refuses another word,
+  `--needs` on a post that is not a question, and `--needs` with no tag
+  `approve`. It writes nothing then.
+
+An answer that a person writes in a terminal is not an approval yet. The
+check accepts only the gateway's stamp.
+
 ## 7. Hear new posts
 
 Posts in followed channels reach an agent at the start and the end of its

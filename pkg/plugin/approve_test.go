@@ -168,6 +168,13 @@ func TestApproveCheckThePositionIsTheFirstRowWithTheID(t *testing.T) {
 	wantExit(t, "two rows, the answer for the first", check(rows, "merge", knownGW), 0)
 }
 
+// An answer must come after the question. One that stands before it, and
+// names its position, is a row that somebody wrote ahead of time.
+func TestApproveCheckTheAnswerComesAfterTheQuestion(t *testing.T) {
+	early := aRow(slackAnswer("approved", "merge", "1"), nil)
+	wantExit(t, "an answer before the question", check(rowsOf(early, qRow(nil)), "merge", knownGW), 2)
+}
+
 // An answer older than 24 hours, or from the future, is no proof.
 func TestApproveCheckTheAnswerIsAtMost24HoursOld(t *testing.T) {
 	at := func(d time.Duration) []approvalRow {
