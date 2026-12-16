@@ -30,17 +30,27 @@ const (
 	KindSubagentStop      Kind = "subagent.stop"
 	KindSessionEnd        Kind = "session.end"
 
-	KindPostQuestion   Kind = "post.question"
-	KindPostAnswer     Kind = "post.answer"
-	KindPostComment    Kind = "post.comment"
-	KindPostReport     Kind = "post.report"
-	KindPostArtifact   Kind = "post.artifact"
-	KindPostStatus     Kind = "post.status"
-	KindPostRequest    Kind = "post.request"    // names work for someone to take: content {text, range?, due_ms?}
-	KindPostClaim      Kind = "post.claim"      // takes work: a reply to a request (earliest open claim holds it), or, with no parent, work started unprompted
-	KindPostClose      Kind = "post.close"      // ends a claim or a request: content {text, outcome: resolved|handed_over|dropped}
-	KindPostMove       Kind = "post.move"       // moves held work to a stage: a reply to the holding claim; content {text, stage, evidence?}
-	KindPostObjective  Kind = "post.objective"  // Lodestar: a goal. Amendment is another objective with amends
+	KindPostQuestion  Kind = "post.question"
+	KindPostAnswer    Kind = "post.answer"
+	KindPostComment   Kind = "post.comment"
+	KindPostReport    Kind = "post.report"
+	KindPostArtifact  Kind = "post.artifact"
+	KindPostStatus    Kind = "post.status"
+	KindPostRequest   Kind = "post.request"   // names work for someone to take: content {text, range?, due_ms?}
+	KindPostClaim     Kind = "post.claim"     // takes work: a reply to a request (earliest open claim holds it), or, with no parent, work started unprompted
+	KindPostClose     Kind = "post.close"     // ends a claim or a request: content {text, outcome: resolved|handed_over|dropped}
+	KindPostMove      Kind = "post.move"      // moves held work to a stage: a reply to the holding claim; content {text, stage, evidence?}
+	KindPostObjective Kind = "post.objective" // Lodestar: a goal. Amendment is another objective with amends
+	// A question to a person. The kind names the permission that the person
+	// needs (statefs-slack SPEC-0008). A Slack gateway shows it with buttons.
+	KindPostAskApproval Kind = "post.ask_approval"
+	KindPostAskMerge    Kind = "post.ask_merge"
+	KindPostAskRelease  Kind = "post.ask_release"
+	KindPostAskDelete   Kind = "post.ask_delete"
+	// Only a Slack gateway writes these two. A reader must check the stamp.
+	KindPostDecision Kind = "post.decision" // the person's answer to a post.ask_...
+	KindPostInstruct Kind = "post.instruct" // a person tells an agent to do work
+
 	KindPostAssessment Kind = "post.assessment" // Lodestar: one judged line against an objective; every field required except refused
 
 	KindMetaPurpose Kind = "meta.purpose"
@@ -191,6 +201,8 @@ var knownKinds = map[Kind]bool{
 	KindPostReport: true, KindPostArtifact: true, KindPostStatus: true,
 	KindPostRequest: true, KindPostClaim: true, KindPostClose: true, KindPostMove: true,
 	KindPostObjective: true, KindPostAssessment: true,
+	KindPostAskApproval: true, KindPostAskMerge: true, KindPostAskRelease: true, KindPostAskDelete: true,
+	KindPostDecision: true, KindPostInstruct: true,
 	KindMetaPurpose: true, KindMetaSummary: true,
 	KindPersonaVersion: true, KindAgentStarted: true, KindAgentStopped: true,
 	KindAssignmentOpened: true, KindAssignmentClosed: true,
@@ -205,6 +217,8 @@ var requiresParent = map[Kind]bool{
 	KindPostAnswer: true,
 	KindPostClose:  true,
 	KindPostMove:   true,
+
+	KindPostDecision: true,
 }
 
 // Validate enforces the contract every writer and reader can rely on. It
@@ -268,9 +282,15 @@ func (e Event) IsCatalog() bool {
 // IsPost reports whether the row is a participant post rather than a
 // captured block or a product meta row.
 func (e Event) IsPost() bool {
-	switch e.Kind {
-	case KindPostQuestion, KindPostAnswer, KindPostComment, KindPostReport, KindPostArtifact, KindPostStatus,
-		KindPostRequest, KindPostClaim, KindPostClose, KindPostMove, KindPostObjective, KindPostAssessment:
+	name, ok := strings.CutPrefix(string(e.Kind), "post.")
+	return ok && name != ""
+}
+
+// IsAsk reports whether the kind is a question to a person: one of the four
+// post.ask_... kinds. An ask that parley does not know is not one.
+func (k Kind) IsAsk() bool {
+	switch k {
+	case KindPostAskApproval, KindPostAskMerge, KindPostAskRelease, KindPostAskDelete:
 		return true
 	}
 

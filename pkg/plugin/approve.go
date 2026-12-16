@@ -43,8 +43,8 @@ const (
 	ApproveNoProof = 2
 )
 
-// NeedsWords are the permissions that a question can need. An agent must
-// give one of them to `post --needs` for a merge, a release or a delete.
+// NeedsWords are the permissions that a question can need, above a usual
+// approval. The kind of the question names it: post.ask_merge needs merge.
 var NeedsWords = []string{"merge", "release", "delete"}
 
 // ValidNeeds says whether word is one of NeedsWords, exactly.
@@ -304,8 +304,8 @@ func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 		return noProof("no row with this id in the channel")
 	}
 
-	if question.E.Kind != event.KindPostQuestion {
-		return noProof("the first row with this id is not a question")
+	if question.E.Kind != event.KindPostQuestion && !question.E.Kind.IsAsk() {
+		return noProof("the first row with this id is not a question to a person")
 	}
 
 	if c.Me == "" {
@@ -325,9 +325,9 @@ func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 		return noProof("the question has choices; parley does not check those yet")
 	}
 
-	qNeeds, ok := needsOf(qc)
+	qNeeds, ok := questionNeeds(question.E.Kind, qc)
 	if !ok {
-		return noProof("the question has a needs that parley does not know")
+		return noProof("the question has a needs that parley does not know, or that does not agree with its kind")
 	}
 
 	if qNeeds != needs {
@@ -358,6 +358,23 @@ func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 	return first
 }
 
+// questionNeeds is the permission that a question needs: the word in its kind
+// (post.ask_merge: merge), or content.needs of an older post.question. ok is
+// false when the question says two different things.
+func questionNeeds(k event.Kind, content map[string]json.RawMessage) (string, bool) {
+	said, ok := needsOf(content)
+	if !k.IsAsk() {
+		return said, ok
+	}
+
+	word := strings.TrimPrefix(string(k), "post.ask_")
+	if word == "approval" {
+		word = ""
+	}
+
+	return word, ok && (said == "" || said == word)
+}
+
 // needsReason says what does not match between the question and the flag.
 func needsReason(question, flag string) string {
 	switch {
@@ -386,7 +403,7 @@ func firstRowWithID(rows []approvalRow, id string) *approvalRow {
 func stampedAnswers(rows []approvalRow, question *approvalRow, qid string, gw Gateway) (stamped []approvalRow, others int) {
 	for _, r := range rows {
 		e := r.E
-		if r.Pos <= question.Pos || e.Kind != event.KindPostAnswer || e.ReplyTo != qid {
+		if r.Pos <= question.Pos || (e.Kind != event.KindPostAnswer && e.Kind != event.KindPostDecision) || e.ReplyTo != qid {
 			continue
 		}
 
@@ -441,9 +458,8 @@ func judgeAnswer(a, question approvalRow, qNeeds string, now time.Time) Approval
 		return noProof("the answer chose a choice; parley does not check those yet")
 	}
 
-	aNeeds, ok := needsOf(slack)
-	if !ok || aNeeds != qNeeds {
-		return noProof("the answer does not have the needs of the question")
+	if why := answerNeeds(a.E.Kind, question.E.Kind, qNeeds, slack); why != "" {
+		return noProof(why)
 	}
 
 	who := shownWho(slack)
@@ -456,6 +472,33 @@ func judgeAnswer(a, question approvalRow, qNeeds string, now time.Time) Approval
 	}
 
 	return noProof("the answer is not approved or refused")
+}
+
+// answerNeeds says why an answer is not for the permission of the question,
+// or "". A post.decision names the kind of the question; an older post.answer
+// names the needs. A decision that has both must agree on both, and the
+// needs of an older question must stand in the decision too: its kind does not
+// say it.
+func answerNeeds(answer, question event.Kind, qNeeds string, slack map[string]json.RawMessage) string {
+	said, ok := needsOf(slack)
+	if answer != event.KindPostDecision {
+		if !ok || said != qNeeds {
+			return "the answer does not have the needs of the question"
+		}
+
+		return ""
+	}
+
+	kind, _ := textOf(slack["question_kind"])
+	if kind != string(question) {
+		return "the decision is for another kind of question"
+	}
+
+	if !ok || (said != qNeeds && (said != "" || !question.IsAsk())) {
+		return "the decision does not have the needs of the question"
+	}
+
+	return ""
 }
 
 func needsSuffix(needs string) string {

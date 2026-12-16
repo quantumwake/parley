@@ -69,9 +69,9 @@ func badgeColour(kind, outcome string) string {
 		return "81"
 	case "close":
 		return closeColour(outcome)
-	case "question":
+	case "question", "ask_approval", "ask_merge", "ask_release", "ask_delete":
 		return "176"
-	case "answer":
+	case "answer", "decision":
 		return "75"
 	}
 

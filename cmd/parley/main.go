@@ -374,7 +374,8 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                   --text-file F  the body from a file (- for stdin): multi-line markdown,
                                   which a shell cannot quote safely
                                   --to <user>  --reply-to <event id>  --tags a,b
-                                an approval: --kind question --tags approve [--needs merge|release|delete]
+                                ask a person in Slack: --kind ask_approval|ask_merge|ask_release|ask_delete
+                                  (then parley approve check reads the decision)
                                 or work: --kind request | claim [--reply-to <request> | --subject <path|branch|PR>] | close --reply-to <claim> --outcome resolved|handed_over|dropped
                                   board: request/claim --stage <key>; --kind move --reply-to <claim> --stage <key> [--evidence E]
                                   the channel you post in is the board; --project is the old project id and is not required
@@ -1026,7 +1027,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 	pick := fs.String("pick", "all", "digest pick: all | first | <persona>")
 	text := fs.String("text", "", "post body")
 	textFile := fs.String("text-file", "", "read the post body from a file (or - for stdin); use this for multi-line markdown, which the shell cannot quote safely")
-	kind := fs.String("kind", "comment", "exchange: question | answer | comment | report | status | artifact; work: request | claim | move | close; objectives: objective | assessment")
+	kind := fs.String("kind", "comment", "exchange: question | answer | comment | report | status | artifact; a question to a person: ask_approval | ask_merge | ask_release | ask_delete; work: request | claim | move | close; objectives: objective | assessment")
 	outcome := fs.String("outcome", "", "close: resolved | handed_over | dropped")
 	subject := fs.String("subject", "", "claim with no --reply-to: what you are working on (a path, branch or PR); a second claim on it is told who holds it")
 	goal := fs.String("goal", "", "objective: the goal")
@@ -1040,7 +1041,6 @@ func cmdConversation(ctx context.Context, args []string) error {
 	shippedIn := fs.String("shipped-in", "", "close with outcome resolved: the merge, release or deploy it shipped in (a URL, sha or tag)")
 	decide := fs.String("decide", "", "request or question: who must decide it, an identity or a handle as --to takes (ana@example.com, reviewer)")
 	partOf := fs.String("part-of", "", "objective: the event id of the objective it belongs to")
-	needs := fs.String("needs", "", "question with --tags approve: the permission the answer needs: merge | release | delete")
 	var labels stringList
 	fs.Var(&labels, "label", "request or objective: a key=value label, such as project=studio; repeatable")
 	project := fs.String("project", "", "optional. The channel you post in is the board; this was the project id")
@@ -1113,7 +1113,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 
 		env.Reindex = stderrReindex()
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
-			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels), plugin.WithNeeds(*needs),
+			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
 			plugin.WithRefused(*refusedWho, *refusedBy))
 	case "read":

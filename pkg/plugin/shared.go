@@ -453,7 +453,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	}
 	to, cc := SplitRecipients([]string{to}, text)
 
-	if err := checkNeeds(event.Kind("post."+strings.TrimPrefix(kind, "post.")), tags, o.needs); err != nil {
+	if err := checkPersonKinds(event.Kind("post."+strings.TrimPrefix(kind, "post.")), env.Session); err != nil {
 		return fmt.Errorf("post %s: %w", strings.TrimPrefix(kind, "post."), err)
 	}
 
@@ -494,10 +494,6 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	content := map[string]any{"text": text}
 	if k == event.KindPostClose {
 		content["outcome"] = o.outcome
-	}
-
-	if o.needs != "" {
-		content["needs"] = o.needs
 	}
 
 	subject := strings.TrimSpace(o.subject)
@@ -578,7 +574,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 
 	pos, err := conversation.Attach(st, id).Append(ctx, false, e)
 	if err != nil {
-		return err
+		return kindRefusal(err, k, name)
 	}
 
 	fmt.Fprintf(w, "posted %s to %s at position %d (event %s)\n", k, name, pos, e.ID)
@@ -1939,7 +1935,6 @@ type postOptions struct {
 	decide       string
 	partOf       string
 	labels       []string
-	needs        string
 }
 
 // WithLodestar fills objective / assessment fields (and a work post's
@@ -1970,36 +1965,35 @@ func WithStage(stage, project string) PostOption {
 	return func(o *postOptions) { o.stage, o.project = stage, project }
 }
 
-// WithNeeds names the permission that a question needs from the person who
-// answers it: merge, release or delete (SPEC-0007 §3). It is stored in
-// content.needs. Only a question with the tag approve can have it.
-func WithNeeds(needs string) PostOption {
-	return func(o *postOptions) { o.needs = strings.TrimSpace(needs) }
+// checkPersonKinds refuses a post of the kinds between an agent and a person
+// that could not work, before anything is written.
+func checkPersonKinds(k event.Kind, session string) error {
+	switch {
+	case k == event.KindPostDecision:
+		return errors.New("only the Slack gateway writes a decision: a person answers with a button in Slack")
+	case k == event.KindPostInstruct:
+		return errors.New("only the Slack gateway writes an instruction; to ask another agent for work, use --kind request")
+	case k.IsAsk() && session == "":
+		return errors.New("an agent session asks this, and the decision goes to that session; there is no session here")
+	}
+
+	return nil
 }
 
-// checkNeeds refuses --needs on a post that cannot carry it, before anything
-// is written: an unknown word, another kind than question, or no tag approve.
-func checkNeeds(k event.Kind, tags []string, needs string) error {
-	if needs == "" {
-		return nil
+// kindRefusal turns the member's refusal of a kind (statefs RFC-0035: HTTP 403
+// with the code kind_not_allowed) into a sentence that says what to do. Any
+// other error stays as it is. The client gives the body as text, and may cut
+// it, so the code is searched and the kind is the one that was posted.
+func kindRefusal(err error, k event.Kind, channel string) error {
+	if err == nil || !strings.Contains(err.Error(), `"kind_not_allowed"`) {
+		return err
 	}
 
-	if !ValidNeeds(needs) {
-		return fmt.Errorf("--needs is %s; %q is none of them", strings.Join(NeedsWords, ", "), cleanField(needs))
-	}
-
-	if k != event.KindPostQuestion {
-		return errors.New("--needs is only for --kind question")
-	}
-
-	for _, t := range tags {
-		if strings.TrimSpace(t) == "approve" {
-			return nil
-		}
-	}
-
-	return errors.New("--needs is only for a question with --tags approve")
+	return fmt.Errorf("%s does not allow this account to write %s; nothing was stored. An administrator can allow it in home, for the channel or for this account: %w", cleanField(channel), k, ErrKindNotAllowed)
 }
+
+// ErrKindNotAllowed is a post whose kind the channel does not allow.
+var ErrKindNotAllowed = errors.New("kind not allowed")
 
 // WithOutcome sets a close's outcome: resolved, handed_over or dropped.
 func WithOutcome(outcome string) PostOption {
