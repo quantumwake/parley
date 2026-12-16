@@ -27,6 +27,13 @@ its GitHub release.
   screened too. Before, its tags were not recognized, and it was shown
   without the "not screened" mark.
 
+### Waiting for posts
+
+- The listener never reads a session's channels as its own identity. A wait
+  that had just started had not yet written who it acts as. If the listener
+  looked at that moment, the wait could end with "every followed
+  conversation was refused". Now the listener serves it from the next round.
+
 ### Output
 
 - On a terminal, `parley whoami`, `status`, `list` and `subscriptions` now
