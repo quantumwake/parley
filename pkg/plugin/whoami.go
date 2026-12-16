@@ -93,29 +93,51 @@ func whoAmIOIDC(ctx context.Context, env Env, w io.Writer) error {
 	return nil
 }
 
-// ShowSubscriptions lists the conversations this agent follows, the handle
-// it speaks under in each, and how much is unread.
-func ShowSubscriptions(ctx context.Context, env Env, w io.Writer) error {
+// Following is one conversation this agent follows, and how much of it is
+// unread.
+type Following struct {
+	Subscription
+	Unread int64
+}
+
+// FollowingRows lists the conversations this agent follows.
+func FollowingRows(ctx context.Context, env Env) ([]Following, error) {
 	subs := Subscriptions(env)
 	if len(subs) == 0 {
-		return fmt.Errorf("not following any conversation yet; find one with search and join it")
+		return nil, fmt.Errorf("not following any conversation yet; find one with search and join it")
 	}
 
 	st, err := StoreFromEnv(env)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	counts := unreadIn(ctx, st, subs)
-	for _, s := range subs {
+	rows := make([]Following, len(subs))
+	for i, s := range subs {
+		rows[i] = Following{Subscription: s, Unread: counts[s.ID]}
+	}
+
+	return rows, nil
+}
+
+// ShowSubscriptions prints FollowingRows, with the handle this agent speaks
+// under in each.
+func ShowSubscriptions(ctx context.Context, env Env, w io.Writer) error {
+	rows, err := FollowingRows(ctx, env)
+	if err != nil {
+		return err
+	}
+
+	for _, s := range rows {
 		who := ""
 		if s.Participant != "" {
 			who = " as " + s.Participant
 		}
 
 		unread := ""
-		if n := counts[s.ID]; n > 0 {
-			unread = fmt.Sprintf("  %d unread", n)
+		if s.Unread > 0 {
+			unread = fmt.Sprintf("  %d unread", s.Unread)
 		}
 
 		fmt.Fprintf(w, "%-28s %-6s%s  cursor=%d%s  %s\n", s.Shown(), s.Mode, who, s.Cursor, unread, s.ID)

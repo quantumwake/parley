@@ -128,13 +128,13 @@ func TestVersionCheckAsksNow(t *testing.T) {
 func TestStatusRefreshesAndNames(t *testing.T) {
 	env, hits, _ := upgradeCmdWorld(t)
 
-	out, _ := captureOutput(t, func() error { statusUpgrade(context.Background(), env); return nil })
+	out, _ := captureOutput(t, func() error { statusUpgrade(context.Background(), env, os.Stdout); return nil })
 	if hits.Load() != 1 || !strings.HasPrefix(out, "upgrade:    parley 0.3.106 is available") {
 		t.Fatalf("hits=%d stdout=%q", hits.Load(), out)
 	}
 
 	// Fresh now: a second status asks nothing.
-	captureOutput(t, func() error { statusUpgrade(context.Background(), env); return nil })
+	captureOutput(t, func() error { statusUpgrade(context.Background(), env, os.Stdout); return nil })
 	if hits.Load() != 1 {
 		t.Fatalf("hits=%d after a fresh cache", hits.Load())
 	}
@@ -150,7 +150,7 @@ func TestDisabledUpgradeCheckIsSilent(t *testing.T) {
 	}
 
 	env = plugin.EnvFromProcess()
-	out, _ := captureOutput(t, func() error { statusUpgrade(context.Background(), env); return nil })
+	out, _ := captureOutput(t, func() error { statusUpgrade(context.Background(), env, os.Stdout); return nil })
 	_, errOut := captureOutput(t, func() error { return cmdVersion(context.Background(), nil) })
 	if out != "" || strings.Contains(errOut, "available") || hits.Load() != 0 || spawned.Load() != 0 {
 		t.Fatalf("disabled but: status=%q version=%q hits=%d spawned=%d", out, errOut, hits.Load(), spawned.Load())
