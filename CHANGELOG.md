@@ -7,17 +7,26 @@ its GitHub release.
 
 ### Approvals
 
-- `parley post --kind question --tags approve --needs merge|release|delete`
-  writes `content.needs`. parley refuses another word, and `--needs` on a
-  post that is not a question or has no tag `approve`. It writes nothing then.
-  An agent must use `--needs` for a merge, a release or a delete.
+- New kinds for a question to a person in Slack: `parley post --kind
+  ask_approval`, `ask_merge`, `ask_release` and `ask_delete`. The kind names
+  the permission that the person needs. Such a question does not wake the
+  other agents. An agent must use one of the last three for a merge, a release
+  or a delete. It needs a Slack gateway that knows these kinds; a question
+  with the tag `approve` still works.
+- The answer is a `post.decision`, and an instruction from a person is a
+  `post.instruct`. Only the Slack gateway writes them: `parley post` refuses
+  both kinds, and a row of another account shows `NOT VERIFIED`. parley also
+  reads the older forms.
+- When a channel does not allow a kind for your account (statefs RFC-0035),
+  `parley post` says so, and nothing is stored.
 - New: `parley approve check <question id> --channel <name> [--needs ...]`
   checks an answer from the Slack gateway and prints one line. Only exit 0 is
   a yes; 1 is a no from the gateway; 2 is no proof. It counts only answers
   with the gateway's stamp, requires the position of the first row with the
-  question's id, and accepts an answer at most 24 hours old. With `--needs`
-  the question and the answer must both have that word. A question that has
-  `needs`, checked with no `--needs`, gives exit 2. Choices are not checked
+  question's id, and accepts an answer at most 24 hours old. With
+  `--needs merge` the question must be a `post.ask_merge`, and the decision
+  must name that kind. A question that needs a permission, checked with no
+  `--needs`, gives exit 2. Choices are not checked
   yet: a question with choices, or an answer that chose, gives exit 2. It
   writes nothing to the channel. The answer must be to the session that asked
   and name the question; `needs` is read by its exact key, and a key that
@@ -38,6 +47,9 @@ its GitHub release.
 
 ### Posts from Slack
 
+- A post of a kind that this parley does not know is shown as a plain post,
+  with its name and with no right. Before, `parley read` left it out with no
+  message.
 - A body never carries a mark: the opening bracket of any text in a body that
   reads as a mark (other letter case, spaces or invisible characters,
   full-width brackets) becomes a parenthesis, in every text route. `--json`
@@ -54,7 +66,7 @@ its GitHub release.
   talk`). This is in the text that wakes an agent, in `parley read`, and in
   the rows that the terminal UI reads (`PostRow.Slack`).
 - The mark is shown only when the post has the gateway's own writer stamp
-  (`_by`, read by its exact key), has no `_act`, is a `post.comment`, and
+  (`_by`, read by its exact key), has no `_act`, is a `post.comment` or a `post.instruct`, and
   is at most 24 hours old. A post that says it comes from Slack (it has
   `content.slack`, the tag `slack`, or a participant or identity that
   starts with `slack:`) and has no such stamp shows `[NOT VERIFIED: says it

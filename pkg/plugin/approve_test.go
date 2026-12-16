@@ -349,7 +349,7 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 		func() error { return CreateShared(ctx, env, "platform", "", nil, &out) },
 		func() error { return Join(ctx, env, "platform", "full", "all", "lead", &out) },
 		func() error {
-			return Post(ctx, env, "platform", "question", "Merge acme/app #42 at 154bec2?", "", "", []string{"approve"}, &out, WithNeeds("merge"))
+			return Post(ctx, env, "platform", "ask_merge", "Merge acme/app #42 at 154bec2?", "", "", nil, &out)
 		},
 	} {
 		if err := step(); err != nil {
@@ -368,9 +368,9 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 	conv := conversation.Attach(st, cid)
 	write := func(by, decision string, position int64) {
 		t.Helper()
-		slack := fmt.Sprintf(`{"decision":%q,"question":%q,"needs":"merge","position":%d,"member":"dana"}`, decision, q.ID, position)
+		slack := fmt.Sprintf(`{"decision":%q,"question":%q,"question_kind":"post.ask_merge","position":%d,"member":"dana"}`, decision, q.ID, position)
 		e := event.Event{
-			ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceProduct, Kind: event.KindPostAnswer,
+			ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceProduct, Kind: event.KindPostDecision,
 			Identity: by, By: by, To: q.Session, ReplyTo: q.ID, ParentID: q.ID, Thread: q.ID, Content: []byte(`{"text":"ok","slack":` + slack + `}`),
 		}
 		if _, err := conv.Append(ctx, true, e); err != nil {
@@ -388,9 +388,9 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 		return code, w.String()
 	}
 
-	// The question has the needs that the agent gave.
-	if !strings.Contains(string(mustContent(t, ctx, conv, q.Pos)), `"needs":"merge"`) {
-		t.Fatalf("the question does not carry needs: %s", mustContent(t, ctx, conv, q.Pos))
+	// The kind of the question names the permission; the content does not.
+	if q.Kind != "ask_merge" || strings.Contains(string(mustContent(t, ctx, conv, q.Pos)), "needs") {
+		t.Fatalf("%s: %s", q.Kind, mustContent(t, ctx, conv, q.Pos))
 	}
 
 	if code, line := run(); code != 2 || !strings.Contains(line, "no Slack gateway is pinned") {
@@ -466,77 +466,6 @@ func mustContent(t *testing.T, ctx context.Context, conv *conversation.Conversat
 
 	t.Fatalf("no row at %d", pos)
 	return nil
-}
-
-// The post side: --needs is refused on a post that cannot carry it, and
-// nothing is written.
-func TestPostNeeds(t *testing.T) {
-	ctx := context.Background()
-	t.Setenv("STATEFS_AI_STORE", "file:"+t.TempDir())
-	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
-	dir := t.TempDir()
-	f, _ := identityfile.Generate("alice")
-	_ = identityfile.Write(filepath.Join(dir, "identity"), f)
-	env := Env{DataDir: dir, IdentityPath: filepath.Join(dir, "identity"), Session: "alice-session-0001"}
-
-	var out bytes.Buffer
-	if err := CreateShared(ctx, env, "platform", "", nil, &out); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := Join(ctx, env, "platform", "full", "all", "lead", &out); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, c := range []struct {
-		name  string
-		kind  string
-		tags  []string
-		needs string
-		want  string
-	}{
-		{"unknown word", "question", []string{"approve"}, "deploy", "--needs is merge, release, delete"},
-		{"capital word", "question", []string{"approve"}, "Merge", "--needs is merge, release, delete"},
-		{"a comment", "comment", []string{"approve"}, "merge", "only for --kind question"},
-		{"an answer", "answer", []string{"approve"}, "merge", "only for --kind question"},
-		{"no tag", "question", nil, "merge", "--tags approve"},
-		{"another tag", "question", []string{"approved", "x"}, "merge", "--tags approve"},
-	} {
-		err := Post(ctx, env, "platform", c.kind, "Merge?", "", "", c.tags, &out, WithNeeds(c.needs))
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: error %v, want %q", c.name, err, c.want)
-		}
-	}
-
-	posts, _, _ := ReadPosts(ctx, env, "platform", -1, 80)
-	if len(posts) != 0 {
-		t.Fatalf("a refused post was written: %+v", posts)
-	}
-
-	for _, word := range NeedsWords {
-		if err := Post(ctx, env, "platform", "post.question", "May I "+word+"?", "", "", []string{"x", " approve "}, &out, WithNeeds(word)); err != nil {
-			t.Fatalf("%s: %v", word, err)
-		}
-	}
-
-	if err := Post(ctx, env, "platform", "question", "no needs", "", "", []string{"approve"}, &out); err != nil {
-		t.Fatal(err)
-	}
-
-	st, _ := StoreFromEnv(env)
-	cid, _ := resolveShared(ctx, env, st, "platform")
-	var got []string
-	for e, err := range conversation.Attach(st, cid).Scan(ctx, 0, 0) {
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		got = append(got, string(contentMap(e.Content)["needs"]))
-	}
-
-	if want := []string{`"merge"`, `"release"`, `"delete"`, ""}; strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("content.needs of the rows: %q, want %q", got, want)
-	}
 }
 
 // The answer is for the one who asked: its `to` is the session of the first

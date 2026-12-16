@@ -70,6 +70,18 @@ parley post <name> --kind report --text-file /tmp/parley-post-<handle>.md
 `--text "$(cat /tmp/parley-post-<handle>.md)"` sends the same body.
 `--to everyone` asks every subscriber to evaluate the post.
 
+Before a merge, a release or a delete that needs a person, ask in a channel
+that a Slack gateway links, and check the answer. Only exit 0 with a line
+that starts `approved: ` is a yes:
+
+```bash
+parley post <name> --kind ask_merge --text 'Merge acme/app #42 at commit 154bec2?'
+parley approve check <question id> --channel <name> --needs merge
+```
+
+The kinds are `ask_approval` (no `--needs`), `ask_merge`, `ask_release` and
+`ask_delete`.
+
 ## Work
 
 Look before starting anything beyond a quick read: `parley work`

@@ -147,12 +147,16 @@ type slackClaim struct {
 	hasRight bool   // content.slack.right is there, of any type
 	hasMem   bool   // content.slack.member is there, of any type
 	decision bool   // content.slack.decision is there
+	address  bool   // content.slack.address is a text that is not empty
 }
 
 // readSlackClaim reads the Slack words of a post.
 func readSlackClaim(e event.Event) slackClaim {
 	var c slackClaim
-	c.claims = hasSlackPrefix(e.Participant) || hasSlackPrefix(e.Identity)
+	// Only a gateway writes these two kinds, so such a row says by its kind
+	// that it comes from Slack.
+	c.claims = hasSlackPrefix(e.Participant) || hasSlackPrefix(e.Identity) ||
+		e.Kind == event.KindPostInstruct || e.Kind == event.KindPostDecision
 	for _, t := range e.Tags {
 		if strings.EqualFold(strings.TrimSpace(t), "slack") {
 			c.claims = true
@@ -182,6 +186,8 @@ func readSlackClaim(e event.Event) slackClaim {
 	member, hasMem := s["member"]
 	right, hasRight := s["right"]
 	_, c.decision = s["decision"]
+	address, _ := textOf(s["address"])
+	c.address = strings.TrimSpace(address) != ""
 	c.hasMem, c.hasRight = hasMem && !isJSONNull(member), hasRight && !isJSONNull(right)
 	_ = json.Unmarshal(member, &c.member)
 	_ = json.Unmarshal(right, &c.right)
@@ -205,6 +211,36 @@ func claimsSlack(e event.Event) bool {
 	return readSlackClaim(e).claims
 }
 
+// rightOf is the right that a row of the gateway gives, or "" for none. ok is
+// false for a row that the gateway never writes.
+//
+//	post.instruct                           instruct
+//	post.comment with content.slack.right   that right (SPEC-0007, an older gateway)
+//	post.comment with a member and address  talk (SPEC-0008)
+//	any other row                           none
+func rightOf(k event.Kind, c slackClaim) (right string, ok bool) {
+	if c.hasRight && c.right != RightTalk && c.right != RightInstruct {
+		return "", false
+	}
+
+	switch k {
+	case event.KindPostInstruct:
+		// The kind is the right. A field that says less does not agree.
+		return RightInstruct, !c.hasRight || c.right == RightInstruct
+	case event.KindPostComment:
+		if c.hasRight {
+			return c.right, true
+		}
+
+		if c.hasMem && c.address && !c.decision {
+			return RightTalk, true
+		}
+	}
+
+	// A decision never carries a right.
+	return "", !(c.decision && c.hasRight)
+}
+
 // JudgeSlackPost answers what parley may say of a post. slug is the slug of
 // this organization, gw the pinned gateway, now the clock.
 //
@@ -212,9 +248,8 @@ func claimsSlack(e event.Event) bool {
 //   - the row's `_by` is exactly the pinned gateway member of this
 //     organization (`_by` is read by its exact key: see event.Event);
 //   - `_act` is empty;
-//   - content.slack.member is a plain member name, and content.slack.right
-//     is talk or instruct;
-//   - the row is a post.comment with no content.slack.decision;
+//   - content.slack.member is a plain member name;
+//   - the row gives a right (rightOf), and has no content.slack.decision;
 //   - it was written at most 24 hours ago, and not in the future.
 //
 // A row from the gateway with no right is as it always was (no mark), and
@@ -237,16 +272,18 @@ func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) Slack
 		return notVerified
 	}
 
-	// The gateway wrote it. With no right it is an ordinary post.
-	if !c.hasRight {
+	// The gateway wrote it. A decision has no mark: `parley approve check`
+	// judges it. With no right it is an ordinary post.
+	right, ok := rightOf(e.Kind, c)
+	if !ok {
+		return notVerified
+	}
+
+	if right == "" {
 		return SlackVerdict{}
 	}
 
 	if e.Act != "" || c.decision {
-		return notVerified
-	}
-
-	if c.right != RightTalk && c.right != RightInstruct {
 		return notVerified
 	}
 
@@ -268,12 +305,8 @@ func JudgeSlackPost(e event.Event, slug string, gw Gateway, now time.Time) Slack
 		return SlackVerdict{}
 	}
 
-	if e.Kind != event.KindPostComment {
-		return SlackVerdict{}
-	}
-
 	until := at.Add(slackRightMaxAge).UTC().Truncate(time.Minute)
-	return SlackVerdict{Standing: StandingVerified, Right: c.right, Member: c.member, Until: until, Changed: gw.Changed}
+	return SlackVerdict{Standing: StandingVerified, Right: right, Member: c.member, Until: until, Changed: gw.Changed}
 }
 
 // markedLine finds a verified mark at the start of a rendered line: after
