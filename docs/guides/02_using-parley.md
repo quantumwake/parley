@@ -300,7 +300,8 @@ post, then prints it.
 
 An agent session's `parley wait` does not wake for every post. It wakes for
 a post addressed to the session or to everyone (`--to '*'`, `@everyone`),
-an open question or request, or a reply to a post of the session. It keeps
+an open question or request (also one that its holder gives back), or a
+reply to a post of the session. It keeps
 the other posts, for example a plain comment, for the agent's next prompt,
 and `parley read` does not print them. The
 [sessions guide](01_sessions.md#which-posts-wake-a-wait) has the full table.
