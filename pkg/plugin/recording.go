@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +28,14 @@ type Recording struct {
 	OffSinceMs int64 `json:"off_since_ms,omitempty"`
 	// Off are the periods it was off and was turned back on, [from, to).
 	Off [][2]int64 `json:"off,omitempty"`
+
+	// The session can act for another profile for a time (recordmove.go).
+	// These are not the user's switch. Here says this profile holds the
+	// session's recording; AwaySinceMs is when it left, 0 when it did not;
+	// Away are the periods it was away, [from, to).
+	Here        bool       `json:"here,omitempty"`
+	AwaySinceMs int64      `json:"away_since_ms,omitempty"`
+	Away        [][2]int64 `json:"away,omitempty"`
 }
 
 func recordingPath(env Env) string {
@@ -54,19 +63,19 @@ func SessionRecording(env Env) (Recording, error) {
 // Recording says whether the session records now.
 func (r Recording) Recording() bool { return r.OffSinceMs == 0 }
 
-// offAt says a row that happened at ms falls in a period the switch was off.
+// offAt says a row that happened at ms is not this profile's to record: the
+// switch was off, or the session acted for another profile.
 func (r Recording) offAt(ms int64) bool {
-	if r.OffSinceMs != 0 && ms >= r.OffSinceMs {
+	return inPeriods(ms, r.OffSinceMs, r.Off) || inPeriods(ms, r.AwaySinceMs, r.Away)
+}
+
+// inPeriods says ms is in one of the periods, or after since when that is set.
+func inPeriods(ms, since int64, periods [][2]int64) bool {
+	if since != 0 && ms >= since {
 		return true
 	}
 
-	for _, p := range r.Off {
-		if ms >= p[0] && ms < p[1] {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(periods, func(p [2]int64) bool { return ms >= p[0] && ms < p[1] })
 }
 
 // SetRecording turns this session's recording on or off at now. changed
@@ -76,6 +85,15 @@ func SetRecording(env Env, on bool, now time.Time) (changed bool, err error) {
 		return false, err
 	}
 
+	// A hook can move the session's recording between profiles in the same
+	// file (recordmove.go): read it and write it under the same lock, or the
+	// switch would put back what it read before the move.
+	unlock, err := lockRecordMove()
+	if err != nil {
+		return false, err
+	}
+
+	defer unlock()
 	path := recordingPath(env)
 	r := readRecording(path)
 	ms := now.UnixMilli()
@@ -106,13 +124,8 @@ func watchRecording(env Env) *recordingWatch {
 	return &recordingWatch{path: recordingPath(env)}
 }
 
-// skip says e happened while this session's recording was off. A row
-// whose own time did not parse could be from any time, so it is judged
-// off once the session has been off at all: while it is off, by its read
-// time; after an off period, by that period.
-func (w *recordingWatch) skip(e event.Event) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+// load reads the switch when its file changed. Call with w.mu held.
+func (w *recordingWatch) load() {
 	st, err := os.Stat(w.path)
 	switch {
 	case err != nil:
@@ -120,8 +133,26 @@ func (w *recordingWatch) skip(e event.Event) bool {
 	case !st.ModTime().Equal(w.mtime) || st.Size() != w.size:
 		w.rec, w.mtime, w.size = readRecording(w.path), st.ModTime(), st.Size()
 	}
+}
 
-	if e.TimeGuessed && len(w.rec.Off) > 0 {
+// awaySince is when the session left this profile, 0 while it is here.
+func (w *recordingWatch) awaySince() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.load()
+	return w.rec.AwaySinceMs
+}
+
+// skip says e happened while this session's recording was off, or while it
+// acted for another profile. A row
+// whose own time did not parse could be from any time, so it is judged
+// off once the session has been off at all: while it is off, by its read
+// time; after an off period, by that period.
+func (w *recordingWatch) skip(e event.Event) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.load()
+	if e.TimeGuessed && len(w.rec.Off)+len(w.rec.Away) > 0 {
 		return true
 	}
 

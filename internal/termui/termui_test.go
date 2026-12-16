@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // A writer that is not a terminal gets the plain form: the caller prints
@@ -87,5 +89,75 @@ func TestColourAllowed(t *testing.T) {
 		if got := colorAllowed(); got != c.want {
 			t.Fatalf("NO_COLOR=%q TERM=%q: colour %v, want %v", c.noColor, c.term, got, c.want)
 		}
+	}
+}
+
+// Text other people wrote is one plain line in a list: it cannot colour the
+// terminal, start a line of its own, or push the row past the edge.
+func TestAListTableKeepsForeignTextInItsCell(t *testing.T) {
+	var out bytes.Buffer
+	p := NewStyled(&out, false)
+	p.width = 50
+	p.ListTable([]string{"NAME", "DESCRIPTION"}, [][]string{
+		{"a\nb", "x\r\n\x1b[2K\x1b]0;title\x07✓ forged‮ line " + strings.Repeat("long ", 30)},
+		{"c", "short"},
+	}, func(_, col int, s string) string {
+		if col == 1 {
+			return "<" + s + ">"
+		}
+
+		return s
+	})
+
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[1], "  a b   <x ✓ forged line long") || !strings.HasSuffix(lines[1], "…>") {
+		t.Fatalf("rows:\n%q", lines)
+	}
+
+	if n := ansi.StringWidth(lines[1]); n > 52 { // 50, and the two marks of this test
+		t.Fatalf("a row is %d wide", n)
+	}
+
+	if lines[2] != "  c     <short>" {
+		t.Fatalf("the second row: %q", lines[2])
+	}
+}
+
+// Blocks share one column of values, and a block with nothing in it is not
+// printed.
+func TestSectionsShareOneColumn(t *testing.T) {
+	var out bytes.Buffer
+	NewStyled(&out, false).Sections(
+		Section{"One", []Field{F("a", "1")}},
+		Section{"Empty", []Field{F("gone", "")}},
+		Section{"Two", []Field{F("longer", "2")}},
+	)
+	if want := "\nOne\n  a:      1\n\nTwo\n  longer: 2\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+// Only the explanation is dimmed, and only when there is a value before it.
+func TestWithNoteDimsTheExplanation(t *testing.T) {
+	p := NewStyled(&bytes.Buffer{}, true)
+	if got := p.WithNote("sso (chosen by x (y))"); got != "sso "+p.Faint("(chosen by x (y))") {
+		t.Fatalf("%q", got)
+	}
+
+	for _, s := range []string{"plain", "(none)", "a (b) c"} {
+		if got := p.WithNote(s); got != s {
+			t.Fatalf("%q became %q", s, got)
+		}
+	}
+}
+
+// Labels have a colour of their own: faint text is hard to read.
+func TestLabelsAreNotFaint(t *testing.T) {
+	var out bytes.Buffer
+	p := NewStyled(&out, true)
+	p.Fields(F("key", "value"))
+	p.Table([]string{"NAME"}, [][]string{{"x"}}, -1)
+	if strings.Contains(out.String(), "\x1b[2m") || strings.Count(out.String(), "\x1b[36m") != 2 {
+		t.Fatalf("%q", out.String())
 	}
 }

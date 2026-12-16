@@ -23,13 +23,16 @@ package main
 // chose, so a pinned session sees why it is not its default.
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 )
@@ -118,15 +121,109 @@ func chooserOf(env plugin.Env, pinnedBy string) string {
 // succeeds: a failed exchange ends with its own error, which is what
 // needs reading then.
 func whoami(ctx context.Context, c chosen, w io.Writer) error {
-	if err := plugin.WhoAmI(ctx, c.env, w); err != nil {
+	var facts bytes.Buffer
+	if err := plugin.WhoAmI(ctx, c.env, &facts); err != nil {
 		return err
 	}
 
-	writeChosenBy(w, c)
-	fmt.Fprintf(w, "session: %s\n", plugin.SessionLine(c.env))
-	writeSessionDelegations(w, c.env.Session)
+	writeChosenBy(&facts, c)
+	fmt.Fprintf(&facts, "session: %s\n", plugin.SessionLine(c.env))
+	writeSessionDelegations(&facts, c.env.Session)
+	if p := newPrinter(w); p.Styled() {
+		whoamiStyled(p, facts.String(), switchHints(c.env))
+		return nil
+	}
+
+	_, _ = facts.WriteTo(w)
 	writeSwitchHints(w, c.env)
 	return nil
+}
+
+// whoamiGroups is where each `key: value` line of whoami goes on a
+// terminal. A key that is not here goes into the last group, so a line
+// somebody adds later is not lost.
+var whoamiGroups = []fieldGroup{
+	{"Identity", []string{"kind", "organization", "tenant", "admin", "caps"}},
+	{"Sign-in", []string{"auth", "account", "file", "directory"}},
+	{"In use here", []string{"profile", "identity chosen by", "session", "delegation", "delegations"}},
+}
+
+// fieldGroup is a titled block of a command's `key: value` lines.
+type fieldGroup struct {
+	title string
+	keys  []string
+}
+
+// grouped sorts key: value pairs into the blocks, each with its value as
+// paint shows it. A key no block names goes into the last one.
+func grouped(groups []fieldGroup, facts []termui.Field, paint func(key, value string) string) []termui.Section {
+	sections := make([]termui.Section, len(groups))
+	for i, g := range groups {
+		sections[i].Title = g.title
+	}
+
+	for _, f := range facts {
+		at := slices.IndexFunc(groups, func(g fieldGroup) bool { return slices.Contains(g.keys, f.Key) })
+		if at < 0 {
+			at = len(groups) - 1
+		}
+
+		sections[at].Fields = append(sections[at].Fields, termui.F(f.Key, paint(f.Key, f.Value)))
+	}
+
+	return sections
+}
+
+// plainFields reads `key: value` lines back.
+func plainFields(text string) []termui.Field {
+	var out []termui.Field
+	for line := range strings.Lines(text) {
+		if key, value, ok := strings.Cut(strings.TrimRight(line, "\n"), ": "); ok {
+			out = append(out, termui.F(key, strings.TrimSpace(value)))
+		}
+	}
+
+	return out
+}
+
+// whoamiStyled is whoami on a terminal. It reads the plain lines, so the two
+// forms cannot say different things.
+func whoamiStyled(p *termui.Printer, facts string, hints []switchHint) {
+	who := ""
+	fields := slices.DeleteFunc(plainFields(facts), func(f termui.Field) bool {
+		if f.Key == "identity" {
+			who = f.Value
+			return true
+		}
+
+		return f.Key == "exchange" && f.Value == "ok" // the check mark says it
+	})
+
+	p.Success("%s", p.Strong(who))
+	p.Sections(grouped(whoamiGroups, fields, func(k, v string) string { return whoamiValue(p, k, v) })...)
+	steps := make([]termui.Step, len(hints))
+	for i, h := range hints {
+		steps[i] = termui.S(h.cmd, strings.TrimSuffix(h.label+": "+h.note, ": "))
+	}
+
+	p.Next(steps...)
+}
+
+// whoamiValue is one value for the eye: the name in bold, admin rights in
+// the warning colour, and an explanation dimmed.
+func whoamiValue(p *termui.Printer, key, value string) string {
+	switch {
+	case key == "organization" || key == "tenant":
+		return p.Strong(value)
+	case key == "admin" && value == "true":
+		return p.Warning("yes")
+	case key == "admin":
+		return "no"
+	case key == "caps":
+		return strings.ReplaceAll(value, ",", ", ")
+	}
+
+	return p.WithNote(value)
 }
 
 // writeChosenBy is the `identity chosen by:` line: the pin, flag or
@@ -152,31 +249,41 @@ func writeChosenBy(w io.Writer, c chosen) {
 // identities and profiles are, and the exact commands that switch. Every
 // command named here exists (help_test checks them against usageText).
 func writeSwitchHints(w io.Writer, env plugin.Env) {
-	p := hintPrefix(env)
 	fmt.Fprintln(w)
-	if plugin.UsesOIDC(env) {
-		hint(w, "organizations", p+" org list", "* marks the one in use")
-		hint(w, "switch org", p+" org use <slug>", "")
-		hint(w, "another account", p+" logout, then "+p+" login", "an oidc profile holds one sign-in")
-	} else {
-		hint(w, "other identities", p+" identity list", countOf(len(plugin.Identities(env.IdentityPath)), "identity", "identities", "in this profile")+"; * marks the one in use")
-		hint(w, "switch identity", p+" identity use <name>", "--session: this session only, --project: this directory, neither: the profile's default")
-	}
+	for _, h := range switchHints(env) {
+		line := fmt.Sprintf("%-18s %-34s", h.label+":", h.cmd)
+		if h.note != "" {
+			line += " (" + h.note + ")"
+		}
 
-	hint(w, "other profiles", "parley profile list", countOf(len(profile.List())+1, "profile", "profiles", "on this machine")+"; * marks the one in use")
-	hint(w, "switch profile", "parley profile use <name>", "--session, --project, neither: the machine default")
-	hint(w, "one command only", "parley --profile <name> whoami", "")
+		fmt.Fprintln(w, strings.TrimRight(line, " "))
+	}
 }
 
-// hint is one aligned line of the hint block: label, command, and what it
-// does in parentheses when that needs saying.
-func hint(w io.Writer, label, cmd, note string) {
-	line := fmt.Sprintf("%-18s %-34s", label+":", cmd)
-	if note != "" {
-		line += " (" + note + ")"
+// switchHint is one command of that block: what it is for, the command, and
+// what needs saying about it.
+type switchHint struct{ label, cmd, note string }
+
+func switchHints(env plugin.Env) []switchHint {
+	p := hintPrefix(env)
+	var hints []switchHint
+	if plugin.UsesOIDC(env) {
+		hints = []switchHint{
+			{"organizations", p + " org list", "* marks the one in use"},
+			{"switch org", p + " org use <slug>", ""},
+			{"another account", p + " logout, then " + p + " login", "an oidc profile holds one sign-in"},
+		}
+	} else {
+		hints = []switchHint{
+			{"other identities", p + " identity list", countOf(len(plugin.Identities(env.IdentityPath)), "identity", "identities", "in this profile") + "; * marks the one in use"},
+			{"switch identity", p + " identity use <name>", "--session: this session only, --project: this directory, neither: the profile's default"},
+		}
 	}
 
-	fmt.Fprintln(w, strings.TrimRight(line, " "))
+	return append(hints,
+		switchHint{"other profiles", "parley profile list", countOf(len(profile.List())+1, "profile", "profiles", "on this machine") + "; * marks the one in use"},
+		switchHint{"switch profile", "parley profile use <name>", "--session, --project, neither: the machine default"},
+		switchHint{"one command only", "parley --profile <name> whoami", ""})
 }
 
 // hintPrefix is how to run parley as this same profile: plain "parley",

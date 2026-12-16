@@ -1457,6 +1457,17 @@ func collectWaiters(ctx context.Context, env Env, mine string) ([]waitSession, e
 	for _, sid := range waiterSessions(env) {
 		senv := envForSession(env, sid)
 		prev, _ := readWaitState(waitFile(senv))
+
+		// A wait takes its lock before it records who it acts as (runWait).
+		// Until then its file is missing, or an ended wait's: it is served
+		// from the next round on, never as the poller's identity. One thing
+		// is left: an ended wait's record counts while that process still
+		// exits, or when another program has its number by now. The session
+		// is then read for one round as the identity it had before.
+		if sid != mine && (prev.PID == 0 || !processAlive(prev.PID)) {
+			continue
+		}
+
 		if prev.PID == 0 {
 			prev.PID = os.Getpid()
 			prev.StartedMs = time.Now().UnixMilli()
@@ -1588,7 +1599,7 @@ func fanoutFor(env Env, s Subscription, rows []nsRow, fold *workLog, seats []loc
 		}
 
 		mine := addressesAny(r.e, me, s.Participant, env.Session)
-		if s.Mode == "digest" && !digestKeeps(r.e, mine) && !unaddressedReply(r.e) {
+		if s.Mode == "digest" && !digestKeeps(r.e, mine) && !foldDecides(r.e) {
 			f.drops = append(f.drops, r.pos)
 			continue
 		}
@@ -1602,11 +1613,7 @@ func fanoutFor(env Env, s Subscription, rows []nsRow, fold *workLog, seats []loc
 
 	f.items, f.drops = keepReplies(f.items, f.drops, fold, s, env.Session)
 	for i := range f.items {
-		if fold != nil {
-			f.items[i].work = workMark(fold, f.items[i].e)
-		}
-
-		f.items[i].hold = holdsTurn(f.items[i].e, f.items[i].mine, fold)
+		f.items[i].judge(fold)
 	}
 
 	sort.SliceStable(f.items, func(i, j int) bool { return f.items[i].mine && !f.items[j].mine })

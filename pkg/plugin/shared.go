@@ -965,6 +965,18 @@ type pendingPost struct {
 	work string // for a work post, where its item stands now
 }
 
+// judge fills in what the conversation's fold says about the post: where
+// its work stands, and whether to hold the turn for it. A repeat of an
+// earlier post's event id is shown for what it is, and never acted on.
+func (it *pendingPost) judge(l *workLog) {
+	if first, ok := l.repeatOf(it.e, it.pos-1); ok {
+		it.work, it.hold = fmt.Sprintf(" [ignored: it repeats the event id of @%d]", first), false
+		return
+	}
+
+	it.work, it.hold = workMark(l, it.e), holdsTurn(it.e, it.mine, l)
+}
+
 // holdsTurn says whether a post should stop this session from going idle,
 // as against merely being shown to it. Every post is delivered either way;
 // this decides which ones are the reader's to act on.
@@ -975,6 +987,7 @@ type pendingPost struct {
 // nobody — holds only when it asks for something: a question or a request.
 // Talk (answer, comment, report, status, artifact) is read, not answered.
 // A question already claimed or answered is talk by the time it arrives.
+// A close that gives a request or a question back asks again (givenBack).
 //
 // A post wakes a seat only when that seat is a recipient, or the post
 // says @everyone, whoever wrote it. A post with no @ at all wakes only
@@ -992,6 +1005,10 @@ func holdsTurn(e event.Event, mine bool, l *workLog) bool {
 	}
 
 	if mine {
+		return true
+	}
+
+	if l.givenBack(e) {
 		return true
 	}
 
@@ -1175,7 +1192,7 @@ func readSubPending(ctx, markCtx context.Context, env Env, st store.Store, s Sub
 
 		pos++
 		mine := addressesAny(e, me, s.Participant, env.Session)
-		if s.Mode == "digest" && !digestKeeps(e, mine) && !unaddressedReply(e) {
+		if s.Mode == "digest" && !digestKeeps(e, mine) && !foldDecides(e) {
 			drops = append(drops, pos)
 			continue
 		}
@@ -1192,15 +1209,12 @@ func readSubPending(ctx, markCtx context.Context, env Env, st store.Store, s Sub
 	if hasWork && markCtx.Err() == nil {
 		if l, err := readWork(markCtx, env, st, s.ID); err == nil {
 			fold = l
-			for i := range items {
-				items[i].work = workMark(l, items[i].e)
-			}
 		}
 	}
 
 	items, drops = keepReplies(items, drops, fold, s, env.Session)
 	for i := range items {
-		items[i].hold = holdsTurn(items[i].e, items[i].mine, fold)
+		items[i].judge(fold)
 	}
 
 	return items, pos, drops, scanErr
@@ -1293,10 +1307,17 @@ func unaddressedReply(e event.Event) bool {
 	return e.ReplyTo != "" && len(recipients(e)) == 0 && e.Kind != event.KindPostClaim && e.Kind != event.KindPostClose
 }
 
-// needsFold says a row needs the conversation's fold: work marks, or the
-// author of the post a reply answers.
+// foldDecides says a digest cannot drop a row before it has the fold: whose
+// post an unaddressed reply answers, and whether a close gave work back.
+func foldDecides(e event.Event) bool {
+	return unaddressedReply(e) || (e.Kind == event.KindPostClose && len(recipients(e)) == 0)
+}
+
+// needsFold says a row needs the conversation's fold: work marks, the
+// author of the post a reply answers, or whether a post that names a seat,
+// and so can wake it, repeats an earlier one's event id.
 func needsFold(e event.Event) bool {
-	return folded(e.Kind) || unaddressedReply(e)
+	return folded(e.Kind) || unaddressedReply(e) || (e.IsPost() && len(recipients(e)) > 0)
 }
 
 // repliesToMine says e is an unaddressed reply to a post this reader wrote,
@@ -1315,8 +1336,8 @@ func repliesToMine(l *workLog, e event.Event, participant, session string) bool 
 }
 
 // markReplies makes an unaddressed reply to this reader's post its own,
-// and drops, for a digest, the unaddressed replies that turn out to be
-// someone else's.
+// and drops, for a digest, what foldDecides let through and the fold does
+// not keep: replies that are someone else's, closes that gave nothing back.
 func markReplies(items []pendingPost, fold *workLog, s Subscription, session string) []pendingPost {
 	out := items[:0]
 	for _, it := range items {
@@ -1324,7 +1345,7 @@ func markReplies(items []pendingPost, fold *workLog, s Subscription, session str
 			it.mine = true
 		}
 
-		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) {
+		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) && !fold.givenBack(it.e) {
 			continue
 		}
 
