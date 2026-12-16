@@ -1569,7 +1569,7 @@ func fanoutFor(env Env, s Subscription, rows []nsRow, fold *workLog, seats []loc
 		}
 
 		mine := addressesAny(r.e, me, s.Participant, env.Session)
-		if s.Mode == "digest" && !digestKeeps(r.e, mine) && !unaddressedReply(r.e) {
+		if s.Mode == "digest" && !digestKeeps(r.e, mine) && !foldDecides(r.e) {
 			f.drops = append(f.drops, r.pos)
 			continue
 		}
@@ -1583,11 +1583,7 @@ func fanoutFor(env Env, s Subscription, rows []nsRow, fold *workLog, seats []loc
 
 	f.items, f.drops = keepReplies(f.items, f.drops, fold, s, env.Session)
 	for i := range f.items {
-		if fold != nil {
-			f.items[i].work = workMark(fold, f.items[i].e)
-		}
-
-		f.items[i].hold = holdsTurn(f.items[i].e, f.items[i].mine, fold)
+		f.items[i].judge(fold)
 	}
 
 	sort.SliceStable(f.items, func(i, j int) bool { return f.items[i].mine && !f.items[j].mine })

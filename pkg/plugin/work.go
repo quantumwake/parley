@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/quantumwake/parley/pkg/conversation"
@@ -113,6 +114,9 @@ type WorkItem struct {
 	Labels    []string `json:"labels,omitempty"`
 	Decide    string   `json:"decide,omitempty"`
 	ShippedIn string   `json:"shipped_in,omitempty"`
+	// Addressed is whether the post that opened it named somebody: such work
+	// does not call everyone when it is given back.
+	Addressed bool `json:"addressed,omitempty"`
 	// HoldPt is the holder's handle, so a pass can be told apart from the
 	// holder when every seat on a machine shares one identity.
 	HoldPt string `json:"holder_participant,omitempty"`
@@ -135,7 +139,7 @@ type WorkPass struct {
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 12
+const workFoldVersion = 13
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -150,13 +154,16 @@ type workLog struct {
 	// Effects says what each work post did, for delivery marks and for
 	// refusals that name the reason.
 	Effects map[string]string `json:"effects"`
-	// Authors says who wrote each post, so a reply that names nobody can
-	// reach the author of the post it answers.
+	// Authors says who wrote each post and where its row is, so a reply that
+	// names nobody can reach the author of the post it answers, and a later
+	// row with the same event id is known for a repeat.
 	Authors map[string]postAuthor `json:"authors"`
 }
 
-// postAuthor is the session and handle a post was written under.
+// postAuthor is the session and handle a post was written under, and the
+// row it is in.
 type postAuthor struct {
+	Pos         int64  `json:"pos"`
 	Session     string `json:"sn,omitempty"`
 	Participant string `json:"p,omitempty"`
 }
@@ -261,9 +268,18 @@ func saveWorkCache(env Env, id string, l *workLog) {
 
 // apply folds one row into the log. Rows that are neither work nor a
 // question change nothing; work posts that refer to nothing record why.
+//
+// The first row with an event id is the post. The writer chooses the id, and
+// statefs stores a second row with the same one: an append that was retried,
+// or another seat that repeats it. A repeat changes nothing, or it would
+// open claimed work again under another author and another text.
 func (l *workLog) apply(e event.Event, pos int64) {
-	if e.IsPost() && (e.SessionID != "" || e.Participant != "") {
-		l.Authors[e.ID] = postAuthor{Session: e.SessionID, Participant: e.Participant}
+	if e.IsPost() && e.ID != "" {
+		if _, repeat := l.Authors[e.ID]; repeat {
+			return
+		}
+
+		l.Authors[e.ID] = postAuthor{Pos: pos, Session: e.SessionID, Participant: e.Participant}
 	}
 
 	if !folded(e.Kind) {
@@ -276,7 +292,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 		// A question is folded so it can be claimed and so an answer
 		// silences it, but it is not listed as work: Order is what
 		// `parley work` walks, and a question is talk, not a task.
-		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide")}
+		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
 		return
 	case event.KindPostAnswer:
 		// The first answer ends the question for everyone else. A later
@@ -292,7 +308,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 	objective := postObjective(e)
 	switch e.Kind {
 	case event.KindPostRequest:
-		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen}
+		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
 		l.add(item)
 		item.setStage(stage, project, pos)
 		item.setObjective(objective)
@@ -300,7 +316,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 		l.Effects[e.ID] = "opened"
 	case event.KindPostClaim:
 		if e.ParentID == "" {
-			subject := firstN(postSubject(e), maxSubject)
+			subject := strings.ToValidUTF8(firstN(postSubject(e), maxSubject), "")
 			key := subjectKey(subject)
 			if held := l.heldOn(key); held != nil {
 				// The earlier claim on a subject holds it, as the earlier
@@ -347,6 +363,41 @@ func (l *workLog) apply(e event.Event, pos int64) {
 	case event.KindPostAssessment:
 		l.pass(e, pos)
 	}
+}
+
+// repeatOf answers the row that had this post's event id first, when the
+// post in row pos is a repeat of it.
+func (l *workLog) repeatOf(e event.Event, pos int64) (first int64, ok bool) {
+	if l == nil || e.ID == "" {
+		return 0, false
+	}
+
+	a, known := l.Authors[e.ID]
+	return a.Pos, known && a.Pos < pos
+}
+
+// namesSeats says a post is for the seats it names, not for everyone.
+func namesSeats(e event.Event) bool {
+	to := recipients(e)
+	for _, r := range to {
+		if toEveryone(r) {
+			return false
+		}
+	}
+
+	return len(to) > 0
+}
+
+// givenBack says a close opened a request or a question again, nobody has
+// taken it since, and it was open to everyone: it asks again, as the post
+// that opened it did. Unprompted work asked nobody, so it does not.
+func (l *workLog) givenBack(e event.Event) bool {
+	if l == nil || e.Kind != event.KindPostClose || !strings.HasPrefix(l.Effects[e.ID], "reopened: ") {
+		return false
+	}
+
+	item := l.closedItem(e)
+	return item != nil && item.Kind != event.KindPostClaim && item.State == WorkOpen && !item.Addressed
 }
 
 // pass records an assessment that replies to the work's holding claim,
@@ -838,14 +889,24 @@ func postText(e event.Event) (text, outcome string) {
 }
 
 // postStage is the stage a request, a claim or a move names, if any, and
-// the project whose stage it is.
+// the project whose stage it is. The client refuses a value that is not a
+// key or an id (checkWork), but a row written another way can hold any text,
+// and this text is shown to agents: such a row names no stage here.
 func postStage(e event.Event) (stage, project string) {
 	var m map[string]any
 	_ = json.Unmarshal(e.Content, &m)
 	stage, _ = m["stage"].(string)
 	project, _ = m["project"].(string)
-	return strings.TrimSpace(stage), strings.TrimSpace(project)
+	stage, project = strings.TrimSpace(stage), strings.TrimSpace(project)
+	if !validStage(stage) || (project != "" && !projectID.MatchString(project)) {
+		return "", ""
+	}
+
+	return stage, project
 }
+
+// validStage says s can be a stage's key.
+func validStage(s string) bool { return len(s) <= maxStage && stageKey.MatchString(s) }
 
 // projectID is the shape of a statefs.ai project id.
 var projectID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
@@ -859,12 +920,21 @@ const maxStage = 40
 // flags it; parley only refuses what cannot be a key at all.
 var stageKey = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// postSubject is the subject an unprompted claim names, if it named one.
+// postSubject is the subject an unprompted claim names, if it named one, on
+// one plain line: a character that ends a line, controls a terminal or is not
+// visible becomes a space.
 func postSubject(e event.Event) string {
 	var m map[string]any
 	_ = json.Unmarshal(e.Content, &m)
 	subject, _ := m["subject"].(string)
-	return strings.TrimSpace(subject)
+	subject = strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+
+		return r
+	}, subject)
+	return strings.Join(strings.Fields(subject), " ")
 }
 
 // checkWork refuses a work post that would not mean what its author thinks.

@@ -87,6 +87,12 @@ points to `parley post` or the post tool.
 
 ### State
 
+**The first row with an event id is the post.** The writer chooses the id,
+and statefs stores a second row with the same one: an append that was
+retried, or another seat that repeats it. The fold ignores a repeat, so it
+cannot open claimed work again or change whose request it is. Delivery shows
+it as `[ignored: it repeats the event id of @N]`, and it wakes nobody.
+
 State is a fold over the conversation's rows. Rows never change, so the
 fold is cached per conversation under the data directory and continued
 from where it stopped. It is a derivation, not a record. On the delivery
@@ -105,7 +111,12 @@ held up.
   - `[work: closed, resolved]`
   - `[claim lost: … claimed it first at @N]` (or `… claimed the same subject first at @N`)
   - `[close ignored: only … can close their claim]`
-- **Digest followers still receive requests.**
+- **Digest followers still receive requests**, and the close that gives one
+  back.
+- **Work that is given back asks again.** A claim on a request or a question
+  that is closed as `handed_over` or `dropped` wakes the sessions that a new
+  one wakes, unless somebody has claimed it since. Work that named its seats,
+  and work nobody requested, wakes nobody when it is given back.
 - **`parley work [name…] [--all]` and the MCP `list_work`** list open work first,
   then work in progress with its holder, marked `(mine)` by session or
   `(my identity)` when only the identity matches. They fail rather than
