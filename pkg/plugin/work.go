@@ -784,7 +784,7 @@ func subjectKey(subject string) string {
 // holderLabel names a holder. speakerOf already includes #session, so we
 // do not append it again.
 func holderLabel(item *WorkItem) string {
-	return item.Holder
+	return workField(item.Holder, 0)
 }
 
 func sessionTag(session string) string {
@@ -792,7 +792,7 @@ func sessionTag(session string) string {
 		return ""
 	}
 
-	return " (session " + firstN(session, 8) + ")"
+	return " (session " + firstN(workField(session, 0), 8) + ")"
 }
 
 func firstN(s string, n int) string {
@@ -999,13 +999,13 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 		case WorkClosed:
 			if item.Kind == event.KindPostQuestion {
 				if item.Outcome == "answered" {
-					return fmt.Errorf("%s already answered that question: reply with a comment if there is more to say", item.Holder)
+					return fmt.Errorf("%s already answered that question: reply with a comment if there is more to say", holderLabel(item))
 				}
 
-				return fmt.Errorf("%s took that question and closed it (%s): post it again if it still needs an answer", item.Holder, item.Outcome)
+				return fmt.Errorf("%s took that question and closed it (%s): post it again if it still needs an answer", holderLabel(item), workField(item.Outcome, maxFieldRunes))
 			}
 
-			return fmt.Errorf("that work is closed (%s): post a new request if there is more to do", item.Outcome)
+			return fmt.Errorf("that work is closed (%s): post a new request if there is more to do", workField(item.Outcome, maxFieldRunes))
 		}
 	case event.KindPostMove:
 		if replyTo == "" {
@@ -1018,7 +1018,7 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 				why = "that claim never held the work (" + strings.TrimPrefix(e, "lost: ") + "), so there is nothing to move"
 			}
 
-			return errors.New(why)
+			return errors.New(plainLine(why))
 		}
 
 		if item := l.Items[l.Claims[replyTo]]; item != nil {
@@ -1041,7 +1041,7 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 				why = "that claim never held the work (" + strings.TrimPrefix(e, "lost: ") + "), so there is nothing to close"
 			}
 
-			return errors.New(why)
+			return errors.New(plainLine(why))
 		}
 	}
 
@@ -1170,7 +1170,7 @@ func claimOutcome(l *workLog, claimID string) string {
 			note += ". If the work differs, reply with a comment to say how; if it is the same, coordinate with the holder"
 		}
 
-		return note
+		return plainLine(note)
 	}
 
 	return ""
@@ -1224,7 +1224,7 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 	for _, s := range subs {
 		l, err := foldWork(ctx, env, st, s.ID, s.Shown())
 		if err != nil {
-			fmt.Fprintf(w, "[%s] cannot read: %v\n", s.Shown(), err)
+			fmt.Fprintf(w, "[%s] cannot read: %s\n", s.Shown(), plainLine(err.Error()))
 			failed++
 			continue
 		}
@@ -1247,7 +1247,7 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 		for _, item := range items {
 			if staged && item.Stage != group {
 				group = item.Stage
-				label := item.Stage
+				label := workField(item.Stage, maxFieldRunes)
 				if label == "" {
 					label = "no stage (the project's first)"
 				}
@@ -1260,7 +1260,7 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 			}
 
 			fmt.Fprintf(w, "[%s] @%d %s · %s · by %s%s · %s%s\n    %s\n", s.Shown(), item.Pos, strings.TrimPrefix(string(item.Kind), "post."),
-				age(time.UnixMilli(item.AtMs)), item.By, whose(env, item.ByID, item.BySn), describeItem(env, item), flag, firstLine(item.Text, 140))
+				age(time.UnixMilli(item.AtMs)), workField(item.By, 0), whose(env, item.ByID, item.BySn), describeItem(env, item), flag, workText(item.Text))
 			shown++
 		}
 	}
@@ -1292,19 +1292,53 @@ func byStage(items []*WorkItem) []*WorkItem {
 	return items
 }
 
+// workField makes a value that a client chose (a handle, an outcome, a label)
+// safe for the line of a work item: plainLine's rules, at most max characters
+// (0: no cap), and no " · ", which separates the parts of that line. The fold
+// keeps values as they were written, so each print site cleans them, also the
+// values of a fold that an earlier parley saved.
+func workField(s string, max int) string {
+	return cleanMax(strings.ReplaceAll(s, "·", "-"), max)
+}
+
+// workText is the first line of a work post's text, for the list. It stands
+// on a line of its own, so brackets stay (Markdown), but no text in it reads
+// as one of parley's marks, and no control or invisible character is left.
+func workText(s string) string {
+	line := firstLine(lineBreaks.Replace(s), 140)
+	line = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+
+		return r
+	}, line)
+	return neutralizeMarks(line)
+}
+
 func describeItem(env Env, item *WorkItem) string {
 	at := ""
 	if item.Stage != "" {
-		at = " · stage " + item.Stage
+		at = " · stage " + workField(item.Stage, maxFieldRunes)
 	}
 	if item.ShippedIn != "" {
-		at += " · shipped in " + item.ShippedIn
+		at += " · shipped in " + workField(item.ShippedIn, maxShippedIn)
 	}
 	if item.Decide != "" && item.State != WorkClosed {
-		at += " · decide: " + item.Decide
+		at += " · decide: " + workField(item.Decide, maxDecide)
 	}
-	for _, l := range item.Labels {
-		at += " · " + l
+	for i, l := range item.Labels {
+		// A post made by parley has at most maxLabels; another client's can
+		// have any number.
+		if i == maxLabels {
+			at += fmt.Sprintf(" · %d more labels", len(item.Labels)-i)
+			break
+		}
+
+		at += " · " + workField(l, 2*maxLabelVal)
 	}
 
 	return describeState(env, item) + at
@@ -1327,7 +1361,7 @@ func describeState(env Env, item *WorkItem) string {
 	switch item.State {
 	case WorkOpen:
 		if item.Outcome != "" {
-			return "open again (" + item.Outcome + ")"
+			return "open again (" + workField(item.Outcome, maxFieldRunes) + ")"
 		}
 
 		return "open"
@@ -1338,7 +1372,7 @@ func describeState(env Env, item *WorkItem) string {
 
 		return fmt.Sprintf("claimed by %s @%d%s", holderLabel(item), item.ClaimAt, whose(env, item.HoldID, item.HoldSn))
 	default:
-		return "closed, " + item.Outcome
+		return "closed, " + workField(item.Outcome, maxFieldRunes)
 	}
 }
 
