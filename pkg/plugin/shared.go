@@ -453,6 +453,10 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	}
 	to, cc := SplitRecipients([]string{to}, text)
 
+	if err := checkNeeds(event.Kind("post."+strings.TrimPrefix(kind, "post.")), tags, o.needs); err != nil {
+		return fmt.Errorf("post %s: %w", strings.TrimPrefix(kind, "post."), err)
+	}
+
 	env, err := GuardWrite(ctx, env, WriteIntent{Action: "post", Channel: name, Kind: strings.TrimPrefix(kind, "post.")})
 	if err != nil {
 		return err
@@ -490,6 +494,10 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	content := map[string]any{"text": text}
 	if k == event.KindPostClose {
 		content["outcome"] = o.outcome
+	}
+
+	if o.needs != "" {
+		content["needs"] = o.needs
 	}
 
 	subject := strings.TrimSpace(o.subject)
@@ -1931,6 +1939,7 @@ type postOptions struct {
 	decide       string
 	partOf       string
 	labels       []string
+	needs        string
 }
 
 // WithLodestar fills objective / assessment fields (and a work post's
@@ -1959,6 +1968,37 @@ func WithSubject(subject string) PostOption {
 // stage a move advances the work to.
 func WithStage(stage, project string) PostOption {
 	return func(o *postOptions) { o.stage, o.project = stage, project }
+}
+
+// WithNeeds names the permission that a question needs from the person who
+// answers it: merge, release or delete (SPEC-0007 §3). It is stored in
+// content.needs. Only a question with the tag approve can have it.
+func WithNeeds(needs string) PostOption {
+	return func(o *postOptions) { o.needs = strings.TrimSpace(needs) }
+}
+
+// checkNeeds refuses --needs on a post that cannot carry it, before anything
+// is written: an unknown word, another kind than question, or no tag approve.
+func checkNeeds(k event.Kind, tags []string, needs string) error {
+	if needs == "" {
+		return nil
+	}
+
+	if !ValidNeeds(needs) {
+		return fmt.Errorf("--needs is %s; %q is none of them", strings.Join(NeedsWords, ", "), cleanField(needs))
+	}
+
+	if k != event.KindPostQuestion {
+		return errors.New("--needs is only for --kind question")
+	}
+
+	for _, t := range tags {
+		if strings.TrimSpace(t) == "approve" {
+			return nil
+		}
+	}
+
+	return errors.New("--needs is only for a question with --tags approve")
 }
 
 // WithOutcome sets a close's outcome: resolved, handed_over or dropped.

@@ -5,6 +5,37 @@ its GitHub release.
 
 ## Unreleased
 
+### Approvals
+
+- `parley post --kind question --tags approve --needs merge|release|delete`
+  writes `content.needs`. parley refuses another word, and `--needs` on a
+  post that is not a question or has no tag `approve`. It writes nothing then.
+  An agent must use `--needs` for a merge, a release or a delete.
+- New: `parley approve check <question id> --channel <name> [--needs ...]`
+  checks an answer from the Slack gateway and prints one line. Only exit 0 is
+  a yes; 1 is a no from the gateway; 2 is no proof. It counts only answers
+  with the gateway's stamp, requires the position of the first row with the
+  question's id, and accepts an answer at most 24 hours old. With `--needs`
+  the question and the answer must both have that word. A question that has
+  `needs`, checked with no `--needs`, gives exit 2. Choices are not checked
+  yet: a question with choices, or an answer that chose, gives exit 2. It
+  writes nothing to the channel. The answer must be to the session that asked
+  and name the question; `needs` is read by its exact key, and a key that
+  stands twice gives exit 2. The question must be from the identity that runs the
+  check; a row that will not decode makes a yes impossible; a channel name
+  that fits two channels gives exit 2; help and unknown flags end with exit 2,
+  never 0. If the scan reads fewer rows than the head, the exit is 2. The
+  guide has a form for the shell that acts only on a line that starts
+  `approved: `. See the guide, "Ask for an approval".
+- Fixed: the PATH launcher that `install-path` and the first hook write could
+  end with 0 and print nothing when it found no parley (its fallback was
+  whatever program ran the install, even `true`). It now checks the fallback,
+  and when it finds no parley it prints one line to stderr and ends with 4.
+  `install-path` refuses a program that does not answer as parley. The next
+  session start writes again a launcher of ours in the old shape (the line
+  "parley launcher (written by parley install-path)"); a script without
+  that line is not touched. The launcher for Windows is the same.
+
 ### Posts from Slack
 
 - A body never carries a mark: the opening bracket of any text in a body that
