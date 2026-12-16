@@ -339,9 +339,18 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	out := Output{}
 	author := authorOf(env)
+	// A session records into one profile: this one, from its first hook
+	// here on (recordmove.go). When that cannot be arranged, it records
+	// nothing.
+	var move recordMove
+	var moveErr error
+	if in.SessionID != "" {
+		move, moveErr = takeRecording(env, time.Now)
+	}
+
 	// A session whose recording is switched off spools nothing and starts
 	// no daemon (recording.go); everything else a hook does goes on.
-	recording := in.SessionID == "" || readRecording(recordingPath(env)).Recording()
+	recording := in.SessionID == "" || (moveErr == nil && readRecording(recordingPath(env)).Recording())
 	// The row is spooled before the daemon check below: a daemon that is
 	// handing off looks for exactly this row after releasing its lock.
 	if e, ok := capture.FromHook(in, author, time.Now()); ok && recording {
@@ -350,6 +359,12 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		}
 
 		sp := spool.Session{Dir: SpoolDir(env), ID: in.SessionID}
+		if move.First {
+			if err := sp.Append(movedRow(author, e.Source, in.SessionID, time.Now()), false); err != nil {
+				logLine(env, "spool", err.Error())
+			}
+		}
+
 		if err := sp.Append(e, in.HookEventName == "SessionEnd"); err != nil {
 			logLine(env, "spool", err.Error())
 		}
@@ -424,13 +439,19 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		endRewakeWaiter(env, started)
 	}
 
-	if capturing && in.SessionID != "" && wantDaemon(tailTranscript, in.HookEventName) {
+	// A daemon stops when its session leaves the profile, so a session that
+	// comes back in the middle of a turn needs one before its next prompt.
+	if capturing && in.SessionID != "" && (move.Moved || wantDaemon(tailTranscript, in.HookEventName)) {
 		if err := ensureDaemon(env, in); err != nil {
 			logLine(env, "daemon", err.Error())
 			if in.HookEventName == "SessionStart" {
 				out.AdditionalContext += " (capture daemon failed to start: " + err.Error() + ")"
 			}
 		}
+	}
+
+	if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
+		out.AdditionalContext += recordMoveNotice(env, moveErr)
 	}
 
 	hookPresence(env, hookStateFor(in.HookEventName, out.Decision == "block"), in.CWD, time.Now())

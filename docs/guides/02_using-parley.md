@@ -536,6 +536,15 @@ only in some projects, run `parley scope off`. Then run `parley enable
 --project` in each project. Where parley is off, the hooks do nothing. See
 [Where parley is on](03_where-parley-is-on.md).
 
+A session records into one profile at a time. When it starts to act for
+another profile, the new recording starts at that moment. The first row of
+the new log says this. The earlier part stays in the first profile, and the
+first profile records nothing more until the session comes back to it.
+`parley record off` and `parley record on` stay in effect after the change.
+If parley cannot write the change, it records nothing for the session and
+tells the agent. If the computer stops in the middle of the change, what the
+session does until its next hook is not recorded in any profile.
+
 Each session runs one capture daemon. When an upgrade replaces the binary,
 the daemon restarts on the new binary within about 30 seconds. So upgrades
 reach running sessions without a restart.
