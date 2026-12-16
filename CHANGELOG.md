@@ -27,6 +27,14 @@ its GitHub release.
   screened too. Before, its tags were not recognized, and it was shown
   without the "not screened" mark.
 
+### Output
+
+- On a terminal, `parley whoami`, `status`, `list` and `subscriptions` now
+  use color, bold names, titled blocks and tables. On a pipe they print the
+  same text as before.
+- Labels and table headers have a color. They were faint before, and hard
+  to read. This applies to every command that prints tables.
+
 ### Recording
 
 - A session that changes its profile records into one profile at a time.
