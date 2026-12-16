@@ -1438,6 +1438,17 @@ func collectWaiters(ctx context.Context, env Env, mine string) ([]waitSession, e
 	for _, sid := range waiterSessions(env) {
 		senv := envForSession(env, sid)
 		prev, _ := readWaitState(waitFile(senv))
+
+		// A wait takes its lock before it records who it acts as (runWait).
+		// Until then its file is missing, or an ended wait's: it is served
+		// from the next round on, never as the poller's identity. One thing
+		// is left: an ended wait's record counts while that process still
+		// exits, or when another program has its number by now. The session
+		// is then read for one round as the identity it had before.
+		if sid != mine && (prev.PID == 0 || !processAlive(prev.PID)) {
+			continue
+		}
+
 		if prev.PID == 0 {
 			prev.PID = os.Getpid()
 			prev.StartedMs = time.Now().UnixMilli()

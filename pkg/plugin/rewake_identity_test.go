@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -242,5 +243,104 @@ func TestABackgroundWaitIsReadAsItsOwnIdentity(t *testing.T) {
 
 	if x.read(ychan) != 0 {
 		t.Fatal("ychan was read with the listener's identity")
+	}
+}
+
+// A wait takes its lock before it records who it acts as. While that record
+// is missing, or is an ended wait's, the listener leaves the wait out: it
+// must not read the conversations as itself. The lock is held here for a
+// second and a half, so this fails each time without the rule.
+func TestAWaitWithNoIdentityYetIsLeftOut(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("an ended wait's record %v", ended), func(t *testing.T) {
+			a, machine, person := rewakeSetup(t)
+			ydir := t.TempDir()
+			yid, _ := identityfile.Generate("yuser")
+			if err := identityfile.Write(filepath.Join(ydir, "identity"), yid); err != nil {
+				t.Fatal(err)
+			}
+
+			b := a
+			b.Session = "bbbbbbbb-2222"
+			b.IdentityPath = filepath.Join(ydir, "identity")
+			var out bytes.Buffer
+			ctx := context.Background()
+			if err := CreateShared(ctx, person, "ychan", "", nil, &out); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, e := range []Env{b, person} {
+				if err := Join(ctx, e, "ychan", "full", "all", "", &out); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			shared, err := StoreFromEnv(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ychan := subID(t, b, "ychan")
+			x := &identityStore{Store: shared, who: "agent", refuse: map[string]bool{ychan: true}, reads: map[string]int{}}
+			y := &identityStore{Store: shared, who: "yuser", refuse: map[string]bool{}, reads: map[string]int{}}
+			waitStore = func(e Env) (store.Store, error) {
+				if e.IdentityPath == b.IdentityPath {
+					return y, nil
+				}
+
+				return x, nil
+			}
+
+			if ended {
+				if err := writeJSONFile(waitFile(b), WaitState{PID: deadPID(t), StartedMs: 1, Identity: waiterIdentityOf(a)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := os.MkdirAll(waitDir(b), 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			lock, err := tryLock(filepath.Join(waitDir(b), "wait.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := Arm(a); err != nil {
+				t.Fatal(err)
+			}
+
+			goListen(t, machine)
+			goRewake(t, a, "Stop")
+			waitUntil(t, func() bool { return hookWaiting(a) && waitHeld(identityWaitDir(a)) }, "the listener holds the poller lock")
+			if err := Post(ctx, person, "ychan", "question", "for y's wait", "", "", nil, &out); err != nil {
+				t.Fatal(err)
+			}
+
+			time.Sleep(1500 * time.Millisecond)
+			if n := x.read(ychan); n != 0 {
+				t.Fatalf("the listener read ychan %d times as itself", n)
+			}
+
+			if why, err := os.ReadFile(failFile(b)); err == nil {
+				t.Fatalf("the wait was told that it failed: %s", why)
+			}
+
+			// The wait records its identity: the next round serves it.
+			lock.Close()
+			var got lockedBuffer
+			select {
+			case err := <-goWait(t, b, time.Minute, &got):
+				if err != nil || !strings.Contains(got.String(), "for y's wait") {
+					t.Fatalf("the wait is served as y: %v %q", err, got.String())
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the wait was not served")
+			}
+
+			if x.read(ychan) != 0 {
+				t.Fatal("ychan was read with the listener's identity")
+			}
+		})
 	}
 }
