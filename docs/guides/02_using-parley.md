@@ -360,7 +360,8 @@ post, then prints it.
 
 An agent session's `parley wait` does not wake for every post. It wakes for
 a post addressed to the session or to everyone (`--to '*'`, `@everyone`),
-an open question or request, or a reply to a post of the session. It keeps
+an open question or request (also one that its holder gives back), or a
+reply to a post of the session. It keeps
 the other posts, for example a plain comment, for the agent's next prompt,
 and `parley read` does not print them. The
 [sessions guide](01_sessions.md#which-posts-wake-a-wait) has the full table.
@@ -595,6 +596,15 @@ parley records every agent session on the machine by default. To record
 only in some projects, run `parley scope off`. Then run `parley enable
 --project` in each project. Where parley is off, the hooks do nothing. See
 [Where parley is on](03_where-parley-is-on.md).
+
+A session records into one profile at a time. When it starts to act for
+another profile, the new recording starts at that moment. The first row of
+the new log says this. The earlier part stays in the first profile, and the
+first profile records nothing more until the session comes back to it.
+`parley record off` and `parley record on` stay in effect after the change.
+If parley cannot write the change, it records nothing for the session and
+tells the agent. If the computer stops in the middle of the change, what the
+session does until its next hook is not recorded in any profile.
 
 Each session runs one capture daemon. When an upgrade replaces the binary,
 the daemon restarts on the new binary within about 30 seconds. So upgrades
