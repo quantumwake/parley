@@ -120,7 +120,7 @@ func snippet(e event.Event) string {
 	_ = json.Unmarshal(e.Content, &m)
 	for _, k := range []string{"text", "reason", "cwd"} {
 		if v, ok := m[k].(string); ok && v != "" {
-			v = strings.ReplaceAll(v, "\n", " ")
+			v = neutralizeMarks(strings.ReplaceAll(v, "\n", " "))
 			if len(v) > 70 {
 				v = v[:70] + "..."
 			}

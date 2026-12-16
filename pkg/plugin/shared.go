@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
@@ -62,10 +61,10 @@ type Subscription struct {
 // by, which differs from Name once the conversation is renamed.
 func (s Subscription) Shown() string {
 	if s.Label != "" {
-		return s.Label
+		return shownChannel(s.Label)
 	}
 
-	return s.Name
+	return shownChannel(s.Name)
 }
 
 // MaxSubscriptions is the per-agent cap (plan 3.9).
@@ -278,7 +277,7 @@ func ListSharedRows(ctx context.Context, env Env, tag, q string) ([]SharedRow, e
 			sub = s.Mode
 		}
 
-		rows = append(rows, SharedRow{Name: m.DisplayName, ID: m.ID, Access: access, Subscribed: sub, Description: str(m.Scope["description"]), Tags: fmt.Sprint(m.Scope["tags"])})
+		rows = append(rows, SharedRow{Name: plainLine(m.DisplayName), ID: m.ID, Access: access, Subscribed: sub, Description: plainLine(str(m.Scope["description"])), Tags: plainLine(fmt.Sprint(m.Scope["tags"]))})
 	}
 
 	classifyOwned(ctx, st, me, legacy)
@@ -293,7 +292,7 @@ func ListShared(ctx context.Context, env Env, tag, q string, w io.Writer) error 
 
 	fmt.Fprintf(w, "%-28s %-10s %-10s  %s\n", "name", "access", "subscribed", "description [tags]")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%-28s %-10s %-10s  %s %s\n", r.Name, r.Access, r.Subscribed, r.Description, r.Tags)
+		fmt.Fprintf(w, "%-28s %-10s %-10s  %s %s\n", plainLine(r.Name), r.Access, r.Subscribed, plainLine(r.Description), plainLine(r.Tags))
 	}
 	return nil
 }
@@ -576,7 +575,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 
 	fmt.Fprintf(w, "posted %s to %s at position %d (event %s)\n", k, name, pos, e.ID)
 	if len(routed) > 0 {
-		fmt.Fprintf(w, "routed to stage %s: %s\n", stage, strings.Join(routed, ", "))
+		fmt.Fprintf(w, "routed to stage %s: %s\n", stage, plainLine(strings.Join(routed, ", ")))
 	}
 
 	// Two claims can pass the check at once, and a claim on a subject is
@@ -888,8 +887,10 @@ func finishRead(w io.Writer, n int, last int64) {
 func printRows(env Env, w io.Writer, name string, rows []nsRow) (int, error) {
 	var shown []string
 	defer func() { unspool(env, shown) }()
+	judge := newPostJudge(env)
+	auth, now := newMarkAuth(env), judgeNow()
 	for i, r := range rows {
-		if _, err := fmt.Fprintln(w, formatPost(r.e, name, r.pos-1, 0)); err != nil {
+		if _, err := fmt.Fprintln(w, auth.checkMarks(renderPostLine(postLine{Form: formBare, Channel: name, Judge: judge, Event: r.e, Pos: r.pos}), now)); err != nil {
 			return i, err
 		}
 
@@ -926,7 +927,7 @@ func keepUnwritten(env Env, name, held, prefix string, take []pendingPost, writt
 	switch {
 	case len(rest) > InjectMaxMessages:
 		at := rest[0].pos - 1
-		line := fmt.Sprintf("[%s] parley read was cut at @%d: `parley read %s --from %d --peek` shows the %d posts from there", rest[0].sub.Shown(), at, name, at, len(rest))
+		line := fmt.Sprintf("[%s] parley read was cut at @%d: `parley read %s --from %d --peek` shows the %d posts from there", rest[0].sub.Shown(), at, cleanField(name), at, len(rest))
 		body = heldBody(env, []string{"- " + line}, line+"\n")
 	case printsLikeTerminal(env):
 		body = []byte(formatWake(env, rest))
@@ -1450,6 +1451,8 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 	// wait's delivery and the kept spool, or the spool and a fresh read.
 	lines := make([]string, 0, len(kept)+len(items))
 	shown := make(map[string]bool, len(kept)+len(items))
+	now := judgeNow()
+	auth := newMarkAuth(env)
 	add := func(l string) {
 		if k := lineKey(l, ""); !shown[k] {
 			shown[k] = true
@@ -1461,8 +1464,9 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 		add(l)
 	}
 
+	judge := newPostJudge(env)
 	for _, it := range items {
-		add(fmt.Sprintf("- [%s]%s %s", it.sub.Shown(), it.work, formatPost(it.e, it.sub.Shown(), it.pos-1, InjectMaxPostBytes)))
+		add(renderPostLine(postLine{Form: formList, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos, Limit: InjectMaxPostBytes}))
 	}
 
 	var b strings.Builder
@@ -1476,7 +1480,9 @@ func injectBody(ctx context.Context, env Env) (turn, string) {
 			break
 		}
 
-		b.WriteString(line + "\n")
+		// The line is judged again here, at the last moment: what is kept for
+		// later (turn.lines) stays in its stored form.
+		b.WriteString(auth.checkMarks(line, now) + "\n")
 		n++
 		bytes += len(line)
 	}
@@ -1549,47 +1555,6 @@ func digestKeeps(e event.Event, mine bool) bool {
 
 func isDigest(e event.Event) bool {
 	return e.Kind == event.KindPostReport || e.Kind == event.KindPostStatus || e.Kind == event.KindPostRequest || e.Kind == event.KindMetaSummary || e.Indexable
-}
-
-// formatPost renders one post for a reader that is a program (parley read,
-// the injected digest). The header is one line; the body follows in full,
-// indented, with its newlines kept: an agent that gets a cut-off function
-// cannot review it. limit > 0 caps the body and says how to fetch the rest.
-func formatPost(e event.Event, name string, pos int64, limit int) string {
-	var m map[string]any
-	_ = json.Unmarshal(e.Content, &m)
-	text, _ := m["text"].(string)
-	text = strings.TrimRight(text, "\n")
-
-	who := speakerOf(e)
-	if via := viaText(e.Via); via != "" {
-		who += " (" + via + ")"
-	}
-
-	extra := ""
-	if e.To != "" && e.To != "*" {
-		extra += " to:" + e.To
-	}
-
-	if e.ReplyTo != "" {
-		extra += " reply-to:" + e.ReplyTo
-	}
-
-	if limit > 0 && len(text) > limit {
-		cut := limit
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-
-		text = text[:cut] + fmt.Sprintf("\n[... %d more bytes: `parley read %s --from %d --peek`]", len(text)-cut, name, pos)
-	}
-
-	head := fmt.Sprintf("%s %s%s (%s) @%d", e.Kind, who, extra, e.ID, pos)
-	if !strings.Contains(text, "\n") && len(text) <= 120 {
-		return head + ": " + text
-	}
-
-	return head + ":\n" + indent(text, "    ")
 }
 
 func indent(text, prefix string) string {
@@ -1887,16 +1852,17 @@ func stripSpans(s string) string {
 // qualified by the identity and the session, since handles are
 // self-declared and sessions share an identity.
 func speakerOf(e event.Event) string {
-	who := e.Identity
+	who := cleanField(e.Identity)
 	if who != "" && e.SessionID != "" {
-		who += "#" + shortSession(e.SessionID)
+		who += "#" + shortSession(cleanField(e.SessionID))
 	}
 
+	participant := cleanField(e.Participant)
 	switch {
-	case e.Participant != "" && who != "":
-		return e.Participant + " (" + who + ")"
-	case e.Participant != "":
-		return e.Participant
+	case participant != "" && who != "":
+		return participant + " (" + who + ")"
+	case participant != "":
+		return participant
 	case who != "":
 		return who
 	default:

@@ -140,7 +140,7 @@ func ShowSubscriptions(ctx context.Context, env Env, w io.Writer) error {
 			unread = fmt.Sprintf("  %d unread", s.Unread)
 		}
 
-		fmt.Fprintf(w, "%-28s %-6s%s  cursor=%d%s  %s\n", s.Shown(), s.Mode, who, s.Cursor, unread, s.ID)
+		fmt.Fprintf(w, "%-28s %-6s%s  cursor=%d%s  %s\n", s.Shown(), s.Mode, plainLine(who), s.Cursor, unread, s.ID)
 	}
 
 	return nil

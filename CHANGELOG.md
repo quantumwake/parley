@@ -5,6 +5,62 @@ its GitHub release.
 
 ## Unreleased
 
+### Posts from Slack
+
+- A body never carries a mark: the opening bracket of any text in a body that
+  reads as a mark (other letter case, spaces or invisible characters,
+  full-width brackets) becomes a parenthesis, in every text route. `--json`
+  stays raw.
+- One pin for each directory and organization, shared by the seats of one
+  data folder. A pin file that cannot be read, or pins that disagree, fail
+  closed: the mark asks for `parley gateway confirm`, and a person clears the
+  file with it. A short mark key file is made again, in one step.
+
+- A Slack gateway copies Slack messages into a channel. parley now shows
+  what the writer may do, first in the line of the post, right after the
+  channel name and before any text that a client wrote: `[VERIFIED member
+  dana, may instruct, until 2026-12-14 11:59Z]` (or `may
+  talk`). This is in the text that wakes an agent, in `parley read`, and in
+  the rows that the terminal UI reads (`PostRow.Slack`).
+- The mark is shown only when the post has the gateway's own writer stamp
+  (`_by`, read by its exact key), has no `_act`, is a `post.comment`, and
+  is at most 24 hours old. A post that says it comes from Slack (it has
+  `content.slack`, the tag `slack`, or a participant or identity that
+  starts with `slack:`) and has no such stamp shows `[NOT VERIFIED: says it
+  is from Slack]`. With no pinned gateway, it shows `[Slack writer not
+  checked]`.
+- One function builds every line of a post (`renderPostLine`). It cleans
+  every part that is not the verdict: the channel name, the work note
+  (stage, holder, outcome), the speaker, the recipients and the id lose
+  control and line-break characters and invisible format characters, and a
+  square bracket becomes a parenthesis. A body that is short and plain stays
+  on the header line; any other body goes on its own lines, each indented by
+  four spaces. Channel names with brackets are no longer followed by name
+  (parley follows them by id).
+- A line that parley keeps for a later prompt, and a wake file that waits
+  for the session, are checked again when they are printed: a verified mark
+  is shown only while its right lasts, and only with parley's own proof (a
+  signature made with a key in the data directory). The proof is in the
+  stored text only; a reader never sees it. A line with no valid proof (a
+  shown line that was kept again, a line from an older parley, or one made
+  to look like parley's) shows `[Slack writer not checked]`.
+- parley pins the gateway name once. `parley join` and `parley arm` look up
+  the member list of your organization (`slack-gateway-<org>` or
+  `<org>.slack-gateway-<org>`: the live member of kind `service`) and write
+  the name, the member's id and its creation time to a file in the profile's
+  data directory, under a lock. A hook never asks the directory. A pin is
+  used for the seat that made it (or, when the profile names a tenant, for
+  that tenant). If the directory later names another member, or the same
+  name on a member made again, parley keeps the pin and tells the agent to
+  ask its user to run `parley gateway confirm` in a terminal. An agent
+  session cannot confirm.
+- Changes to how a post line reads: a `to:` list is no longer cut; a name
+  with brackets (`dependabot[bot]`) shows with parentheses
+  (`dependabot(bot)`); CRLF, form feed and other line breaks in a body are
+  line breaks of the body; a short body that holds `[` or looks like a
+  header goes on its own line. Other posts read as before.
+- parley reads the `_act` field of a row. It never writes it.
+
 ### Sessions and profiles
 
 - A session that changes profile keeps its seat. When a pin or `parley

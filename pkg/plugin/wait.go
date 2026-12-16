@@ -566,7 +566,10 @@ func takeWake(env Env) ([]string, []byte) {
 		taken, buf = append(taken, t...), append(buf, b...)
 	}
 
-	return taken, buf
+	// Wake files hold finished lines, sometimes for days. Every route that
+	// prints them comes here, so the age of a mark is judged when it is
+	// printed, not when it was made (verified.go, checkMarks).
+	return taken, []byte(newMarkAuth(env).checkMarks(string(buf), judgeNow()))
 }
 
 // takeWakeIn is takeWake for one seat's directory.
@@ -906,17 +909,33 @@ func printWake(ctx context.Context, env Env, w io.Writer, wake []pendingPost) er
 // printScreened is printWake with the screen's flags already known, so a
 // wake written under the handled lock runs no screen there.
 func printScreened(env Env, w io.Writer, wake []pendingPost, flags []string) error {
+	return printScreenedAs(env, w, wake, flags, false)
+}
+
+// printScreenedAs is printScreened for text that is shown at once (stored
+// false: the proof of a mark is taken out) or kept as finished lines in a
+// wake file (stored true: the proof stays, and takeWake takes it out when
+// the file is printed).
+func printScreenedAs(env Env, w io.Writer, wake []pendingPost, flags []string, stored bool) error {
 	var first error
 	note := func(_ int, err error) {
 		if err != nil && first == nil {
 			first = err
 		}
 	}
+	judge := newPostJudge(env)
+	auth, now := newMarkAuth(env), judgeNow()
 	for i, it := range wake {
 		if flags[i] != "" {
 			note(fmt.Fprintln(w, flags[i]))
 		}
-		note(fmt.Fprintf(w, "[%s]%s %s\n", it.sub.Shown(), it.work, formatPost(it.e, it.sub.Shown(), it.pos-1, 0)))
+
+		line := renderPostLine(postLine{Form: formWake, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos})
+		if !stored {
+			line = auth.checkMarks(line, now)
+		}
+
+		note(fmt.Fprintln(w, line))
 	}
 
 	note(fmt.Fprint(w, wakeTrailer(env, len(wake))))
@@ -934,7 +953,7 @@ func wakeTrailer(env Env, n int) string {
 
 func formatWake(env Env, wake []pendingPost) string {
 	var b strings.Builder
-	_ = printWake(context.Background(), env, &b, wake)
+	_ = printScreenedAs(env, &b, wake, screenPosts(context.Background(), env, wake), true)
 	return b.String()
 }
 
@@ -947,7 +966,7 @@ func formatScreened(env Env, wake []pendingPost, flags map[string]string) string
 	}
 
 	var b strings.Builder
-	_ = printScreened(env, &b, wake, f)
+	_ = printScreenedAs(env, &b, wake, f, true)
 	return b.String()
 }
 
@@ -1977,7 +1996,7 @@ func waitFailure(env Env, failed map[string]error, report []string, allFailed bo
 	detail := make([]string, 0, len(report))
 	refused := true
 	for _, name := range report {
-		detail = append(detail, fmt.Sprintf("%s: %v", name, failed[name]))
+		detail = append(detail, plainLine(fmt.Sprintf("%s: %v", name, failed[name])))
 		refused = refused && refusedForGood(env, failed[name])
 	}
 
@@ -2020,7 +2039,7 @@ func describeFailures(failed map[string]error) string {
 	sort.Strings(names)
 	parts := make([]string, len(names))
 	for i, name := range names {
-		parts[i] = fmt.Sprintf("%s: %v", name, failed[name])
+		parts[i] = plainLine(fmt.Sprintf("%s: %v", name, failed[name]))
 	}
 
 	return strings.Join(parts, "; ")

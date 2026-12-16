@@ -91,6 +91,8 @@ func main() {
 		err = cmdWhoami(ctx, os.Args[2:])
 	case "delegate", "delegation", "delegations":
 		err = cmdDelegate(os.Args[2:], profileName, os.Stdout)
+	case "gateway":
+		err = cmdGateway(os.Args[2:], actingEnv(), os.Stdout)
 	case "login":
 		err = cmdLogin(ctx, os.Args[2:])
 	case "logout":
@@ -298,6 +300,7 @@ SETUP
                                   --session  this Claude/Grok session only
                                   --project  this working directory (.parley-identity)
                                   (neither: machine default)   --tenant T
+  parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's
                                 identity (a person, or another tenant) without --as-person
@@ -1068,7 +1071,12 @@ func cmdConversation(ctx context.Context, args []string) error {
 	case "list":
 		return showChannels(ctx, env, *tag, *q, os.Stdout)
 	case "join":
-		return plugin.Join(ctx, env, name, *mode, *pick, *as, os.Stdout)
+		if err := plugin.Join(ctx, env, name, *mode, *pick, *as, os.Stdout); err != nil {
+			return err
+		}
+
+		pinGatewayQuiet(ctx, env)
+		return nil
 	case "leave":
 		return plugin.Leave(env, name, os.Stdout)
 	case "subscriptions":
@@ -1195,6 +1203,9 @@ func cmdArm(args []string) error {
 	jctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	plugin.JoinGranted(jctx, env, os.Stdout)
 	cancel()
+	pctx, pcancel := context.WithTimeout(context.Background(), 3*time.Second)
+	pinGatewayQuiet(pctx, env)
+	pcancel()
 	if plugin.RewakeShell(env) {
 		fmt.Fprintln(os.Stdout, rewakeArmedLine)
 		return nil

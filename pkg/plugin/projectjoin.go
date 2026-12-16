@@ -130,10 +130,11 @@ const maxChannelName = 80
 // instruction is not used: it must be one plain line of at most 80 bytes,
 // with no control (Cc), format (Cf: bidi overrides and isolates,
 // zero-width marks) or line and paragraph separator (Zl, Zp) characters,
-// and no path separator. Otherwise the channel is followed by its id
+// no path separator, and no square bracket (a bracket in a name could close
+// the name in a line and open a mark). Otherwise the channel is followed by its id
 // (a security review; statefs.ai has its own guards too).
 func plainChannelName(name string) bool {
-	if name == "" || len(name) > maxChannelName || strings.ContainsAny(name, "/\\") {
+	if name == "" || len(name) > maxChannelName || strings.ContainsAny(name, "/\\[]") {
 		return false
 	}
 	for _, r := range name {

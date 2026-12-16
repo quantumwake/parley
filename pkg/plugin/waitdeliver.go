@@ -398,8 +398,9 @@ func forgetHeld(path string) {
 // delivery recovered at the next turn reads like the rest of that turn.
 func deliveryLines(env Env, wake []pendingPost) []string {
 	out := make([]string, 0, len(wake))
+	judge := newPostJudge(env)
 	for _, it := range wake {
-		out = append(out, fmt.Sprintf("- [%s]%s %s", it.sub.Shown(), it.work, formatPost(it.e, it.sub.Shown(), it.pos-1, InjectMaxPostBytes)))
+		out = append(out, renderPostLine(postLine{Form: formList, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos, Limit: InjectMaxPostBytes}))
 	}
 
 	return out

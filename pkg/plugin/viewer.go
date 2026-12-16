@@ -430,7 +430,7 @@ func printKept(env Env, w io.Writer) error {
 		return nil
 	}
 
-	if _, err := io.WriteString(w, keptText(entries)); err != nil {
+	if _, err := io.WriteString(w, newMarkAuth(env).checkMarks(keptText(entries), judgeNow())); err != nil {
 		putKeptBack(env, entries)
 		return err
 	}

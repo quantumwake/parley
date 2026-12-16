@@ -835,12 +835,13 @@ func splitByVerdict(ctx context.Context, env Env, items []pendingPost) (wake []p
 	}
 
 	verdicts := applyGates(ctx, env, authorOf(env), items)
+	judge := newPostJudge(env)
 	for i, it := range items {
 		switch verdicts[i] {
 		case VerdictReact:
 			wake = append(wake, it)
 		case VerdictContext:
-			kept = append(kept, fmt.Sprintf("- [%s]%s %s", it.sub.Shown(), it.work, formatPost(it.e, it.sub.Shown(), it.pos-1, InjectMaxPostBytes)))
+			kept = append(kept, renderPostLine(postLine{Form: formList, Channel: it.sub.Shown(), Work: it.work, Judge: judge, Event: it.e, Pos: it.pos, Limit: InjectMaxPostBytes}))
 		}
 	}
 

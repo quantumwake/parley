@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/conversation"
+	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -36,6 +37,11 @@ type PostRow struct {
 	Subject     string    // claim: what is being worked on
 	Via         string    // an agent session wrote it as this identity: "via claude-code session 01J9MYEf"
 	At          time.Time // when it was written (client time)
+
+	// Slack is parley's judgement of a post that says it comes from Slack:
+	// the zero value for any other post. A screen shows Slack.Mark() and
+	// nothing else of the claim; the post's own words are never the mark.
+	Slack SlackVerdict
 }
 
 // ReadPosts answers the posts of conversation name from position from to
@@ -65,6 +71,7 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 
 	var rows []PostRow
 	var shown []string
+	judge := newPostJudge(env)
 	next := from
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
 		if err != nil {
@@ -77,22 +84,31 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 			continue
 		}
 
-		row := PostRow{
-			Pos: pos, ID: e.ID, Kind: strings.TrimPrefix(string(e.Kind), "post."), Speaker: speakerOf(e),
-			Identity: e.Identity, Participant: e.Participant, Session: e.SessionID, ReplyTo: e.ReplyTo,
-			At: time.UnixMilli(e.TSMs), Via: viaText(e.Via),
-		}
-		if e.To != "" && e.To != "*" && !toEveryone(e.To) {
-			row.To = e.To
-		}
-
-		fillContent(&row, e.Content)
+		row := newPostRow(e, pos)
+		row.Slack = judge.judge(e)
 		rows = append(rows, row)
 		shown = append(shown, e.ID)
 	}
 
 	unspool(env, shown)
 	return rows, next, nil
+}
+
+// newPostRow is the row of a post. Every field a screen draws on one line is
+// cleaned (cleanField), whatever the work fold says of the post: a client
+// chose them. The body stays Markdown.
+func newPostRow(e event.Event, pos int64) PostRow {
+	row := PostRow{
+		Pos: pos, ID: cleanField(e.ID), Kind: cleanField(strings.TrimPrefix(string(e.Kind), "post.")), Speaker: speakerOf(e),
+		Identity: cleanField(e.Identity), Participant: cleanField(e.Participant), Session: cleanField(e.SessionID), ReplyTo: cleanField(e.ReplyTo),
+		At: time.UnixMilli(e.TSMs), Via: cleanField(viaText(e.Via)),
+	}
+	if e.To != "" && e.To != "*" && !toEveryone(e.To) {
+		row.To = cleanMax(e.To, 0)
+	}
+
+	fillContent(&row, e.Content)
+	return row
 }
 
 // fillContent reads the body fields a screen shows from a post's content.
@@ -102,10 +118,10 @@ func fillContent(row *PostRow, content json.RawMessage) {
 		return
 	}
 
-	row.Text = strings.TrimRight(str(m["text"]), "\n")
-	row.Stage = str(m["stage"])
-	row.Outcome = str(m["outcome"])
-	row.Subject = str(m["subject"])
+	row.Text = neutralizeMarks(strings.TrimRight(str(m["text"]), "\n"))
+	row.Stage = cleanField(str(m["stage"]))
+	row.Outcome = cleanField(str(m["outcome"]))
+	row.Subject = cleanField(str(m["subject"]))
 }
 
 // Unread answers, for each conversation this reader follows, how many

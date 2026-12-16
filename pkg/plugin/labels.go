@@ -115,14 +115,14 @@ func Labels(ctx context.Context, env Env, limit int, w io.Writer) error {
 	for _, k := range names {
 		e := keys[k]
 		if freeText[k] {
-			fmt.Fprintf(w, "%-14s %4d conversations   (free text, not worth filtering on)\n", k, e.namespaces)
+			fmt.Fprintf(w, "%-14s %4d conversations   (free text, not worth filtering on)\n", plainLine(k), e.namespaces)
 			continue
 		}
 
-		fmt.Fprintf(w, "%-14s %4d conversations   %s\n", k, e.namespaces, topValues(e.values))
+		fmt.Fprintf(w, "%-14s %4d conversations   %s\n", plainLine(k), e.namespaces, plainLine(topValues(e.values)))
 	}
 
-	fmt.Fprintf(w, "\nfilter with these, e.g. `parley find %s`, or `parley list --tag T --q X`.\n", exampleFilter(keys))
+	fmt.Fprintf(w, "\nfilter with these, e.g. `parley find %s`, or `parley list --tag T --q X`.\n", plainLine(exampleFilter(keys)))
 	return nil
 }
 

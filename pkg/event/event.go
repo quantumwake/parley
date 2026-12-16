@@ -98,6 +98,7 @@ type Event struct {
 	Role        Role   `json:"role,omitempty"`            // who produced it
 	Identity    string `json:"identity,omitempty"`        // who the client says wrote the row
 	By          string `json:"_by,omitempty"`             // the member's stamp of the ticket subject, when the row has one
+	Act         string `json:"_act,omitempty"`            // the member server's stamp when a seat acted for another writer; parley reads it, never writes it
 	Participant string `json:"participant,omitempty"`     // handle declared at join, posts only; distinguishes speakers under one identity
 	ToolName    string `json:"tool_name,omitempty"`       // top-level for indexing
 	ToolUseID   string `json:"tool_use_id,omitempty"`     // the client's tool call id; pairs tool.result with tool.use
@@ -133,6 +134,36 @@ type Event struct {
 	// happened: the client's own time did not parse. In process only,
 	// never stored; the recording switch judges such a row as off.
 	TimeGuessed bool `json:"-"`
+}
+
+// UnmarshalJSON decodes a row and reads the two stamps by their exact keys.
+// Go matches JSON keys without regard to case, so a client's "_By" would
+// fill By. The member server removes only the exact `_by` and `_act` that
+// a client sends and then stamps `_by` itself; a differently cased key
+// stays in the stored row, and must not count as the stamp.
+func (e *Event) UnmarshalJSON(b []byte) error {
+	type plain Event
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+
+	if p.By != "" || p.Act != "" {
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(b, &keys) == nil {
+			p.By, p.Act = exactString(keys, "_by"), exactString(keys, "_act")
+		}
+	}
+
+	*e = Event(p)
+	return nil
+}
+
+// exactString is the string under exactly this key, or "".
+func exactString(keys map[string]json.RawMessage, key string) string {
+	var s string
+	_ = json.Unmarshal(keys[key], &s)
+	return s
 }
 
 // Validation errors are typed so callers can branch without string matching.
