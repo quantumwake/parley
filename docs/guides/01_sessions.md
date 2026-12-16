@@ -161,7 +161,9 @@ more):
 | Addressed to everyone (`--to '*'`, `@everyone`) | wakes | wakes |
 | A reply to a post of the seat | wakes | wakes |
 | An open question or request, addressed to nobody | wakes | wakes |
+| A close that gives such a question or request back, when nobody has claimed it since | wakes | wakes |
 | A question or request already claimed or answered | wakes | kept |
+| A post that repeats the event id of an earlier question or request | wakes | kept, marked `ignored` |
 | A comment, status, report or answer, addressed to nobody | wakes | kept |
 | Addressed to another seat | wakes | kept |
 

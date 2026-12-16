@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -1065,13 +1066,13 @@ func cmdConversation(ctx context.Context, args []string) error {
 
 		return plugin.CreateShared(ctx, env, name, *description, split(*tags), os.Stdout)
 	case "list":
-		return plugin.ListShared(ctx, env, *tag, *q, os.Stdout)
+		return showChannels(ctx, env, *tag, *q, os.Stdout)
 	case "join":
 		return plugin.Join(ctx, env, name, *mode, *pick, *as, os.Stdout)
 	case "leave":
 		return plugin.Leave(env, name, os.Stdout)
 	case "subscriptions":
-		return plugin.ShowSubscriptions(ctx, env, os.Stdout)
+		return showFollowing(ctx, env, os.Stdout)
 	case "post":
 		k := strings.TrimPrefix(*kind, "post.")
 		body, err := postBody(*text, *textFile)
@@ -1462,7 +1463,7 @@ func cmdConfig(args []string) error {
 	}
 
 	env := plugin.EnvFromProcess()
-	printProfileLines(env)
+	printProfileLines(os.Stdout, env)
 	fmt.Printf("config:     %s\n", plugin.ConfigPath())
 	fmt.Printf("directory:  %s  (%s)\n", env.Directory, source(env, "STATEFS_DIRECTORY", cfg.Directory))
 	if plugin.UsesOIDC(env) {
@@ -1523,20 +1524,20 @@ func source(env plugin.Env, envVar, configured string) string {
 
 // printProfileLines is the profile part of `status` and `config`: which
 // profile, why, its fence, and what it ignored.
-func printProfileLines(env plugin.Env) {
+func printProfileLines(w io.Writer, env plugin.Env) {
 	p := env.Profile
-	fmt.Printf("profile:    %s  (%s)\n", p.Label(), sourceOf(p))
+	fmt.Fprintf(w, "profile:    %s  (%s)\n", p.Label(), sourceOf(p))
 	if env.Refused != nil {
-		fmt.Printf("refused:    %v (nothing is sent)\n", env.Refused)
+		fmt.Fprintf(w, "refused:    %v (nothing is sent)\n", env.Refused)
 	}
 
 	if !p.Named() {
 		return
 	}
 
-	fmt.Printf("network:    %s\n", p.Policy())
+	fmt.Fprintf(w, "network:    %s\n", p.Policy())
 	if ignored := plugin.IgnoredEnv(p); len(ignored) > 0 {
-		fmt.Printf("ignored:    %s from the environment\n", strings.Join(ignored, ", "))
+		fmt.Fprintf(w, "ignored:    %s from the environment\n", strings.Join(ignored, ", "))
 	}
 }
 
@@ -1577,33 +1578,36 @@ func cmdStatusLine(args []string) error {
 	return plugin.StatusLineWho(env.ResolveActing(env.Session, cwd), os.Stdout)
 }
 
+// statusFacts is the `key: value` lines status begins with.
+func statusFacts(ctx context.Context, env plugin.Env, w io.Writer) {
+	acting, pinnedBy := plugin.ActingEnvBy(env)
+	printProfileLines(w, env)
+	fmt.Fprintf(w, "parley:     %s\n", scopeStatusLine(mustGetwd()))
+	fmt.Fprintf(w, "config:     %s\n", plugin.ConfigPath())
+	fmt.Fprintf(w, "directory:  %s\n", orNone(acting.Directory))
+	fmt.Fprintf(w, "statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
+	statusIdentity(ctx, acting, w)
+	if pinnedBy != "" {
+		fmt.Fprintf(w, "pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
+	}
+
+	fmt.Fprintf(w, "data dir:   %s\n", env.DataDir)
+	fmt.Fprintf(w, "thinking:   %v\n", env.Thinking)
+	fmt.Fprintf(w, "session:    %s\n", plugin.SessionLine(env))
+	statusUpgrade(ctx, env, w)
+}
+
 func cmdStatus(ctx context.Context) error {
 	env := plugin.EnvFromProcess()
-	acting, pinnedBy := plugin.ActingEnvBy(env)
-	printProfileLines(env)
-	fmt.Printf("parley:     %s\n", scopeStatusLine(mustGetwd()))
-	fmt.Printf("config:     %s\n", plugin.ConfigPath())
-	fmt.Printf("directory:  %s\n", orNone(acting.Directory))
-	fmt.Printf("statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
-	statusIdentity(ctx, acting)
-	if pinnedBy != "" {
-		fmt.Printf("pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
+	if p := newPrinter(os.Stdout); p.Styled() {
+		var facts bytes.Buffer
+		statusFacts(ctx, env, &facts)
+		statusStyled(p, env, facts.String())
+		return nil
 	}
 
-	fmt.Printf("data dir:   %s\n", env.DataDir)
-	fmt.Printf("thinking:   %v\n", env.Thinking)
-	fmt.Printf("session:    %s\n", plugin.SessionLine(env))
-	statusUpgrade(ctx, env)
-	live := map[string]bool{}
-	if locks, err := filepath.Glob(filepath.Join(env.DataDir, "daemon-*.lock")); err == nil {
-		for _, lf := range locks {
-			sid := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(lf), "daemon-"), ".lock")
-			if plugin.DaemonRunning(env, sid) {
-				live[plugin.SessionTag(sid)] = true
-			}
-		}
-	}
-
+	statusFacts(ctx, env, os.Stdout)
+	live := recordingNow(env)
 	if waits := plugin.WaitReports(env); len(waits) > 0 {
 		fmt.Println("background waits (parley wait), newest first:")
 		shown := 0
@@ -1680,30 +1684,30 @@ func cmdStatus(ctx context.Context) error {
 
 // statusIdentity is status's identity lines: the key file and whether it
 // exchanges, or for an oidc profile the sign-in and whether it exchanges.
-func statusIdentity(ctx context.Context, env plugin.Env) {
+func statusIdentity(ctx context.Context, env plugin.Env, w io.Writer) {
 	if plugin.UsesOIDC(env) {
-		fmt.Printf("auth:       oidc\nsigned in:  %s\n", signInLine(env))
+		fmt.Fprintf(w, "auth:       oidc\nsigned in:  %s\n", signInLine(env))
 		if cl, err := plugin.LearnSeat(ctx, env); err == nil {
-			fmt.Printf("enrolled:   %s (token exchange ok)\n", cl.Sub)
+			fmt.Fprintf(w, "enrolled:   %s (token exchange ok)\n", cl.Sub)
 		} else {
-			fmt.Printf("enrolled:   unverified (exchange failed: %v)\n", err)
+			fmt.Fprintf(w, "enrolled:   unverified (exchange failed: %v)\n", err)
 		}
 		return
 	}
 
-	fmt.Printf("identity:   %s\n", env.IdentityPath)
+	fmt.Fprintf(w, "identity:   %s\n", env.IdentityPath)
 	if err := plugin.IdentityFits(env); err != nil {
-		fmt.Printf("enrolled:   refused (%v)\n", err)
+		fmt.Fprintf(w, "enrolled:   refused (%v)\n", err)
 		return
 	}
 
 	st, err := enroll.VerifyWith(ctx, env.HTTPClient(30*time.Second), env.Directory, env.IdentityPath, env.Tenant)
 	if err != nil {
-		fmt.Printf("enrolled:   unverified (verification failed: %v)\n", err)
+		fmt.Fprintf(w, "enrolled:   unverified (verification failed: %v)\n", err)
 		return
 	}
 
-	fmt.Printf("enrolled:   %s (token exchange ok)\n", st.Username)
+	fmt.Fprintf(w, "enrolled:   %s (token exchange ok)\n", st.Username)
 }
 
 func orNone(s string) string {
@@ -1916,10 +1920,10 @@ func reenrolled(cur plugin.Config, directory, identity, tenant, statefsAI string
 // statusUpgrade is `parley status`'s release line. A person ran the
 // command, so a stale cache is refreshed inline under a short timeout; a
 // failure says nothing.
-func statusUpgrade(ctx context.Context, env plugin.Env) {
+func statusUpgrade(ctx context.Context, env plugin.Env, w io.Writer) {
 	plugin.RefreshUpgrade(ctx, env)
 	cur := strings.TrimSpace(version)
 	if n := plugin.UpdateNotice(env, cur); n != "" {
-		fmt.Printf("upgrade:    %s\n", n)
+		fmt.Fprintf(w, "upgrade:    %s\n", n)
 	}
 }

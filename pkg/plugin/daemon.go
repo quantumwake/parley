@@ -150,6 +150,8 @@ func runDaemon(ctx context.Context, env Env, o DaemonOptions) (string, error) {
 	senv := env
 	senv.Session = o.SessionID // the switch is this session's, whatever the process env says
 	off := watchRecording(senv)
+	ctx, stopAway := stopWhenAway(ctx, off, sp) // the session went to another profile
+	defer stopAway()
 	emit := func(e capture.Event) error {
 		if off.skip(e) {
 			return nil // happened while this session's recording was off

@@ -99,7 +99,8 @@ rule only in part:
 - A capture daemon that already runs for the session keeps running until
   the session ends.
 - A capture daemon that starts later reads the session's transcript from
-  its start.
+  its start. It does not record what the session did with the recording
+  off, or while it acted for another profile.
 
 ## Turn parley off for one project only
 
