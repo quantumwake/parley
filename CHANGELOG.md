@@ -113,6 +113,10 @@ its GitHub release.
 - With `PARLEY_SCREEN_CMD` set, an older post from Slack or another bridge is
   screened too. Before, its tags were not recognized, and it was shown
   without the "not screened" mark.
+- `parley work` cleans each value that a client wrote, where it prints it: the
+  author, the holder, the outcome, `shipped_in`, `decide`, the labels and the
+  first line of the text. Such a value cannot add a line, send a code to the
+  terminal, or read as one of parley's marks or as another part of the line.
 
 ### Waiting for posts
 
