@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## 0.5.0 — posts from Slack show who may instruct
+## Unreleased
 
 ### Posts from Slack
 
@@ -60,8 +60,6 @@ its GitHub release.
   line breaks of the body; a short body that holds `[` or looks like a
   header goes on its own line. Other posts read as before.
 - parley reads the `_act` field of a row. It never writes it.
-
-## Unreleased
 
 ### Sessions and profiles
 
