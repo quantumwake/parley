@@ -36,7 +36,7 @@ type Input = capture.HookInput
 
 // Output is what the plugin prints for hooks declared with outputFormat
 // json. additionalContext is honored on SessionStart and UserPromptSubmit;
-// it is carried in both places Claude Code has accepted it. Decision
+// encodeHookOutput places it in the fields the host accepts. Decision
 // "block" with a Reason on Stop keeps the agent working, the reason being
 // what it is told.
 type Output struct {
@@ -320,7 +320,6 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		out := Output{}
 		if in.HookEventName == "SessionStart" {
 			out.AdditionalContext = sessionStart(ctx, env, host == capture.HostClaude)
-			out.HookSpecificOutput = map[string]any{"hookEventName": in.HookEventName, "additionalContext": out.AdditionalContext}
 		}
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 	}
@@ -435,9 +434,6 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	hookPresence(env, hookStateFor(in.HookEventName, out.Decision == "block"), in.CWD, time.Now())
 	logHook(env, in)
-	if out.AdditionalContext != "" {
-		out.HookSpecificOutput = map[string]any{"hookEventName": in.HookEventName, "additionalContext": out.AdditionalContext}
-	}
 
 	// What this turn took is kept until its output is written: a hook the
 	// host kills before then, or whose output it discards, leaves it for
@@ -537,6 +533,13 @@ func sweepHookOnce(dir string) {
 
 func encodeHookOutput(host capture.Host, eventArg, eventName string, out Output, stdout io.Writer) error {
 	if host != capture.HostAntigravity {
+		if out.AdditionalContext != "" {
+			out.HookSpecificOutput = map[string]any{"hookEventName": eventName, "additionalContext": out.AdditionalContext}
+		}
+		// Codex rejects the entire response if context also appears at the top level.
+		if host == capture.HostCodex {
+			out.AdditionalContext = ""
+		}
 		return json.NewEncoder(stdout).Encode(out)
 	}
 	event := eventArg
