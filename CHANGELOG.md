@@ -3,7 +3,11 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.5.0 — approvals from Slack
+
+The questions for a person in Slack need a Slack gateway of version 0.6.0 or
+later. With an older gateway, nobody in Slack can answer them. The other
+changes do not need a gateway.
 
 ### Approvals
 
@@ -129,6 +133,20 @@ its GitHub release.
   author, the holder, the outcome, `shipped_in`, `decide`, the labels and the
   first line of the text. Such a value cannot add a line, send a code to the
   terminal, or read as one of parley's marks or as another part of the line.
+
+### Work
+
+- The first row with an event id is the post. A later row with the same id is
+  ignored, is shown as `[ignored: it repeats the event id of @N]`, and wakes
+  nobody. It cannot open claimed work again.
+- Work that its holder gives back wakes the sessions that a new request
+  wakes, if nobody has claimed it since.
+
+### Codex
+
+- Codex accepts the start text and the queued posts again. It rejected the
+  whole answer of the hook before, because the answer had a field that Codex
+  does not know.
 
 ### Waiting for posts
 
