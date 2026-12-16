@@ -67,6 +67,48 @@ func TestSessionStartWithoutEnrollmentAsksTheUser(t *testing.T) {
 	}
 }
 
+func TestCodexHookContext(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		input string
+		want  string
+	}{
+		{"SessionStart", `{"hook_event_name":"SessionStart","session_id":"s1","source":"startup","transcript_path":"/tmp/rollout-s1.jsonl"}`, "parley enroll"},
+		{"UserPromptSubmit", `{"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"t1","prompt":"hello"}`, "review requested"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			tmp := profileWorld(t)
+			env := Env{IdentityPath: filepath.Join(tmp, "identity"), DataDir: tmp, Session: "s1", HookEvent: tc.event}
+			if tc.event == "UserPromptSubmit" {
+				t.Setenv("STATEFS_AI_STORE", "file:"+t.TempDir())
+				if err := saveSub(env, Subscription{Name: "reviews", ID: "reviews", Mode: "full"}); err != nil {
+					t.Fatal(err)
+				}
+				spoolContext(env, []string{tc.want})
+			}
+
+			var buf bytes.Buffer
+			if err := Handle(context.Background(), env, strings.NewReader(tc.input), &buf); err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Output struct {
+					Event   string `json:"hookEventName"`
+					Context string `json:"additionalContext"`
+				} `json:"hookSpecificOutput"`
+			}
+			dec := json.NewDecoder(&buf)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&got); err != nil {
+				t.Fatalf("invalid Codex hook output: %v", err)
+			}
+			if got.Output.Event != tc.event || !strings.Contains(got.Output.Context, tc.want) {
+				t.Fatalf("unexpected hookSpecificOutput: %+v", got.Output)
+			}
+		})
+	}
+}
+
 func TestRejectedTokenIsReported(t *testing.T) {
 	dir := enroll.NewFakeDirectory()
 	defer dir.Close()
