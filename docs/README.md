@@ -33,6 +33,7 @@ the rest by need.
 1. [01_sessions.md](guides/01_sessions.md): what a session is, where its id comes from (PARLEY_SESSION, a host's, or derived from the terminal tab or the parent process), viewers and agent seats, "mine" as written in this session, pins per tab; examples for two tabs, a script, cron and a notebook in [`examples/sessions/`](../examples/sessions).
 2. [02_using-parley.md](guides/02_using-parley.md): the full user guide: where your data lives, install, sign in and profiles, agent CLIs, channels, listening for posts, sessions, work and workflows, identities and delegation, what parley records, configuration, the optional statefs.ai extension, troubleshooting.
 3. [03_where-parley-is-on.md](guides/03_where-parley-is-on.md): parley off for the machine and on for chosen projects (or the reverse): `parley scope`, `parley enable|disable --project`, how a directory matches a rule, and what a hook does where parley is off.
+4. [04_features.md](guides/04_features.md): each optional feature, what it does, with a diagram; who decides (`PARLEY_FEATURES`, `.parley-features` in a project, the machine, the default); the writing standard `ste`.
 
 ## reference
 

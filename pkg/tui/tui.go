@@ -21,6 +21,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -238,7 +239,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case " ", "space":
 			if m.view == viewControls && m.cursor > 0 {
 				f := plugin.Features[m.cursor-1]
-				on := !plugin.Enabled(m.env, f.Name)
+				// The machine's own answer, without the project file: space
+				// changes the machine, so it starts from the machine.
+				on := !plugin.FeatureAt(m.env, "", f.Name).On
 				if _, err := plugin.SetFeature(f.Name, on); err != nil {
 					m.flash = err.Error()
 					return m, nil
@@ -246,8 +249,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 				m.env = plugin.EnvFromProcess()
 				m.flash = f.Name + " is " + onOff(on) + " for this machine"
+				if st := plugin.FeatureAt(m.env, workDir(), f.Name); st.Source != plugin.FromMachine {
+					m.flash += "; here " + sourceWord(st.Source) + " decides, so it is " + onOff(st.On)
+				}
+
 				if f.Name == "doorbell" {
 					m.flash += " — restart any `parley wait` for it to take effect"
+				}
+			}
+
+			return m, nil
+		case "p":
+			if m.view == viewControls && m.cursor > 0 {
+				f := plugin.Features[m.cursor-1]
+				if !f.Project {
+					m.flash = f.Name + " is for the whole machine; space changes it"
+					return m, nil
+				}
+
+				dir := workDir()
+				on := !plugin.FeatureAt(m.env, dir, f.Name).On
+				path, _, err := plugin.SetProjectFeature(dir, f.Name, on)
+				if err != nil {
+					m.flash = err.Error()
+					return m, nil
+				}
+
+				m.flash = f.Name + " is " + onOff(on) + " for this project (" + path + "); commit the file to share it"
+				if _, forced := os.LookupEnv("PARLEY_FEATURES"); forced {
+					m.flash += "; PARLEY_FEATURES still decides in this shell"
 				}
 			}
 
@@ -350,7 +380,7 @@ func (m model) View() string {
 		body = seatsPanel(m.seats, m.cursor, width)
 		body += "\n" + dim.Render("  a seat with no handle shows this machine's identity to everyone — press 2, then e")
 	case m.view == viewControls:
-		body = controlsPanel(m.env, m.cursor, width)
+		body = controlsPanel(m.env, workDir(), m.cursor, width)
 		if m.editing {
 			body += "\n" + amber.Render("  handle: ") + m.handle + invert.Render(" ") + dim.Render("   enter to set · esc to cancel")
 		}
@@ -435,7 +465,7 @@ func (m model) statusBar(width int) string {
 	case m.editing:
 		keys = " typing a handle · enter to set · esc to cancel"
 	case m.view == viewControls:
-		keys = " space toggles · e edits the handle · tab/1-5 screens · ? help · q quit"
+		keys = " space: machine · p: project · e edits the handle · tab/1-5 screens · ? help · q quit"
 	case m.view == viewList:
 		keys = " enter opens · + join · - leave · / filters · tab/1-5 screens · r refresh · ? help · q quit"
 	case m.view == viewIdentities:

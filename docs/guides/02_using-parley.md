@@ -742,7 +742,9 @@ every variable.
   `parley scope off` and `parley enable --project` choose where parley is
   on ([guide](03_where-parley-is-on.md)).
 - `parley features` lists the optional paths. `parley enable <name>` turns
-  one on, and `parley disable <name>` turns it off.
+  one on, and `parley disable <name>` turns it off. Add `--project` to set
+  `ste`, `route-cache` or `ticket-cache` for one project
+  ([features](04_features.md)).
 - parley keeps its product state (spool, names, subscriptions,
   `daemon.log`, `hooks.log`) in `~/.statefs-ai/`.
 

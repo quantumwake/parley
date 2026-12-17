@@ -28,7 +28,7 @@ func TestEachFeatureHasItsDefault(t *testing.T) {
 	t.Setenv("PARLEY_FEATURES", "")
 	os.Unsetenv("PARLEY_FEATURES")
 	env := EnvFromProcess()
-	want := map[string]bool{"doorbell": true, "route-cache": true, "ticket-cache": true, "daemon-relay": false, "upgrade-check": true}
+	want := map[string]bool{"doorbell": true, "route-cache": true, "ticket-cache": true, "daemon-relay": false, "upgrade-check": true, "ste": false}
 	for _, f := range Features {
 		if got := Enabled(env, f.Name); got != want[f.Name] {
 			t.Fatalf("%s is %v for a machine that said nothing, want %v", f.Name, got, want[f.Name])

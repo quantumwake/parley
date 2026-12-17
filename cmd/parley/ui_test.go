@@ -200,7 +200,36 @@ func TestScopeArgs(t *testing.T) {
 	}
 
 	if err := cmdEnableFeature([]string{"thinking", "--project"}, true); err == nil {
-		t.Fatal("enable <feature> --project mixes two things and must be refused")
+		t.Fatal("enable <name> --project with a name parley does not have must be refused")
+	}
+}
+
+// `enable <name> --project` writes the feature in the project file at the
+// git root. `parley features` then names the project as the switch. A
+// machine-wide feature is refused for a project.
+func TestEnableAFeatureForAProject(t *testing.T) {
+	repo, _ := scopeWorld(t)
+	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("PARLEY_FEATURES", "")
+	os.Unsetenv("PARLEY_FEATURES")
+
+	out := stdoutOf(t, func() error { return cmdEnableFeature([]string{"ste", "--project"}, true) })
+	file := filepath.Join(repo, plugin.ProjectFeaturesFile)
+	if !strings.Contains(out, "ste is on for this project: "+file) {
+		t.Fatalf("enable ste --project:\n%s", out)
+	}
+
+	out = stdoutOf(t, func() error { return cmdFeatures(nil) })
+	if !strings.Contains(out, "ste") || !strings.Contains(out, "by project") || !strings.Contains(out, "Project file: "+file) {
+		t.Fatalf("features in the project:\n%s", out)
+	}
+
+	if err := cmdEnableFeature([]string{"doorbell", "--project"}, false); err == nil || !strings.Contains(err.Error(), "whole machine") {
+		t.Fatalf("disable doorbell --project: err = %v", err)
+	}
+
+	if scope.At(repo).Source == scope.SourceProject {
+		t.Fatal("enable <name> --project wrote a scope rule: it must only write the feature")
 	}
 }
 

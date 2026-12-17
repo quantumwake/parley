@@ -18,6 +18,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -176,8 +177,13 @@ func seatsPanel(seats []plugin.Seat, cursor int, width int) string {
 }
 
 // controlsPanel is where the knobs are, and it says what each one does
-// rather than assuming the reader remembers.
-func controlsPanel(env plugin.Env, cursor int, width int) string {
+// rather than assuming the reader remembers. dir is the directory whose
+// project file counts (.parley-features); "" reads none.
+//
+// Each feature says which switch decided it. The feature under the cursor
+// also gets its guide: what it does, a small diagram, and the page with
+// the full text (plugin.FeatureGuides).
+func controlsPanel(env plugin.Env, dir string, cursor int, width int) string {
 	var b strings.Builder
 	b.WriteString(bright.Render("CONTROLS") + "\n")
 	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 92)))) + "\n")
@@ -192,17 +198,104 @@ func controlsPanel(env plugin.Env, cursor int, width int) string {
 	b.WriteString(dim.Render("     what this session speaks under; e to change") + "\n\n")
 
 	for i, f := range plugin.Features {
-		on := plugin.Enabled(env, f.Name)
+		st := plugin.FeatureAt(env, dir, f.Name)
 		state := dim.Render("off")
-		if on {
+		if st.On {
 			state = green.Render("ON ")
 		}
 
-		b.WriteString(fmt.Sprintf("  %s %-16s %s  %s\n", pointer(cursor, i+1), f.Name, state, dim.Render(f.What)))
+		b.WriteString(fmt.Sprintf("  %s %-16s %s  %s  %s\n", pointer(cursor, i+1), f.Name, state, dim.Render(fmt.Sprintf("%-7s", sourceWord(st.Source))), dim.Render(f.What)))
 	}
 
-	b.WriteString("\n" + dim.Render("  space toggles · e edits the handle · the default for every one of these is off") + "\n")
+	if cursor > 0 && cursor <= len(plugin.Features) {
+		f := plugin.Features[cursor-1]
+		b.WriteString("\n" + featureGuide(f, plugin.FeatureAt(env, dir, f.Name), width))
+	}
+
+	b.WriteString("\n" + dim.Render("  space: this machine · p: this project (where allowed) · e edits the handle · each feature has its own default") + "\n")
 	return b.String()
+}
+
+// sourceWord is the switch that decided, in one short word.
+func sourceWord(s plugin.FeatureSource) string {
+	if s == plugin.FromEnv {
+		return "env"
+	}
+
+	return string(s)
+}
+
+// featureGuide is the box under the list for the feature f.
+func featureGuide(f plugin.Feature, st plugin.FeatureState, width int) string {
+	g := plugin.FeatureGuides[f.Name]
+	w := max(30, min(width, 92)) - 4
+
+	var b strings.Builder
+	def := "default off"
+	if f.Default {
+		def = "default on"
+	}
+
+	where := "this machine only"
+	if f.Project {
+		where = "this machine or a project"
+	}
+
+	head := fmt.Sprintf("%s  %s · set by %s · %s · %s", f.Name, onOff(st.On), sourceWord(st.Source), def, where)
+	b.WriteString("  " + bright.Render(head) + "\n")
+	b.WriteString("  " + rule.Render(strings.Repeat("─", w)) + "\n")
+	for _, line := range g.About {
+		for _, l := range wrapWords(line, w) {
+			b.WriteString("  " + l + "\n")
+		}
+	}
+
+	if g.Diagram != "" {
+		b.WriteString("\n")
+		for _, l := range strings.Split(g.Diagram, "\n") {
+			b.WriteString("    " + amber.Render(l) + "\n")
+		}
+	}
+
+	b.WriteString("\n")
+	if st.Path != "" {
+		b.WriteString(dim.Render("  Set in "+st.Path+".") + "\n")
+	}
+
+	if g.After != "" {
+		b.WriteString(dim.Render("  "+g.After) + "\n")
+	}
+
+	more := "docs/guides/04_features.md"
+	if g.Docs != "" && g.Docs != more {
+		more += " and " + g.Docs
+	}
+
+	b.WriteString(dim.Render("  More, in the parley repository: "+more) + "\n")
+
+	return b.String()
+}
+
+// wrapWords breaks s into lines of at most w columns, at spaces.
+func wrapWords(s string, w int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		switch {
+		case line == "":
+			line = word
+		case len(line)+1+len(word) > w:
+			lines, line = append(lines, line), word
+		default:
+			line += " " + word
+		}
+	}
+
+	if line != "" {
+		lines = append(lines, line)
+	}
+
+	return lines
 }
 
 func pointer(cursor, at int) string {
@@ -309,4 +402,14 @@ func onOff(on bool) string {
 	}
 
 	return "off"
+}
+
+// workDir is the directory whose project file counts: where the TUI runs.
+func workDir() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
+	return dir
 }
