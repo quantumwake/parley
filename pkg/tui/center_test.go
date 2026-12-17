@@ -73,7 +73,7 @@ func TestAListenerThatDiedIsNotShownAsArmed(t *testing.T) {
 // switch nobody touches.
 func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
 	env := plugin.Env{}
-	out := controlsPanel(env, 0, 100)
+	out := controlsPanel(env, "", 0, 100)
 	if !strings.Contains(out, "handle") {
 		t.Fatalf("the controls do not offer the handle:\n%s", out)
 	}
@@ -92,7 +92,7 @@ func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
 // A session with no handle is told on the controls screen what that means
 // for everyone else, not just shown an empty field.
 func TestTheControlsSayWhatHavingNoHandleCosts(t *testing.T) {
-	out := controlsPanel(plugin.Env{}, 0, 100)
+	out := controlsPanel(plugin.Env{}, "", 0, 100)
 	if !strings.Contains(out, "identity") {
 		t.Fatalf("the controls do not say what an unnamed seat looks like:\n%s", out)
 	}
@@ -239,5 +239,24 @@ func TestSeatsPanelNamesATabByItsTerminal(t *testing.T) {
 	}
 	if !strings.Contains(out, "ffffffff") {
 		t.Fatalf("a seat with no name lost its short id:\n%s", out)
+	}
+}
+
+// The feature under the cursor gets its guide: what it does, its diagram,
+// and the page with the full text. The footer no longer says every
+// default is off: most are on.
+func TestTheFeatureUnderTheCursorIsExplained(t *testing.T) {
+	for i, f := range plugin.Features {
+		out := controlsPanel(plugin.Env{}, "", i+1, 100)
+		g := plugin.FeatureGuides[f.Name]
+		for _, want := range []string{g.About[0], strings.Split(g.Diagram, "\n")[0], "docs/guides/04_features.md"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s under the cursor: no %q in\n%s", f.Name, want, out)
+			}
+		}
+	}
+
+	if out := controlsPanel(plugin.Env{}, "", 0, 100); strings.Contains(out, "default for every one of these is off") {
+		t.Fatalf("the footer still says every default is off:\n%s", out)
 	}
 }

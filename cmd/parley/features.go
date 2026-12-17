@@ -13,6 +13,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -24,14 +25,20 @@ func cmdFeatures(args []string) error {
 		return fmt.Errorf("parley features takes no arguments; use `parley enable <name>` or `parley disable <name>`")
 	}
 
-	env := plugin.EnvFromProcess()
+	return printFeatures(os.Stdout, plugin.EnvFromProcess(), mustGetwd())
+}
+
+// printFeatures lists each feature, its answer here, and the switch that
+// decided it.
+func printFeatures(w io.Writer, env plugin.Env, dir string) error {
 	forced, override := os.LookupEnv("PARLEY_FEATURES")
 
-	fmt.Println("Optional paths. Each has its own default; `parley enable` and `parley disable` override it for this machine.")
-	fmt.Println()
+	fmt.Fprintln(w, "Optional paths. Each has its own default; `parley enable` and `parley disable` override it.")
+	fmt.Fprintln(w)
 	for _, f := range plugin.Features {
+		st := plugin.FeatureAt(env, dir, f.Name)
 		state := "off"
-		if plugin.Enabled(env, f.Name) {
+		if st.On {
 			state = "ON"
 		}
 
@@ -40,25 +47,37 @@ func cmdFeatures(args []string) error {
 			def = "default on"
 		}
 
-		fmt.Printf("  %-14s %-3s  %-11s  %s\n", f.Name, state, def, f.What)
+		fmt.Fprintf(w, "  %-14s %-3s  %-16s %-11s  %s\n", f.Name, state, "by "+string(st.Source), def, f.What)
 	}
 
-	fmt.Println()
+	fmt.Fprintln(w)
 	if override {
-		fmt.Printf("PARLEY_FEATURES=%q is set, so it decides for this process and the config is ignored.\n", forced)
+		fmt.Fprintf(w, "PARLEY_FEATURES=%q is set, so it decides for this process; the project file and the config are ignored.\n", forced)
 		if unknown := plugin.UnknownFeatures(forced); len(unknown) > 0 {
 			// A typo there is a silent switch-off of everything, because
 			// the variable is the whole answer. The CLI refuses a typo;
 			// the environment cannot, so it is at least named here.
-			fmt.Printf("  it names %s, which parley does not have — check the spelling, or everything is off.\n", strings.Join(unknown, ", "))
+			fmt.Fprintf(w, "  it names %s, which parley does not have — check the spelling, or everything is off.\n", strings.Join(unknown, ", "))
 		}
 
 		return nil
 	}
 
-	fmt.Printf("  parley enable <name>    turn one on for this machine (%s)\n", plugin.ConfigPath())
-	fmt.Println("  parley disable <name>   turn it off again")
-	fmt.Println("  PARLEY_FEATURES=a,b     decide for one process, ignoring the config")
+	if path := plugin.ProjectFeaturesPath(dir); path != "" {
+		fmt.Fprintf(w, "Project file: %s\n", path)
+		_, problems := plugin.ReadProjectFeatures(path)
+		for _, p := range problems {
+			fmt.Fprintf(w, "  ignored: %s\n", p)
+		}
+
+		fmt.Fprintln(w)
+	}
+
+	fmt.Fprintf(w, "  parley enable <name>              turn one on for this machine (%s)\n", plugin.ConfigPath())
+	fmt.Fprintln(w, "  parley disable <name>             turn it off again")
+	fmt.Fprintf(w, "  parley enable <name> --project    turn one on for this project (%s; commit it to share)\n", plugin.ProjectFeaturesFile)
+	fmt.Fprintln(w, "  PARLEY_FEATURES=a,b               decide for one process, ignoring the project file and the config")
+	fmt.Fprintln(w, "  parley tui, screen 2              the same switches, with what each one does")
 	return nil
 }
 
@@ -70,12 +89,10 @@ func cmdEnableFeature(args []string, on bool) error {
 		verb = "disable"
 	}
 
-	// --project is where parley is on (scope.go), not a feature.
-	if rest, project := projectFlag(args); project {
-		if len(rest) > 0 {
-			return fmt.Errorf("parley %s --project takes no name: it turns parley itself %s for this project", verb, state(on))
-		}
-
+	// --project with no name is where parley is on (scope.go). With a name
+	// it is that feature for this project.
+	args, project := projectFlag(args)
+	if project && len(args) == 0 {
 		return setProjectScope(os.Stdout, mustGetwd(), on)
 	}
 
@@ -86,6 +103,10 @@ func cmdEnableFeature(args []string, on bool) error {
 	name := strings.ToLower(strings.TrimSpace(args[0]))
 	if !plugin.KnownFeature(name) {
 		return fmt.Errorf("parley %s: no feature called %q (`parley features` lists them)", verb, name)
+	}
+
+	if project {
+		return setProjectFeature(os.Stdout, mustGetwd(), name, on)
 	}
 
 	changed, err := plugin.SetFeature(name, on)
@@ -107,6 +128,31 @@ func cmdEnableFeature(args []string, on bool) error {
 		// A running wait started its tails once and keeps doing whatever
 		// it was doing until it returns — true on the way in AND out.
 		fmt.Println("restart any `parley wait` for it to take effect.")
+	}
+
+	return nil
+}
+
+// setProjectFeature is `parley enable|disable <name> --project`.
+func setProjectFeature(w io.Writer, dir, name string, on bool) error {
+	path, changed, err := plugin.SetProjectFeature(dir, name, on)
+	if err != nil {
+		return err
+	}
+
+	if !changed {
+		fmt.Fprintf(w, "%s was already %s for this project (%s).\n", name, state(on), path)
+	} else {
+		fmt.Fprintf(w, "%s is %s for this project: %s\n", name, state(on), path)
+		fmt.Fprintln(w, "Commit the file to give every agent in the repository the same answer.")
+	}
+
+	if _, override := os.LookupEnv("PARLEY_FEATURES"); override {
+		fmt.Fprintln(w, "note: PARLEY_FEATURES is set in this shell, and it decides for a process that has it.")
+	}
+
+	if g, ok := plugin.FeatureGuides[name]; ok && g.After != "" {
+		fmt.Fprintln(w, g.After)
 	}
 
 	return nil

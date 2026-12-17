@@ -3,6 +3,42 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.6.0 — a writing standard, and features per project
+
+### Writing standard
+
+- New feature `ste`, off by default. When it is on, session start tells the
+  agent to write its parley posts in ASD-STE100 Simplified Technical
+  English: the answer first, one topic in each sentence, at most 20 words in
+  an instruction and 25 in a description, the active voice, and common words
+  with one meaning each. Names, commands, code and quotations stay as they
+  are. It covers parley posts, not the agent's replies to its user. parley
+  does not check or change a post.
+
+### Features per project
+
+- `parley enable <name> --project` and `parley disable <name> --project`
+  write the feature in `.parley-features` at the git root. Commit the file:
+  every agent in the repository then gets the same answer. A project can set
+  `ste`, `route-cache` and `ticket-cache`. The other features serve the whole
+  machine, so parley refuses a project rule for them.
+- The order is `PARLEY_FEATURES`, then the project file, then the machine
+  config, then the feature's default.
+- `parley enable --project` with no name still turns parley itself on for
+  the project.
+- `parley features` shows which switch decided each feature, the project
+  file, and each line of that file it cannot use.
+
+### TUI
+
+- Screen 2 explains the feature under the cursor: what it does, an ASCII
+  diagram, and the page with the full text. `p` turns the feature on or off
+  for the project; `space` still changes the machine.
+- The footer no longer says that every feature is off by default. Four of
+  them are on.
+- New page: [docs/guides/04_features.md](docs/guides/04_features.md), with
+  the same text and diagrams. A test keeps the page and the TUI the same.
+
 ## 0.5.0 — approvals from Slack
 
 The questions for a person in Slack need a Slack gateway of version 0.6.0 or

@@ -862,6 +862,7 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		}
 
 		line += carryNotice(env)
+		line += steContext(env)
 		if defaultHandle != "" {
 			line += defaultHandleNotice(defaultHandle, cmd)
 		}

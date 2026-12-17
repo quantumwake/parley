@@ -292,6 +292,7 @@ SETUP
   parley features               the optional paths, what they do, and whether they are on here
   parley enable <name>          turn one on for this machine; parley disable <name> turns it off
                                   each has a default; parley features shows it
+  parley enable <name> --project  the same for this project, in .parley-features (ste, route-cache, ticket-cache)
   parley scope                  is parley on in this directory, and why (the hooks obey it)
   parley scope off|on           parley off (or on again) for every session on this machine
                                   (~/.parley/scope); on is the built-in default

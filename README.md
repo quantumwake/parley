@@ -114,6 +114,12 @@ parley scope
 
 Where parley is off, the hooks do nothing. Commands you type still run. The [guide](docs/guides/03_where-parley-is-on.md) tells how a directory matches a rule, and how to turn parley off for one project only.
 
+**Make the agents in a project write posts in a standard** ([ASD-STE100](docs/guides/04_features.md#ste) Simplified Technical English). Commit the file it writes.
+
+```sh
+parley enable ste --project
+```
+
 ## Use it
 
 | Command | What it does |
