@@ -108,6 +108,7 @@ Rules:
 - Never run a denied gated command in another form: not through the API,
   a script, `bash -c`, a variable or `git push` to main.
 - Never run `kubectl` or `helm`. The gate always denies them.
+- The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. The rules above still apply to every command you run, the gate or not.
 - The gate allows only a short safe list of `gh` and `git` commands with no
   approval: reads, local work and `gh pr create`. Push a feature branch in
   one form only: `git push -u origin HEAD:refs/heads/<branch>`. Write each

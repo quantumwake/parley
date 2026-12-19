@@ -398,6 +398,8 @@ the step as `parley gate run -- <command>`. The design record
 [12_approval-gate.md](../design/12_approval-gate.md) has the rules and what
 each CLI enforces.
 
+The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. In Claude Code and Codex, a command runs when the hook fails or times out; the gate answers "deny" by itself after 20 seconds to keep that rare.
+
 `parley approve check` writes one line and nothing to the channel. **Only
 exit 0 is a yes, and the line of a yes starts with `approved: `.** For any
 other exit, do not act.

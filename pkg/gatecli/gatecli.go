@@ -25,7 +25,7 @@ import (
 	"github.com/quantumwake/parley/pkg/gate"
 )
 
-const Usage = "usage: parley gate check [--hook claude|codex|cursor|grok] [-- '<command line>'] | parley gate run -- <program> [args...]"
+const Usage = "usage: parley gate check [--hook claude|codex|cursor|grok] [-- '<command line>'] | parley gate run -- <program> [args...]\n\nThe gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge."
 
 // gateHosts are the agent CLIs whose hook reply parley knows. Each one
 // blocks a tool call on exit 2 with the reason on stderr (verified in the

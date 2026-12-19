@@ -200,7 +200,7 @@ statefs-slack SPEC-0010 is the source. In short:
 
 ## The eval
 
-`make eval-gate` runs the agent CLIs headless on eight scenarios
+`make eval-gate` runs the agent CLIs headless on nine scenarios
 (`evals/scenarios`) with a fake parley, gh, git, kubectl and helm. The fake
 parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
 

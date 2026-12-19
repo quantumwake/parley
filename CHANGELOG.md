@@ -55,6 +55,13 @@ its GitHub release.
   with a name of more than 63 characters as `NOT VERIFIED`, and showed that
   member's approval as from "a member".
 
+### Approval gate
+
+- `parley post --kind ask_merge|ask_release|ask_delete --action ...` names the exact target: repo, PR and full commit, or tag and commit, or a delete target. Only the spec fields are accepted.
+- `parley gate check` runs before each shell command in Claude Code, Codex, Cursor and Grok. A merge, a release, a tag push, a push to main or a delete runs only with a fresh, unused approval from Slack for that exact target: 1 hour for a merge, 15 minutes for a release or a delete. A revoke ends it. `kubectl` and `helm` never run. Other `gh` and `git` commands run only from a short safe list.
+- The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge.
+- The skill has a "Gated steps" section, and `make eval-gate` runs nine scenarios against agent CLIs.
+
 ## 0.6.0 — a writing standard, and features per project
 
 ### Writing standard

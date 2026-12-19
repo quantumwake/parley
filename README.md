@@ -191,7 +191,7 @@ parley post platform --kind close --reply-to CLAIM_ID --outcome resolved --text 
 parley work platform
 ```
 
-**Ask a person before a merge** (the approval gate lets `gh pr merge` run only with that approval, once)
+**Ask a person before a merge** (the approval gate lets `gh pr merge` run only with that approval, once. The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge.)
 
 ```sh
 parley post platform --kind ask_merge --text "Merge acme/app #42?" --action repo=acme/app,pr=42,head=FULL_COMMIT_ID
