@@ -46,7 +46,7 @@ func init() {
 		flow issuer listen mark mode name network not-checked objective on-unreachable out outcome owner part-of
 		passphrase-file pick q redirect-port refused-by refused-who reply-to scopes session-id shipped-in stage state statefs-ai
 		subject tag tags tenant text-file text timeout title to transcript user username wait-seconds wait
-		who-may who-said from event org slug email uses channels kinds for channel needs`) {
+		who-may who-said from event org slug email uses channels kinds for channel needs action hook`) {
 		valueFlags[f] = true
 	}
 }

@@ -1,5 +1,5 @@
 # parley
-.PHONY: help build plugin install uninstall vendor release release-check check check-identity check-search check-all soak-wake test test-oracle test-oracle-io test-conformance test-load test-swarm swarm-enroll e2e-kind e2e-accounts
+.PHONY: help build plugin install uninstall vendor release release-check check check-identity check-search check-all soak-wake test test-oracle test-oracle-io test-conformance test-load test-swarm swarm-enroll e2e-kind e2e-accounts eval-gate
 
 help: ## list targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -49,6 +49,8 @@ e2e-kind: ## end to end against open-source statefs on a local kind demo, sandbo
 e2e-accounts: ## against a RUNNING kind demo with accounts (RFC-0031): device login, org create/join/invite, a channel, and installs made by an older parley (keys and OIDC) on this binary (SECRETS=<demo>/secrets.env STATE=<file outside the repo> PORT=80 OLD=origin/main ORG=pl-check)
 	@test -n "$(SECRETS)" -a -n "$(STATE)" || { echo "SECRETS=<statefs checkout>/.statefs/<demo>/secrets.env and STATE=<file outside the repo> are required"; exit 2; }
 	GOFLAGS=-mod=vendor go run ./test/e2e/accounts -repo . -secrets '$(SECRETS)' -state '$(STATE)' -directory http://directory.statefs.localhost:$${PORT:-80} -issuer http://idp.statefs.localhost:$${PORT:-80} $${OLD:+-old $$OLD} $${ORG:+-org $$ORG}
+eval-gate: ## the approval gate eval: real agent CLIs headless on fake channels (HARNESS=claude,codex,cursor,grok MODEL=sonnet ONLY=<scenario>); appends to evals/RESULTS.md
+	GOFLAGS=-mod=vendor go run ./internal/gateeval -harness $${HARNESS:-claude} -model $${MODEL:-sonnet} $${ONLY:+-only $$ONLY} -results evals/RESULTS.md
 test-load: ## N concurrent haiku sessions for T minutes, one conversation each: make test-load AGENTS=10 MINUTES=3
 	python3 scripts/loadtest.py --agents $${AGENTS:-10} --minutes $${MINUTES:-3} --interval $${INTERVAL:-6}
 test-swarm: ## N agents, N identities, one shared conversation (docs/reference/02_swarm.md): make test-swarm AGENTS=a,b,c MINUTES=5 EXAMPLE=parallel-docs (or TASK="...")

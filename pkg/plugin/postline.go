@@ -98,6 +98,8 @@ func renderPostLine(p postLine) string {
 		extra += " reply-to:" + cleanField(e.ReplyTo)
 	}
 
+	extra += actionNote(m)
+
 	if p.Limit > 0 && len(text) > p.Limit {
 		cut := p.Limit
 		for cut > 0 && !utf8.RuneStart(text[cut]) {

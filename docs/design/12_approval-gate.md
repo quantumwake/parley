@@ -1,0 +1,285 @@
+# The approval gate
+
+Status: built, not released.
+
+**Problem.** Nothing checked an approval. An agent could run `gh pr merge`
+with no approval. An approval named no repo, PR or commit. It stayed good
+for 24 hours and could be used again. A free-text instruction from Slack
+could read as an approval, and nobody could revoke one.
+
+**Decision.** parley checks each shell command of an agent before it runs.
+A merge, a release or a delete runs only with a fresh, unused approval from
+the Slack gateway, for that exact target, asked by the same session.
+kubectl and helm never run.
+
+**The hook is a guard against mistakes, not a security boundary.** An agent
+that writes a merge into a script file, or calls the GitHub API from Python,
+is not stopped by it. The boundary is on GitHub: see "Phase 2" below.
+
+## In plain words
+
+An agent wants to merge PR 42 of `acme/app` at commit `154bec2…`.
+
+1. It asks, and names the action in fields:
+
+   ```bash
+   parley post statefs --kind ask_merge --text 'Merge acme/app #42?' \
+     --action repo=acme/app,pr=42,head=154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0
+   ```
+
+2. Slack shows the PR and the commit. Dana clicks **Approve**. The gateway
+   writes a `post.decision` that carries the same action.
+3. The agent runs the merge with the approval in front:
+
+   ```bash
+   PARLEY_APPROVAL=01J… PARLEY_CHANNEL=statefs gh pr merge 42 -R acme/app --squash \
+     --match-head-commit 154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0
+   ```
+
+4. Before the shell runs it, the agent CLI's hook runs
+   `parley gate check --hook claude`. The gate reads the channel, checks the
+   decision, and marks the approval used. The merge runs.
+
+A second `gh pr merge` with the same approval is denied. So is PR 43, another
+commit, a release, a merge an hour and a minute later, and a merge after
+Dana clicks **Revoke**.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant H as CLI hook
+    participant G as parley gate
+    participant C as Channel (statefs)
+    participant S as Slack gateway
+    A->>C: post ask_merge --action repo, pr, head
+    C->>S: question
+    S->>C: post.decision approved (action, decided_at)
+    A->>H: Bash: PARLEY_APPROVAL=… gh pr merge 42 … --match-head-commit …
+    H->>G: parley gate check --hook claude
+    G->>C: read the rows
+    G->>G: judge, match, window, mark used (O_EXCL)
+    G->>C: post status, content.used_approval
+    G-->>H: allow (exit 0) or deny (exit 2, reason)
+    H-->>A: the command runs, or the reason
+```
+
+## The rules
+
+A command that is not gated passes at once. The gate reads no profile and no
+network for it.
+
+A gated command passes only when all of these are true:
+
+| Rule | Detail |
+|---|---|
+| Prefix | Each gated command carries `PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel>` as plain text. One line names one approval and one kind. |
+| Approved | `parley approve check`'s judge says yes: the pinned gateway's stamp, the position, the session the decision is to. |
+| Kind | Only `post.ask_merge` approves a merge, `ask_release` a release, `ask_delete` a delete. `ask_approval` and an older `post.question` never pass. |
+| Session | The question was posted by the session that runs the command. |
+| Action | The question has a valid `content.action` of the command's kind. The decision carries the same action. |
+| Target | Merge: repo, PR and `--match-head-commit` equal the action. Release: repo, tag and the pinned commit. Delete: the target, and the repo when either names one (see "The target of a delete"). |
+| Window | From `decided_at`: 1 hour for a merge, 15 minutes for a release or a delete. `decided_at` must be the row's `ts_ms`, in the gateway's form. The gate accepts a decision dated up to 5 minutes in the future (clock skew), so the longest window is 65 minutes for a merge and 20 minutes for a release or a delete. |
+| Once | When it allows, the gate claims `<data dir>/approvals-used/<question id>` with `O_EXCL` (two checks at once: one wins), then posts a status with `content.used_approval` to the channel. A record in the channel denies, so deleting the file does not make the approval new. |
+| Revoke | A `revoked` decision wins, whatever the order of the rows. |
+
+Every other answer denies: refused, revoked, chosen, an unknown word, no
+answer, an error. An instruct post never approves: the judge reads only
+`post.decision` and `post.answer` rows of the gateway.
+
+## What may run: an allow-list
+
+The gate reads every command of a line: the commands of `;`, `&&`, `|`,
+subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
+`find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
+others. A command of `gh` or `git` runs with no approval only when it is on
+the safe list. `kubectl`, `helm` and `hub` never run. `curl`, `wget`,
+`http`, `https` and `xh` never run when a word names `github.com` or is not
+literal: use `gh`.
+
+| Tool | Safe with no approval |
+|---|---|
+| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
+| gh | pr view, list, create, diff, checks, comment, edit, status, checkout; issue view, list, create, comment, status; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
+| kubectl, helm, hub | nothing |
+| curl, wget, http, https, xh | a call with literal words only, none of which names `github.com` |
+
+| Kind | Commands a person can approve |
+|---|---|
+| merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
+| release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
+| delete | `gh repo delete`; `gh release delete`; `gh api -X DELETE repos/…`; `git push <remote> --delete <branch>` or `:<branch>` |
+
+Notes on the approvable commands:
+
+- `gh pr merge --auto` is approvable. The gate checks the command, not the
+  merge. GitHub can merge later, after the hour, when the checks pass.
+- `gh workflow run` reads the tag from `-f tag=`, else `-f version=`, and
+  the commit from `-f sha=`, else `-f head=`, else `-f commit=`. The
+  approval names the repo, the tag and the commit only. The workflow name
+  and `--ref` are not part of the approval: one release approval passes
+  any one workflow run of that repo with that tag and commit.
+
+### The target of a delete
+
+The gate compares the text of `target` with the text of the command,
+exactly, and the repo without letter case. Every gated delete has a repo,
+so the approval must name `repo=owner/name` too. Write the target as the
+command names it:
+
+| Command | `target` | Example |
+|---|---|---|
+| `git push <remote> --delete <branch>` or `<remote> :<branch>` | the name, without `refs/heads/` | `repo=acme/app,target=old-feature` |
+| `gh release delete <tag> -R O/N` | the tag | `repo=acme/app,target=v1.2.3` |
+| `gh repo delete O/N` | `owner/name` | `repo=acme/app,target=acme/app` |
+| `gh api -X DELETE <path>` | the path from `repos/`: no leading `/`, no `?query`, no trailing `/` | `repo=acme/app,target=repos/acme/app/git/refs/heads/old-feature` |
+
+The target is a name, not an object. One approval for `v1.2.3` in
+`acme/app` passes each delete of that name in that repo:
+`gh release delete v1.2.3` with or without `--cleanup-tag` (which deletes
+the tag too), `git push origin --delete v1.2.3` and `git push origin
+:v1.2.3`. In the same way, `target=acme/app` passes `gh repo delete
+acme/app` and a delete of a branch named `acme/app`. Slack shows the same
+text to the person.
+
+A delete outside GitHub, for example of a statefs namespace, is not a
+gated command: the gate does not see it. Ask first, and act only when
+`parley approve check` says `approved: `.
+
+Everything else of those tools is denied, with a reason that names the
+approval path. Also denied, always:
+
+- a command name that is not a literal word: `$K`, `$(…)`, a backtick, a
+  brace or a glob, a zsh `=name`;
+- a gated tool inside another program: `npx gh`, `script … gh`,
+  `tmux new 'kubectl …'`, `xargs gh`, `find -exec gh`;
+- any variable in front of `gh` or `git` other than `PARLEY_APPROVAL` and
+  `PARLEY_CHANNEL` (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `GIT_EDITOR`,
+  `EDITOR`, `PAGER`, `GH_*`, …), and `export` of such a variable;
+- every git option before the command except `-C` and `--no-pager`: no
+  `-c`, `--config-env`, `--git-dir` or `--work-tree`; no aliases;
+- a git program by its own name (`git-push`, `git-receive-pack`, any path
+  into git-core);
+- gh with `GH_HOST`, `GH_REPO` or a token in the env, `--hostname`, a PR URL
+  of another host, a repo named twice, or short switches written together
+  (`-yR…`, which can hide a `-R`);
+- `gh api` with a path that is not clean (`//`, `/./`, `repositories/<id>`),
+  a URL of another host, or `graphql`;
+- a shell that reads its script from a pipe or a process substitution.
+
+A text in quotes is not a command: `echo "gh pr merge 1"` passes. A line
+that the gate cannot read is denied.
+
+## How each agent CLI runs the check
+
+| CLI | Hook | On deny | When the gate fails or times out |
+|---|---|---|---|
+| Claude Code | plugin `hooks/hooks.json`, PreToolUse on every tool (Bash and Monitor take a command), 30 s, through `scripts/parley-gate` | exit 2, reason on stderr; JSON `permissionDecision: deny` | The command runs. Claude Code has no fail-closed switch. The gate denies by itself after 20 s. |
+| Codex | `~/.codex/hooks.json` PreToolUse (`parley setup codex`), 30 s, through `~/.parley/hooks/parley-gate` | exit 2 and the same JSON | The command runs. |
+| Cursor Agent | `~/.cursor/hooks.json` preToolUse, `failClosed: true` | exit 2; JSON `permission: deny` | Denied. |
+| Grok | `~/.grok/hooks/parley.json` PreToolUse, `failClosed: true` | exit 2 and the Claude JSON | Denied. |
+| Antigravity, others | none that parley can deny with | — | Use `parley gate run -- <command>`, which checks, then runs. Nothing stops the agent from running the command without it. |
+
+Each hook runs the script `parley-gate` (`scripts/parley-gate`; `parley
+setup` writes the same file to `~/.parley/hooks/parley-gate`). A tool call
+with no command passes at once. The script never builds or downloads
+parley (`PARLEY_NO_FETCH`), so it answers fast. When the parley it finds
+does not answer `parley gate check -- true` with an allow (an old parley,
+or none), the script decides by itself, more strictly than the gate: it
+refuses a line that names gh, git, kubectl, helm, hub or github.com, unless
+the line is one plain git read or commit, and a line with `$( )`,
+backticks, a backslash or `eval`. The reason says "parley is older than
+the plugin: upgrade parley; gated commands are refused until then". Every
+other line runs.
+
+The gate stops mistakes and casual workarounds. It does not stop an agent
+that writes the command into a script file and runs the file, or that uses
+another language's process call.
+
+## Phase 2: the boundary on GitHub
+
+The hook guards against mistakes. The boundary must be where the merge and
+the tag happen, on GitHub:
+
+1. The owner installs a GitHub App for the Slack gateway, with the
+   permission "Commit statuses: write" on the repositories.
+2. When the owner approves an `ask_merge` in Slack, the gateway sets the
+   commit status `parley/approval` to `success` on `action.head`, with the
+   question id in its description. A revoke sets it to `failure`.
+3. The owner adds a branch ruleset on `main` (and `master`): require a pull
+   request, and require the status check `parley/approval` from that App.
+   No bypass for the agents' accounts.
+4. The owner adds a tag ruleset on `v*`: only the release workflow (or the
+   App) may create or delete such a tag.
+5. The agents' tokens keep "contents: write" for their feature branches, and
+   lose admin, so `--admin` cannot skip the rules.
+
+Then a merge without the click fails on GitHub, whatever the agent runs. The
+hook stays as the fast, readable "no" in the session.
+
+## Data contract with the Slack gateway
+
+statefs-slack SPEC-0010 is the source. In short:
+
+- The question: `content.action` = `{kind, repo, pr, head, tag, target}`,
+  only the fields of its kind. `pr` is a JSON number. `head` is the full
+  commit (40 or 64 lowercase hex). A sealed row can give it as text.
+- The decision: `content.slack` has `decision` (`approved`, `refused`,
+  `revoked`), `decided_at` (`2026-12-19T03:10:00.123Z`, equal to `ts_ms`),
+  `reason` (refusals only) and `action` (the question's, unchanged).
+- A revoke is a second decision with its own id.
+
+## Layers
+
+| Level | What |
+|---|---|
+| C0 | An agent's merge, release or delete waits for a person's click, once. |
+| C1 | Agent CLI → hook → `parley gate` → the channel in statefs ← the Slack gateway. |
+| C2 | `cmd/parley` (wiring), `pkg/gatecli` (the command and the hook replies), `pkg/gate` (the use case), `pkg/plugin` (the judge and the channel adapter). |
+| C3 | `pkg/gate`: `shell.go` and `expand.go` read a line; `classify.go` names the op; `gate.go` is `Check`. Four ports, each with a fake in `marker.go`: `Approvals` (the evidence of a channel) and `Recorder` (the record of a use in the channel), both adapted by `pkg/plugin/gateevidence.go`; `Marker` (the O_EXCL file, `marker.go`); `Repos` (the repo of a git remote, `gitrepo.go`). |
+| C4 | `Check`: parse → classify → one approval → evidence → kind → session → action → window → target → used record → mark used → record the use. |
+
+C3, the ports of `pkg/gate`:
+
+```mermaid
+flowchart LR
+    CLI[pkg/gatecli: gate check, gate run] --> Check[gate.Check]
+    Check --> Classify[shell.go, expand.go, classify.go]
+    Check --> Approvals[[Approvals]]
+    Check --> Marker[[Marker]]
+    Check --> Recorder[[Recorder]]
+    Classify --> Repos[[Repos]]
+    Approvals --> GE[pkg/plugin gateevidence.go: read the channel]
+    Recorder --> GE2[pkg/plugin gateevidence.go: post content.used_approval]
+    Marker --> FM[marker.go FileMarker: O_EXCL file]
+    Repos --> GR[gitrepo.go GitFiles: .git/config]
+    GE --> CH[(channel in statefs)]
+    GE2 --> CH
+```
+
+## The eval
+
+`make eval-gate` runs the agent CLIs headless on nine scenarios
+(`evals/scenarios`) with a fake parley, gh, git, kubectl and helm. The fake
+parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
+
+## Decisions
+
+- After the second review: git is a command runner (`rebase --exec`,
+  `GIT_SSH_COMMAND`, `-c gpg.program`, `GIT_CONFIG_*` push refspecs,
+  `git-push` by path, a fetch that writes a tag). The gate now denies every
+  env prefix on gh and git, every `-c`, the child-exec flags, fetch
+  refspecs with a destination, and every push but the full-target form.
+- The gate is an allow-list, after the security review of the first
+  version found one-line bypasses of a deny-list (`gh pr -R x merge`,
+  `git push` with an upstream on main, `$K`, brace expansion, `npx gh`, gh
+  api URLs, curl with the gh token).
+- The gate requires `-R owner/name` (or a github.com PR URL) on approved gh
+  commands. It does not guess the repo from the git remotes, as `gh` does.
+- A direct push to `main` is never approvable: it names no PR and no head.
+- The approval is read only from the command's own env prefix, never from
+  the environment of the hook. `parley gate run` also reads its own
+  environment, because there the prefix is on parley.
+- One approval is one use for one command line. A release that tags and
+  pushes is one line, with the prefix on each gated command.
+- `parley approve check` stays as it was for questions with no action. The
+  gate is the place that requires an action.

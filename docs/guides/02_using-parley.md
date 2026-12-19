@@ -359,18 +359,69 @@ question says commit 154bec2, the command that acts must act on commit
 Worked example: merge a pull request at one commit.
 
 ```sh
-# 1. Ask. Say the exact thing, with the commit.
+# 1. Ask. Say the exact thing, and name it in --action with the full commit.
 parley post platform --kind ask_merge \
-  --text 'Merge acme/app #42 at commit 154bec2 to main?'
+  --text 'Merge acme/app #42 at commit 154bec2 to main?' \
+  --action repo=acme/app,pr=42,head=154bec2...full-sha
 
 # 2. Wait. A person answers in Slack. The answer is a post.decision in the channel.
 
 # 3. Check the answer. Say the permission with --needs, and the id of the question.
 #    Merge only that commit: GitHub refuses if the pull request has a new one.
+#    The approval goes in front of the merge, for the approval gate.
 out="$(parley approve check 01JABC... --channel platform --needs merge)" \
   && [ "${out#approved: }" != "$out" ] \
-  && gh pr merge 42 --match-head-commit 154bec2...full-sha
+  && PARLEY_APPROVAL=01JABC... PARLEY_CHANNEL=platform \
+     gh pr merge 42 -R acme/app --match-head-commit 154bec2...full-sha
 ```
+
+`--action` is required on `ask_merge`, `ask_release` and `ask_delete`:
+
+| Kind | `--action` |
+|---|---|
+| `ask_merge` | `repo=owner/name,pr=N,head=<full commit id>` |
+| `ask_release` | `repo=owner/name,tag=T,head=<full commit id>` |
+| `ask_delete` | `repo=owner/name,target=<name>`: see the table below |
+
+parley refuses a short commit id, a `pr` that is not a number, and a key it
+does not know, before it posts. The gateway shows these fields in Slack, and
+its decision carries them.
+
+The gate compares the target of a delete with the command as text. Write it
+as the command names it:
+
+| Command | `target` |
+|---|---|
+| `git push origin --delete <branch>` or `git push origin :<branch>` | the branch name, without `refs/heads/` |
+| `gh release delete <tag> -R owner/name` | the tag |
+| `gh repo delete owner/name` | `owner/name` |
+| `gh api -X DELETE repos/...` | the API path from `repos/`, with no leading `/` |
+
+The target is a name, not an object: one approval for the tag `v1.2.3`
+passes each delete of that name in the repo, `gh release delete` (also with
+`--cleanup-tag`) and `git push origin --delete v1.2.3` or `:v1.2.3`. A
+delete outside GitHub, for example of a statefs namespace, is not a gated
+command. Ask first, and act only when `parley approve check` says
+`approved: `.
+
+For `gh workflow run`, the gate reads the tag from `-f tag=` (or
+`version=`) and the commit from `-f sha=` (or `head=`, `commit=`). The
+workflow name and `--ref` are not part of the approval.
+
+**The approval gate.** In Claude Code, Codex, Cursor and Grok, parley checks
+each shell command before it runs (`parley gate check`). A merge, a release
+or a delete runs only with `PARLEY_APPROVAL=<question id>
+PARLEY_CHANNEL=<channel>` in front, and only when the approval is for that
+repo, PR, commit, tag or target, from this session, not used before, and
+new: 1 hour for a merge, 15 minutes for a release or a delete. The gate
+accepts 5 minutes of clock skew, so the longest window is 65 or 20
+minutes. `gh pr merge --auto` is approvable, and GitHub can then merge
+after the hour. A revoke in Slack ends it. `kubectl` and `helm` never run.
+In another agent CLI, run the step as `parley gate run -- <command>`. The
+design record [12_approval-gate.md](../design/12_approval-gate.md) has the
+rules and how each CLI runs the check.
+
+The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. In Claude Code and Codex, a command runs when the hook fails or times out; the gate answers "deny" by itself after 20 seconds to keep that rare.
 
 `parley approve check` writes one line and nothing to the channel. **Only
 exit 0 is a yes, and the line of a yes starts with `approved: `.** For any

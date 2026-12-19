@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -322,6 +323,11 @@ func writeGrokHooks(home, exe string) error {
 	for _, event := range grokHookEvents {
 		hooks[event.name] = mergeNestedHook(hooks[event.name], exe, event.name, event.timeout)
 	}
+	gate, err := gateHookCommand(home, exe, "grok")
+	if err != nil {
+		return err
+	}
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), gateNestedHook(gate, "grok"))
 	return writeJSON(path, data)
 }
 
@@ -341,6 +347,44 @@ var grokHookEvents = []struct {
 	{"SubagentStop", 10},
 	{"Stop", 30},
 	{"SessionEnd", 3},
+}
+
+// gateHookScript is parley-gate.sh, the same file as scripts/parley-gate of
+// the Claude plugin (a test keeps the two the same). It runs `parley gate
+// check --hook <cli>`; with a parley that has no gate command, it refuses
+// only the gated forms by a fixed pattern, so an old binary never stops
+// every command.
+//
+//go:embed parley-gate.sh
+var gateHookScript []byte
+
+// gateHookCommand writes the hook script under <home>/.parley/hooks and
+// answers the command a CLI runs for the gate.
+func gateHookCommand(home, exe, host string) (string, error) {
+	path := filepath.Join(home, ".parley", "hooks", "parley-gate")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+
+	if err := os.WriteFile(path, gateHookScript, 0o755); err != nil {
+		return "", err
+	}
+
+	return strconv.Quote(path) + " " + host + " " + strconv.Quote(exe), nil
+}
+
+// gateNestedHook is the approval gate on a pre-tool hook of the nested form
+// (Grok, Codex). It gets 30 seconds, and the binary denies by itself after
+// 20 (pkg/gatecli). failClosed makes Grok deny a call when the gate crashes
+// or times out; on Codex a gate that crashes lets the call run
+// (docs/design/12_approval-gate.md).
+func gateNestedHook(command, host string) map[string]any {
+	h := map[string]any{"type": "command", "command": command, "timeout": 30}
+	if host == "grok" {
+		h["failClosed"] = true
+	}
+
+	return map[string]any{"hooks": []any{h}}
 }
 
 func mergeNestedHook(existing any, exe, event string, timeout int) []any {
@@ -430,6 +474,14 @@ func writeCursorHooks(home, exe string) error {
 	for _, event := range cursorHookEvents {
 		hooks[event.name] = mergeCursorEvent(hooks[event.name], cmd, event.timeout)
 	}
+	// The approval gate. Cursor lets a call run when a hook fails, unless
+	// the hook says failClosed (cursor-agent's hook runner).
+	command, err := gateHookCommand(home, exe, "cursor")
+	if err != nil {
+		return err
+	}
+	gate := map[string]any{"command": command, "timeout": 30, "failClosed": true}
+	hooks["preToolUse"] = append(hooks["preToolUse"].([]any), gate)
 	return writeJSON(path, data)
 }
 
@@ -567,7 +619,11 @@ func setupCodex(_ context.Context) error {
 	fmt.Println("Registering Parley hooks and skill for Codex CLI...")
 	dropOldMCP(home, "codex")
 
-	if err := upsertCodexHooks(filepath.Join(home, ".codex", "hooks.json"), exe); err != nil {
+	gate, err := gateHookCommand(home, exe, "codex")
+	if err != nil {
+		return err
+	}
+	if err := upsertCodexHooks(filepath.Join(home, ".codex", "hooks.json"), exe, gate); err != nil {
 		return fmt.Errorf("failed to update Codex hooks: %w", err)
 	}
 	fmt.Println("Parley hooks and skill registered for Codex CLI (trust the hooks in /hooks)")
@@ -575,7 +631,7 @@ func setupCodex(_ context.Context) error {
 	return installHostSkill(".codex/skills")
 }
 
-func upsertCodexHooks(path, exe string) error {
+func upsertCodexHooks(path, exe, gate string) error {
 	data := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
 		if err := json.Unmarshal(b, &data); err != nil {
@@ -591,6 +647,7 @@ func upsertCodexHooks(path, exe string) error {
 	for _, event := range events {
 		hooks[event] = mergeCodexEvent(hooks[event], exe, event)
 	}
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), gateNestedHook(gate, "codex"))
 	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err

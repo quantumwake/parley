@@ -23,6 +23,7 @@ import (
 
 	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/enroll"
+	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/tui"
@@ -32,6 +33,12 @@ import (
 var version string
 
 func main() {
+	// The approval gate reads a command line that can hold flags of its own
+	// (--profile, --help): it runs before any of them is read (gate.go).
+	if len(os.Args) > 1 && os.Args[1] == "gate" {
+		os.Exit(gatecli.Main(os.Args[2:], realGateIO()))
+	}
+
 	// --profile is global: it is taken out of the arguments before any
 	// command parses its own flags, and every resolution in this process
 	// (and in the processes it starts) uses it.
@@ -334,6 +341,15 @@ SETUP
                                   (neither: machine default)   --tenant T
   parley approve check <question id> --channel <name> [--needs merge|release|delete]
                                 is an approval from Slack true? exit 0 is a yes; anything else: do not act
+  parley gate check -- '<command line>'
+                                the approval gate: may this command run? A merge, a release or a delete
+                                needs an approved ask_* with --action, and the prefix
+                                PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel>; one use, 1 hour
+                                (merge) or 15 minutes; kubectl and helm never. One JSON line;
+                                exit 0 allow, 1 deny, 2 error
+                                  --hook claude|codex|cursor|grok  read the CLI's pre-tool hook JSON on stdin
+  parley gate run -- <program> [args...]
+                                check the command, then run it (for an agent CLI with no pre-command hook)
   parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's
@@ -394,7 +410,9 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                   which a shell cannot quote safely
                                   --to <user>  --reply-to <event id>  --tags a,b
                                 ask a person in Slack: --kind ask_approval|ask_merge|ask_release|ask_delete
-                                  (then parley approve check reads the decision)
+                                  ask_merge|ask_release|ask_delete need --action: repo=owner/name,pr=N,head=<full commit id>
+                                  | repo=owner/name,tag=T,head=<full commit id> | target=<text>[,repo=owner/name]
+                                  (then parley approve check reads the decision, and parley gate check guards the step)
                                 or work: --kind request | claim [--reply-to <request> | --subject <path|branch|PR>] | close --reply-to <claim> --outcome resolved|handed_over|dropped
                                   board: request/claim --stage <key>; --kind move --reply-to <claim> --stage <key> [--evidence E]
                                   the channel you post in is the board; --project is the old project id and is not required
@@ -1095,6 +1113,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 	user := fs.String("user", "", "member username to grant")
 	access := fs.String("access", "read", "read | write | read,write")
 	as := fs.String("as", "", "join: the handle to speak under in this conversation (distinguishes sessions that share one identity)")
+	action := fs.String("action", "", "ask_merge: repo=owner/name,pr=N,head=<full commit id>; ask_release: repo=owner/name,tag=T,head=<full commit id>; ask_delete: target=<text>[,repo=owner/name]")
 	identity := fs.String("identity", "", "identity file to act as, or a name under ~/.statefs/identities (default: the session or project pin, else the configured identity)")
 	if err := fs.Parse(flags); err != nil {
 		return err
@@ -1148,7 +1167,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
 			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
-			plugin.WithRefused(*refusedWho, *refusedBy))
+			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action))
 	case "read":
 		if *wait == 0 && *waitSecs > 0 {
 			*wait = time.Duration(*waitSecs) * time.Second

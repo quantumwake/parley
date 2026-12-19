@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -63,10 +64,17 @@ func TestWriteGrokHooksMerges(t *testing.T) {
 	}
 	hooks := got["hooks"].(map[string]any)
 	for _, event := range grokHookEvents {
+		want := 1
+		if event.name == "PreToolUse" {
+			want = 2 // parley hook, and the approval gate
+		}
 		arr, ok := hooks[event.name].([]any)
-		if !ok || len(arr) != 1 {
+		if !ok || len(arr) != want {
 			t.Fatalf("%s: %s", event.name, b)
 		}
+	}
+	if !strings.Contains(string(b), `/.parley/hooks/parley-gate\" grok \"/bin/parley\"`) || !strings.Contains(string(b), `"failClosed": true`) {
+		t.Fatalf("no fail-closed gate hook: %s", b)
 	}
 	if !strings.Contains(string(b), "hook --event PreToolUse") || !strings.Contains(string(b), "hook --event SessionEnd") {
 		t.Fatalf("commands: %s", b)
@@ -107,8 +115,12 @@ func TestWriteCursorHooksMerges(t *testing.T) {
 		}
 	}
 	pre := hooks["preToolUse"].([]any)
-	if len(pre) != 2 {
-		t.Fatalf("preToolUse should keep the other command and one parley hook, got %s", b)
+	if len(pre) != 3 {
+		t.Fatalf("preToolUse should keep the other command, one parley hook and one gate, got %s", b)
+	}
+	gateHook := pre[2].(map[string]any)
+	if gateHook["command"] != strconv.Quote(filepath.Join(home, ".parley", "hooks", "parley-gate"))+` cursor "/bin/parley"` || gateHook["failClosed"] != true || gateHook["timeout"] != float64(30) {
+		t.Fatalf("gate hook: %v", gateHook)
 	}
 	if !strings.Contains(string(b), "/usr/bin/other") || !strings.Contains(string(b), `\"/bin/parley\" hook`) {
 		t.Fatalf("commands: %s", b)
@@ -190,7 +202,7 @@ func TestUpsertCodexHooksKeepsOthers(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertCodexHooks(path, "/bin/parley"); err != nil {
+	if err := upsertCodexHooks(path, "/bin/parley", `"/h/.parley/hooks/parley-gate" codex "/bin/parley"`); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
@@ -222,6 +234,13 @@ func TestUpsertCodexHooksKeepsOthers(t *testing.T) {
 	}
 	if timeout("SessionEnd") != 3 {
 		t.Fatalf("SessionEnd timeout %d; Codex allows at most 3s", timeout("SessionEnd"))
+	}
+	if err := upsertCodexHooks(path, "/bin/parley", `"/h/.parley/hooks/parley-gate" codex "/bin/parley"`); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(path)
+	if strings.Count(string(b), `parley-gate\" codex`) != 1 {
+		t.Fatalf("the gate hook once on PreToolUse: %s", b)
 	}
 }
 

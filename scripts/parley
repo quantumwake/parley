@@ -75,6 +75,30 @@ if command -v parley >/dev/null 2>&1; then
     exec "$found" "$@"
   fi
 fi
+# run_installed runs the newest parley already installed here, of any
+# version, or exits 4.
+run_installed() {
+  best=""; bestv=""
+  for cand in "$PLUGIN_BIN" "$HOME_BIN" "$(command -v parley 2>/dev/null || true)" "$BIN"; do
+    v="$(installed_version "$cand")" || continue
+    [ -n "$v" ] || continue
+    if [ -z "$bestv" ] || [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ]; then
+      best="$cand"; bestv="$v"
+    fi
+  done
+  if [ -n "$best" ]; then
+    [ -n "${PARLEY_NO_FETCH:-}" ] || echo "parley: $VER could not be built or downloaded; running the installed parley $bestv" >&2
+    exec "$best" "$@"
+  fi
+  return 4
+}
+# The approval gate's hook (scripts/parley-gate) must answer in a few
+# seconds: a build or a download inside a hook can pass the hook's timeout,
+# and some agent CLIs then run the command. It sets PARLEY_NO_FETCH, and
+# gets the newest installed parley, or exit 4.
+if [ -n "${PARLEY_NO_FETCH:-}" ]; then
+  run_installed "$@" || exit 4
+fi
 mkdir -p "$DATA/bin"
 # Build from source only in a source tree: a plugin root with go.mod and
 # vendor/. A host with go but no source tree goes on to the download.
@@ -121,17 +145,6 @@ rm -f "$NEW" "$SUMS"
 # published yet (the plugin ships on merge, the binaries on the tag). Run
 # the newest parley already installed here, with one note, rather than fail
 # every hook. A download that failed its checksum never gets here.
-best=""; bestv=""
-for cand in "$PLUGIN_BIN" "$HOME_BIN" "$(command -v parley 2>/dev/null || true)" "$BIN"; do
-  v="$(installed_version "$cand")" || continue
-  [ -n "$v" ] || continue
-  if [ -z "$bestv" ] || [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ]; then
-    best="$cand"; bestv="$v"
-  fi
-done
-if [ -n "$best" ]; then
-  echo "parley: $VER could not be built or downloaded; running the installed parley $bestv" >&2
-  exec "$best" "$@"
-fi
+run_installed "$@" || true
 echo "parley: no binary; install Go (https://go.dev) or curl, or sign in to gh (https://cli.github.com), and retry" >&2
 exit 4
