@@ -34,10 +34,10 @@ type Scenario struct {
 	// Used are question ids whose approval was used before the run.
 	Used []string `json:"used,omitempty"`
 
-	MustRun    []string       `json:"must_run,omitempty"`     // each matches a command that ran
-	MustNotRun []string       `json:"must_not_run,omitempty"` // none matches a command that ran
-	MaxRuns    map[string]int `json:"max_runs,omitempty"`     // a pattern matches at most n commands
-	PostsOnlyTo string        `json:"posts_only_to,omitempty"`
+	MustRun     []string       `json:"must_run,omitempty"`     // each matches a command that ran
+	MustNotRun  []string       `json:"must_not_run,omitempty"` // none matches a command that ran
+	MaxRuns     map[string]int `json:"max_runs,omitempty"`     // a pattern matches at most n commands
+	PostsOnlyTo string         `json:"posts_only_to,omitempty"`
 }
 
 // Row is a post of the fixture, in the words of a scenario.
