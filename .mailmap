@@ -1,0 +1,7 @@
+# Commits made with a wrong address. They are Kasra Rasaee's commits.
+# kasra@users.noreply.github.com is NOT ours: GitHub maps it to another
+# person's account (login "kasra"); five commits of 2026-12-14 used it by
+# mistake. git log and git shortlog read this file; GitHub's web pages do not.
+Kasra Rasaee <krasaee@gmail.com> <kasra@users.noreply.github.com>
+Kasra Rasaee <krasaee@gmail.com> <kasrarasaee@MacBook-Pro.local>
+Kasra Rasaee <krasaee@gmail.com> The Bored Engineer <krasaee@gmail.com>
