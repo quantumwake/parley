@@ -109,6 +109,8 @@ var Commands = []Command{
 	{Name: "statusline", Group: GroupMachine, Short: "one line for an agent CLI's status bar", Outside: true, Advanced: true},
 	{Name: "gateway", Args: "[confirm]", Group: GroupMachine, Short: "the Slack gateway parley trusts", Terminal: true, Advanced: true},
 	{Name: "approve check", Args: "<question>", Group: GroupMachine, Short: "is an approval from Slack true", Advanced: true},
+	{Name: "gate check", Args: "-- '<command line>'", Group: GroupMachine, Short: "may this command run: the approval gate", Advanced: true},
+	{Name: "gate run", Args: "-- <program> [args...]", Group: GroupMachine, Short: "run a command only if the approval gate allows it", Outside: true, Advanced: true},
 	{Name: "delegate allow", Group: GroupMachine, Short: "let one agent session write as a person", Outside: true, Advanced: true},
 	{Name: "delegate list", Group: GroupMachine, Short: "which sessions may do that", Advanced: true},
 	{Name: "delegate revoke", Args: "[id]", Group: GroupMachine, Short: "take that back", Advanced: true},
