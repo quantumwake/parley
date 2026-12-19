@@ -20,6 +20,13 @@ func WithAction(flag string) PostOption {
 	return func(o *postOptions) { o.action = flag }
 }
 
+// withUsedApproval marks a status post as the gate's record that the
+// approval of qid was used (gateevidence.go). It is not a flag: only the gate
+// writes it.
+func withUsedApproval(qid string) PostOption {
+	return func(o *postOptions) { o.usedApproval = qid }
+}
+
 // postAction checks --action against the kind of the post, and answers the
 // action to store as content.action (nil for a post with no action).
 //

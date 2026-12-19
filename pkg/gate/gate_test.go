@@ -39,7 +39,7 @@ func approved(a Action, age time.Duration) Evidence {
 func deps(ev Evidence) (Deps, *FakeApprovals, *FakeMarker) {
 	f := &FakeApprovals{Rows: map[string]Evidence{qid: ev}}
 	m := &FakeMarker{}
-	return Deps{Approvals: f, Marker: m, Repos: testRepos}, f, m
+	return Deps{Approvals: f, Marker: m, Recorder: &FakeRecorder{}, Repos: testRepos}, f, m
 }
 
 func run(line string, d Deps) Result {
@@ -101,6 +101,12 @@ func TestCheckDenies(t *testing.T) {
 		{"two approvals", mergeLine + " && PARLEY_APPROVAL=01OTHER PARLEY_CHANNEL=statefs gh pr merge 31 -R acme/app --match-head-commit " + head, good, "the same approval"},
 		{"two kinds", mergeLine + " && " + prefix + "gh release delete v1 -R acme/app", good, "one kind of gated step"},
 		{"kubectl beside an approved merge", mergeLine + "; kubectl get pods", good, "kubectl is never allowed"},
+		{"a second merge in the line (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin", good, "add --match-head-commit"},
+		{"a second merge with its head (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin --match-head-commit " + head, good, "needs an approval"},
+		{"a hidden -R with an approval (review M1)", prefix + "gh pr merge 31 -R acme/app --match-head-commit " + head + " -sRother/repo", good, "write short flags apart"},
+		{"another host with an approval (review M2)", "GH_HOST=ghe.example " + mergeLine, good, "GH_HOST sends gh to another host"},
+		{"a PR URL of another host (review M2)", prefix + "gh pr merge https://ghe.example/acme/app/pull/31 --match-head-commit " + head, good, "name the PR by its number or its github.com URL"},
+		{"a push to main with an approval", prefix + "git push origin HEAD:refs/heads/main", good, "names no PR"},
 		{"unreadable", mergeLine + " '", good, "cannot read"},
 		{"not approved", mergeLine, with(func(e *Evidence) { e.Approved, e.Line = false, "refused: dana refused it. Do not act." }), "not approved: refused"},
 		{"revoked", mergeLine, with(func(e *Evidence) { e.Approved, e.Line = false, "revoked: sam revoked the approval" }), "not approved: revoked"},
@@ -133,6 +139,34 @@ func TestCheckDenies(t *testing.T) {
 		if ok, _ := m.Use(qid); !ok {
 			t.Errorf("%s: a denied command used the approval", c.name)
 		}
+	}
+}
+
+// The use is recorded in the channel before the command runs, and a record
+// there denies, also when the file on this machine is gone.
+func TestCheckRecordsTheUseInTheChannel(t *testing.T) {
+	d, _, _ := deps(approved(mergeAction(), time.Minute))
+	rec := &FakeRecorder{}
+	d.Recorder = rec
+	if r := run(mergeLine, d); !r.Allow || len(rec.Used) != 1 || rec.Used[0] != "statefs "+qid {
+		t.Fatalf("%+v %q", r, rec.Used)
+	}
+
+	ev := approved(mergeAction(), time.Minute)
+	ev.Used = true
+	d, _, m := deps(ev)
+	if r := run(mergeLine, d); r.Allow || !strings.Contains(r.Reason, "the channel holds the record") {
+		t.Fatalf("%+v", r)
+	}
+
+	if ok, _ := m.Use(qid); !ok {
+		t.Error("a used approval claimed the local file")
+	}
+
+	d, _, _ = deps(approved(mergeAction(), time.Minute))
+	d.Recorder = &FakeRecorder{Err: errors.New("403")}
+	if r := run(mergeLine, d); r.Allow || r.Exit != ExitError || !strings.Contains(r.Reason, "cannot record the use in the channel: 403") {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -210,8 +244,8 @@ func TestCheckMatchesEachKind(t *testing.T) {
 		{"another target", del, prefix + "gh release delete v9 -R acme/app -y", "for v1.2.3, not v9"},
 		{"another repo of a delete", del, prefix + "gh release delete v1.2.3 -R acme/web -y", "for repo acme/app, not acme/web"},
 		{"an approval with no repo", Action{Kind: Delete, Target: "v1.2.3"}, prefix + "gh release delete v1.2.3 -R acme/app -y", "does not name the repo acme/app"},
-		{"an API path with no repo", delNoRepo, prefix + "gh api -X DELETE orgs/acme/hooks/1", ""},
-		{"a delete the gate cannot place", Action{Kind: Delete, Target: "x", Repo: "acme/app"}, prefix + "git push other --delete x", "not a repo the gate cannot tell"},
+		{"an API path outside a repo", delNoRepo, prefix + "gh api -X DELETE orgs/acme/hooks/1", "not on the gate's safe list"},
+		{"a delete the gate cannot place", Action{Kind: Delete, Target: "x", Repo: "acme/app"}, prefix + "git push other --delete x", "the gate cannot tell which repo the remote is"},
 		{"gh repo delete", delRepo, prefix + "gh repo delete acme/app --yes", ""},
 	} {
 		d, _, _ := deps(approved(c.a, time.Minute))
@@ -219,6 +253,14 @@ func TestCheckMatchesEachKind(t *testing.T) {
 		if c.want == "" && !r.Allow || c.want != "" && (r.Allow || !strings.Contains(r.Reason, c.want)) {
 			t.Errorf("%s: %+v, want %q", c.name, r, c.want)
 		}
+	}
+}
+
+func TestCheckATagInACheckoutWithNoOrigin(t *testing.T) {
+	d, _, _ := deps(approved(Action{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: head}, time.Minute))
+	d.Repos = FakeRepos{}
+	if r := run(prefix+"git tag v1.2.3 "+head, d); r.Allow || !strings.Contains(r.Reason, "not a repo the gate cannot tell") {
+		t.Errorf("%+v", r)
 	}
 }
 

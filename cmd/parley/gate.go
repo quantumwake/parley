@@ -32,6 +32,7 @@ func realGateDeps(session string) gate.Deps {
 	return gate.Deps{
 		Approvals: lazyApprovals{session: session},
 		Marker:    lazyMarker{},
+		Recorder:  lazyApprovals{session: session},
 		Repos:     gate.GitFiles{},
 	}
 }
@@ -53,6 +54,10 @@ type lazyApprovals struct{ session string }
 
 func (l lazyApprovals) Evidence(ctx context.Context, channel, qid string, needs gate.Kind) (gate.Evidence, error) {
 	return plugin.GateApprovals{Env: gateEnv(l.session)}.Evidence(ctx, channel, qid, needs)
+}
+
+func (l lazyApprovals) RecordUse(ctx context.Context, channel, qid string, a gate.Action) error {
+	return plugin.GateApprovals{Env: gateEnv(l.session)}.RecordUse(ctx, channel, qid, a)
 }
 
 type lazyMarker struct{}

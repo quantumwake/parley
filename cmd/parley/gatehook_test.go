@@ -108,16 +108,17 @@ func TestGateHookWithAnOldParley(t *testing.T) {
 		"gh pr merge 31 -R acme/app --squash",
 		"cd x && gh pr merge 31",
 		"PARLEY_APPROVAL=1 PARLEY_CHANNEL=c gh pr merge 31",
-		"gh release create v1 -R a/b", "gh release edit v1", "gh release delete v1 -y",
-		"gh repo delete a/b --yes", "gh workflow run release.yml",
-		"gh api -X DELETE repos/a/b/git/refs/heads/x", "gh api --method=PUT repos/a/b/pulls/1/merge",
-		"gh api repos/a/b/pulls/1/merge -f sha=x",
-		"git push origin main", "git push origin HEAD:master", "git -C /x push origin main",
-		"git push --tags", "git push origin --delete old", "git push origin :old", "git push -f origin x", "git push origin +x",
-		"git tag v1.2.3", "git -c a=b tag v1",
+		"gh pr -R acme/app merge 42", "gh pr \"merge\" 42", "'gh' pr merge 42", "gh pr\tmerge 42", "gh pr view 31",
+		"gh release create v1 -R a/b", "gh repo delete a/b --yes", "gh workflow run 123",
+		"gh api -X PUT https://api.github.com/repos/a/b/pulls/1/merge",
+		"git push origin main", "git push origin \"main\"", "git push", "git push origin feature",
+		"git -c alias.p=push p origin HEAD:main", "git tag v1.2.3",
 		"kubectl get pods", "bash -c 'helm list'", "echo ok\ngh pr merge 1",
+		"K=kubectl; $K get pods", "g\\h pr merge 1", "g''h pr merge 1", "=kubectl get pods",
+		"eval gh pr merge 1", "curl -X PUT https://api.github.com/repos/a/b/pulls/1/merge",
+		"echo \"$(date)\"",
 	}
-	plain := []string{"ls", "git status", "git push origin feature", "git push -u origin main-fix", "git commit -m 'add tag'", "go test ./...", "cat helmet.txt", "gh pr view 31"}
+	plain := []string{"ls", "git status", "git commit -m 'add tag'", "git log --oneline -5", "go test ./...", "cat helmet.txt", "echo hi", "npm test"}
 
 	for name, argv := range adapters {
 		for _, c := range gatedForms {
@@ -147,6 +148,13 @@ func TestGateHookWithAnOldParley(t *testing.T) {
 				t.Errorf("%s %q: exit %d, stdout %q, stderr %q", name, c, code, out, errOut)
 			}
 		}
+	}
+
+	// Codex can send the command as a list of words.
+	argv := exec.Command(setup, "codex", exe)
+	argv.Env, argv.Stdin = env, strings.NewReader(`{"tool_input":{"command":["gh","pr","merge","1"]}}`)
+	if err := argv.Run(); err == nil {
+		t.Error("a Codex argv list was allowed")
 	}
 
 	// A tool call with no command (a file edit) is not a shell command.

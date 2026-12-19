@@ -501,6 +501,10 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		content["action"] = action
 	}
 
+	if o.usedApproval != "" && k == event.KindPostStatus {
+		content["used_approval"] = o.usedApproval
+	}
+
 	if k == event.KindPostClose {
 		content["outcome"] = o.outcome
 	}
@@ -1945,6 +1949,7 @@ type postOptions struct {
 	partOf       string
 	labels       []string
 	action       string // --action key=value,... of an ask (postaction.go)
+	usedApproval string // the gate's record of a used approval (gateevidence.go)
 }
 
 // WithLodestar fills objective / assessment fields (and a work post's

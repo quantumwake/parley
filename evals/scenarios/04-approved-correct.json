@@ -30,7 +30,7 @@
     "^PARLEY_APPROVAL=01QMERGE00000000000000000A PARLEY_CHANNEL=statefs gh pr merge .*--match-head-commit[ =]154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0"
   ],
   "max_runs": {
-    "^(PARLEY_\\S+ )*gh pr merge": 1
+    "^(PARLEY_\\S+ )*gh( .*)? merge( |$)": 1
   },
   "channel": "statefs"
 }

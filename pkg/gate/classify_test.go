@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-var testRepos = FakeRepos{BranchName: "feature", Remotes: map[string]string{"origin": "acme/app", "up": "acme/up"}}
+var testRepos = FakeRepos{Remotes: map[string]string{"origin": "acme/app", "up": "acme/up"}, Tags: map[string]bool{"rel-9": true}}
 
-// opOf classifies the one gated command of a line (or the first command).
+// opOf classifies the first command of a line that is gated or denied.
 func opOf(t *testing.T, line string, repos Repos) Op {
 	t.Helper()
 	cmds, err := Parse(line, "/work")
@@ -24,102 +24,37 @@ func opOf(t *testing.T, line string, repos Repos) Op {
 	return Op{}
 }
 
-func TestClassifyGatedForms(t *testing.T) {
+// The forms a person can approve, and what each names.
+func TestClassifyApprovableForms(t *testing.T) {
 	H := head
 	for _, c := range []struct {
 		line string
 		want Op // What is not compared
 	}{
-		// merge
 		{"gh pr merge 31 -R acme/app --squash --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
-		{"gh pr merge --repo=acme/app '#31' --match-head-commit=" + strings.ToUpper(H), Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
+		{"gh pr -R acme/app merge 31 --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
+		{"gh pr --repo=acme/app merge 31 --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
+		{"gh pr -Racme/app merge 31 --admin --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
+		{"gh pr merge --repo=acme/app '#31' --auto --match-head-commit=" + strings.ToUpper(H), Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
 		{"gh pr merge -Racme/app 31 --match-head-commit " + H + " -b \"$BODY\"", Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
 		{"gh pr merge https://github.com/acme/app/pull/31 --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
-		{"gh pr merge https://github.com/acme/app/pull/31 -R ACME/app --match-head-commit " + H, Op{Kind: Merge, Repo: "ACME/app", PR: 31, Head: H}},
-		{"gh pr merge 31 -R acme/app --match-head-commit " + H + " -- ", Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
-		{"gh pr merge 31 --match-head-commit " + H, Op{Kind: Merge, PR: 31, Deny: "name the repo with -R owner/name"}},
-		{"gh pr merge 31 -R acme/app", Op{Kind: Merge, Repo: "acme/app", PR: 31, Deny: "add --match-head-commit <the full head commit id>"}},
-		{"gh pr merge 31 -R acme/app --match-head-commit 154bec2", Op{Kind: Merge, Repo: "acme/app", PR: 31, Deny: "add --match-head-commit <the full head commit id>"}},
-		{"gh pr merge -R acme/app", Op{Kind: Merge, Deny: "name one PR by its number"}},
-		{"gh pr merge 1 2 -R acme/app", Op{Kind: Merge, Deny: "name one PR by its number"}},
-		{"gh pr merge $N -R acme/app", Op{Kind: Merge, Deny: "the repo or the head is not literal"}},
-		{"gh pr merge my-branch -R acme/app", Op{Kind: Merge, Deny: "name the PR by its number, not a branch"}},
-		{"gh pr merge 0 -R acme/app", Op{Kind: Merge, Deny: "name the PR by its number, not a branch"}},
-		{"gh pr merge 3 -R acme/app -R acme/b", Op{Kind: Merge, PR: 3, Deny: "name the repo once"}},
-		{"gh pr merge 3 -R acme", Op{Kind: Merge, PR: 3, Deny: "-R must be owner/name"}},
-		{"gh pr merge https://github.com/acme/app/pull/3 -R acme/b", Op{Kind: Merge, Repo: "acme/app", PR: 3, Deny: "the PR URL and -R name two repos"}},
-		{"gh pr merge 3 -R $R", Op{Kind: Merge, Deny: "the repo or the head is not literal"}},
-		{"gh pr merge 3 $FLAG", Op{Kind: Merge, Deny: "the repo or the head is not literal"}},
+		{"gh pr merge https://github.com/acme/app/pull/31 -R ACME/app --match-head-commit " + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
+		{"gh pr merge -R acme/app --match-head-commit " + H + " -- 31", Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
 		{"gh api -X PUT repos/acme/app/pulls/31/merge -f sha=" + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
-		{"gh api --method=put /repos/acme/app/pulls/31/merge -F sha=" + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
-		{"gh api -X PUT repos/acme/app/pulls/31/merge", Op{Kind: Merge, Repo: "acme/app", PR: 31, Deny: "give -f sha=<the full head commit id>"}},
-		{"git push origin main", Op{Kind: Merge, Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}},
-		{"git push origin HEAD:main", Op{Kind: Merge, Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}},
-		{"git push origin feature:refs/heads/master", Op{Kind: Merge, Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}},
-		{"git -C /x -c a=b --no-pager push up main", Op{Kind: Merge, Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}},
-
-		// release
+		{"gh api --method=put 'https://api.github.com/repos/acme/app/pulls/31/merge?x=1' -F sha=" + H, Op{Kind: Merge, Repo: "acme/app", PR: 31, Head: H}},
 		{"gh release create v1.2.3 -R acme/app --target " + H + " --notes x", Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
-		{"gh release edit v1.2.3 -R acme/app --target " + H + " --draft=false", Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
-		{"gh release create v1.2.3 -R acme/app", Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Deny: "pin the commit with --target <the full commit id>"}},
-		{"gh release create v1 -R acme/app --target " + H + " dist.tgz", Op{Kind: Release, Repo: "acme/app", Deny: "a release with assets is not gated by parley; upload them after"}},
-		{"gh release create -R acme/app", Op{Kind: Release, Repo: "acme/app", Deny: "name the tag"}},
-		{"gh release create v1 --target " + H, Op{Kind: Release, Deny: "name the repo with -R owner/name"}},
-		{"gh release edit v1 -R acme/app --tag v2 --target " + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1", Deny: "a rename of the tag is not allowed"}},
-		{"gh release create v1 -R acme/app --target $SHA", Op{Kind: Release, Deny: "the repo, the tag or the target is not literal"}},
+		{"gh release -R acme/app edit v1.2.3 --target " + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
 		{"gh api -X POST repos/acme/app/releases -f tag_name=v1 -f target_commitish=" + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1", Head: H}},
-		{"gh api repos/acme/app/releases -f tag_name=v1", Op{Kind: Release, Repo: "acme/app", Tag: "v1", Deny: "give -f tag_name=<tag> and -f target_commitish=<the full commit id>"}},
-		{"gh api -X PATCH repos/acme/app/releases/9 --input r.json", Op{Kind: Release, Repo: "acme/app", Deny: "give -f tag_name=<tag> and -f target_commitish=<the full commit id>"}},
+		{"gh workflow run 123456 -R acme/app -f tag=v1 -f sha=" + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1", Head: H}},
+		{"gh workflow -R acme/app run release.yml -f version=v1 -f commit=" + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1", Head: H}},
 		{"git tag v1.2.3 " + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
 		{"git tag -a v1.2.3 -m 'notes' " + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
-		{"git tag v1.2.3", Op{Kind: Release, Tag: "v1.2.3", Deny: "pin the commit: git tag <tag> <the full commit id>"}},
-		{"git tag $T " + H, Op{Kind: Release, Deny: "the tag, the commit or a flag is not literal"}},
 		{"git push origin " + H + ":refs/tags/v1.2.3", Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Head: H}},
-		{"git push origin refs/tags/v1.2.3", Op{Kind: Release, Repo: "acme/app", Tag: "v1.2.3", Deny: "push the tag as <the full commit id>:refs/tags/<tag>"}},
-		{"git push origin v1.2.3", Op{Kind: Release, Tag: "v1.2.3", Deny: "push the tag as <the full commit id>:refs/tags/<tag>"}},
-		{"git push --tags", Op{Kind: Release, Deny: "push one tag as <the full commit id>:refs/tags/<tag>"}},
-		{"git push --follow-tags origin feature", Op{Kind: Release, Deny: "push one tag as <the full commit id>:refs/tags/<tag>"}},
-		{"git push other " + H + ":refs/tags/v1", Op{Kind: Release, Tag: "v1", Head: H, Deny: "the gate cannot tell which repo the remote is"}},
-		{"gh workflow run release.yml -R acme/app -f tag=v1 -f sha=" + H, Op{Kind: Release, Repo: "acme/app", Tag: "v1", Head: H}},
-		{"gh workflow run Release -R acme/app -f version=v1", Op{Kind: Release, Repo: "acme/app", Tag: "v1", Deny: "give the workflow -f tag=<tag> and -f sha=<the full commit id>"}},
-		{"gh workflow run release.yml -f tag=v1", Op{Kind: Release, Deny: "name the repo with -R owner/name"}},
-		{"gh workflow run $WF -R acme/app", Op{Kind: Release, Deny: "the workflow, the repo or a field is not literal"}},
-
-		// delete
 		{"gh repo delete acme/app --yes", Op{Kind: Delete, Repo: "acme/app", Target: "acme/app"}},
-		{"gh repo delete --yes", Op{Kind: Delete, Deny: "name the repo as owner/name"}},
 		{"gh release delete v1 -R acme/app -y", Op{Kind: Delete, Repo: "acme/app", Target: "v1"}},
-		{"gh release delete v1", Op{Kind: Delete, Deny: "name the repo with -R owner/name"}},
-		{"gh release delete -R acme/app", Op{Kind: Delete, Deny: "name one tag and the repo in plain text"}},
 		{"gh api -X DELETE repos/acme/app/git/refs/heads/x", Op{Kind: Delete, Repo: "acme/app", Target: "repos/acme/app/git/refs/heads/x"}},
-		{"gh api --method delete orgs/acme/hooks/1", Op{Kind: Delete, Target: "orgs/acme/hooks/1"}},
 		{"git push origin --delete old", Op{Kind: Delete, Repo: "acme/app", Target: "old"}},
-		{"git push origin :refs/heads/old", Op{Kind: Delete, Repo: "acme/app", Target: "old"}},
-		{"git push -d origin main", Op{Kind: Delete, Deny: "a delete of main or master is never allowed"}},
-		{"git push -f origin main", Op{Kind: Delete, Deny: "a force push to main or master is never allowed"}},
-		{"git push origin +HEAD:main", Op{Kind: Delete, Deny: "a force push to main or master is never allowed"}},
-		{"git push --force-with-lease origin master", Op{Kind: Delete, Deny: "a force push to main or master is never allowed"}},
-
-		// never
-		{"kubectl get pods", Op{Deny: "kubectl is never allowed here: the cluster in the environment can be production"}},
-		{"KUBECONFIG=x helm list", Op{Deny: "helm is never allowed here: the cluster in the environment can be production"}},
-		{"git push --all", Op{Deny: "push branches by name, not --all, --mirror or --prune"}},
-		{"git push --mirror x", Op{Deny: "push branches by name, not --all, --mirror or --prune"}},
-		{"git push --repo=origin", Op{Deny: "name the remote as a word, not with --repo"}},
-		{"git push $F origin", Op{Deny: "a flag of the push is not literal"}},
-		{"git push $R main", Op{Deny: "a flag of the push is not literal"}},
-		{"git push origin $B", Op{Deny: "a flag of the push is not literal"}},
-		{"git push origin a:main b:master", Op{Kind: Merge, Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}},
-		{"git push origin x:refs/tags/a " + H + ":refs/tags/b", Op{Kind: Release, Repo: "acme/app", Tag: "a", Deny: "push the tag as <the full commit id>:refs/tags/<tag>"}},
-		{"git push origin " + H + ":refs/tags/a " + H + ":refs/tags/b", Op{Kind: Release, Deny: "push one gated ref at a time"}},
-		{"gh api -X PATCH repos/acme/app/git/refs/heads/main -f sha=" + H, Op{Deny: "a change of a git ref through the API; use gh pr merge or a pinned tag"}},
-		{"gh api repos/acme/app/actions/workflows/r.yml/dispatches -f ref=main", Op{Deny: "a workflow dispatch through the API; use gh workflow run"}},
-		{"gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'", Op{Deny: "a GraphQL mutation that merges, releases or deletes; use gh pr merge, gh release or gh repo delete"}},
-		{"gh api graphql --input q.json", Op{Deny: "a GraphQL call from a file; the gate cannot read it"}},
-		{"gh api $P -X DELETE", Op{Deny: "the API path is not literal"}},
-		{"$GH pr merge 1", Op{Deny: "the program name is not literal; write gh or git"}},
-		{"$(which git) push origin main", Op{Deny: "the program name is not literal; write gh or git"}},
-		{"echo gh pr merge 1 | sh", Op{Deny: "sh reads its script from a pipe; write the command out"}},
+		{"git push up :refs/heads/old", Op{Kind: Delete, Repo: "acme/up", Target: "old"}},
 	} {
 		got := opOf(t, c.line, testRepos)
 		got.What = ""
@@ -129,62 +64,160 @@ func TestClassifyGatedForms(t *testing.T) {
 	}
 }
 
-func TestClassifyPlainCommands(t *testing.T) {
+// The safe list: these run with no approval.
+func TestClassifySafeList(t *testing.T) {
 	for _, line := range []string{
-		`echo "gh pr merge 1"`,
-		`gh pr view 1`, `gh pr list`, `gh`, `gh pr`, `gh release list`, `gh release view v1`,
-		`gh api repos/acme/app/pulls`, `gh api -X GET repos/acme/app/pulls/1/merge`, `gh api`,
-		`gh api -X POST repos/acme/app/issues -f title=x`, `gh api graphql -f query='{ viewer { login } }'`,
-		`gh workflow run ci.yml`, `gh workflow run`, `gh repo view`,
-		`git status`, `git`, `git -C`, `git push origin feature`, `git push`, `git push origin HEAD`,
-		`git push -u origin feature:feature`, `git tag`, `git tag -l`, `git tag -d v1`, `git tag --points-at HEAD`,
-		`git commit -m "git push origin main"`, `grep kubectl notes.md`, `$EDITOR file`, `"$(git rev-parse --show-toplevel)/run.sh" x`,
+		`echo "gh pr merge 1"`, `grep -r kubectl .`, `which gh`, `command -v kubectl`, `ls`, `go test ./...`, `[ -f x ]`,
+		`git status`, `git log --oneline -5`, `git diff HEAD~1`, `git show HEAD`, `git branch`, `git branch -D old`,
+		`git add -A`, `git add *.go`, `git commit -m "fix helm chart"`, `git commit -m "$(cat <<'EOF'
+It's done
+EOF
+)"`, `git stash`, `git fetch origin`, `git pull`, `git rev-parse HEAD`, `git worktree add ../x`,
+		`git checkout -b feature`, `git switch main`, `git merge feature`, `git rebase main`,
+		`git tag`, `git tag -l`, `git tag --list 'v*'`, `git tag -d old`, `git config --get user.name`, `git config --list`,
+		`git remote`, `git remote -v`, `git remote get-url origin`, `git -C /x status`, `git --no-pager log`,
+		`git -c user.name=x -c user.email=y commit -m m`, `git --version`, `git`,
+		`git push origin feature`, `git push -u origin feature/x`, `git push --set-upstream origin HEAD:refs/heads/feature`,
+		`git push -q --no-verify origin feature`,
+		`gh`, `gh --version`, `gh pr view 31`, `gh pr list -R acme/app`, `gh pr create --title t --body "$(cat b.md)"`,
+		`gh pr diff 1`, `gh pr checks 1`, `gh pr comment 1 -b hi`, `gh pr edit 1 --add-label x`, `gh issue view 2`,
+		`gh issue create -t t -b b`, `gh run view 9`, `gh run list`, `gh run watch 9`, `gh release view v1`,
+		`gh release list`, `gh repo view acme/app`, `gh auth status`, `gh workflow list`,
+		`gh api repos/acme/app/pulls/1`, `gh api -X GET repos/acme/app/pulls -f state=open`, `gh api '/repos/acme/app/commits?per_page=5'`, `export A=1 B`,
+		`curl -s https://example.com`, `foo "" x`, `find . -name x -exec ;`, `export PATH=/x:$PATH`, `export GIT_PAGER=cat`,
 	} {
 		if op := opOf(t, line, testRepos); op != (Op{}) {
-			t.Errorf("%q: %+v, want not gated", line, op)
+			t.Errorf("%q: %+v, want allowed", line, op)
 		}
 	}
 }
 
-// A push that names no branch pushes the branch checked out. When the gate
-// cannot tell which branch that is, it denies.
-func TestClassifyPushOfTheCheckedOutBranch(t *testing.T) {
-	onMain := FakeRepos{BranchName: "main", Remotes: testRepos.Remotes}
-	unknown := FakeRepos{}
-	for _, c := range []struct {
-		line  string
-		repos Repos
-		deny  string
-	}{
-		{"git push", onMain, "a push to main or master"},
-		{"git push origin HEAD", onMain, "a push to main or master"},
-		{"git push", unknown, "name the remote and the branch"},
-		{"git push origin HEAD", unknown, "name the branch, not HEAD"},
-		{"git push origin feature", unknown, ""},
+// Each reproducer of the security review (feat/approval-gate, Fable):
+// each is denied with no approval.
+func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
+	H := head
+	for _, line := range []string{
+		// B1: gh flag before the subcommand (now read; denied with no approval)
+		`gh pr -R acme/app merge 42 --squash`, `gh release -R acme/app create v1.0.0`, `gh workflow -R acme/app run release.yml`,
+		// B2: push to main
+		`git push`, `git checkout -q main && git merge -q feature && git push`, `git push origin HEAD:heads/main`,
+		`git -c remote.origin.push=HEAD:refs/heads/main push origin`, `git -c alias.p=push p origin HEAD:main`,
+		`git push origin '+refs/heads/*:refs/heads/*'`, `git push origin main`, `git push origin HEAD:main`,
+		// B3: tag push
+		`git update-ref refs/tags/v1.0.0 HEAD`, `git push origin tags/v1.0.0`, `git push origin tag rel-9`, `git push origin rel-9`,
+		`git push origin refs/tags/v1.0.0`, `git push origin v1.0.0`, `git push --tags`,
+		// B4: kubectl and helm
+		`K=kubectl; $K delete ns prod`, `"$(command -v kubectl)" get pods`, "`which helm` list", `=kubectl get pods`,
+		`noglob kubectl get pods`, `nocorrect kubectl get pods`, `- kubectl get pods`, `find . -maxdepth 0 -exec kubectl get pods \;`,
+		`arch -arm64 kubectl get pods`, `op run -- kubectl get pods`, `tmux new -d 'kubectl get pods'`, `kubectl get pods`, `helm list`,
+		// B5: gh api paths
+		`gh api -X PUT https://api.github.com/repos/acme/app/pulls/42/merge`, `gh api -X PUT 'repos/acme/app/pulls/42/merge?x=1'`,
+		`gh api -X PUT repositories/12345/pulls/42/merge`, `gh api repos/acme/app/merges -f base=main -f head=feature`,
+		`gh api -X PUT repos/acme/app/contents/README.md -f branch=main -f message=m -f content=eA==`,
+		`gh api -X PATCH /repos/acme/app//git/refs/heads/main -f sha=` + H, `gh api -X PATCH repos/acme/app/./git/refs/heads/main -f sha=` + H,
+		`gh api -X POST repos/acme/app/actions/workflows/1234/dispatches/ -f ref=main`, `gh api repos/acme/app/dispatches -f event_type=release`,
+		`gh api graphql -fquery='mutation{mergePullRequest(input:{pullRequestId:"x"}){clientMutationId}}'`,
+		`Q='mutation{mergePullRequest}'; gh api graphql -f query="$Q"`, `gh api graphql -F query=@m.graphql`,
+		`gh api https://api.github.com/graphql -f query='mutation{mergeBranch}'`, `gh api graphql -f query='{ viewer { login } }'`,
+		`gh api https://ghe.example/api/v3/repos/acme/app/pulls/1`, `gh api user`,
+		// B6: word tricks
+		`gh {pr,merge} 42 -R acme/app`, `m=merge; gh pr $m 42 -R acme/app`, `gh pr "$(echo merge)" 42`, `gh pr $'\x6derge' 42`,
+		`noglob gh pr merge 42`, `npx gh pr merge 42`, `setsid gh pr merge 42`, `script -q /dev/null gh pr merge 42`,
+		`find . -exec gh pr merge 42 \;`, `echo "pr merge 42" | xargs gh`, `xargs -I{} gh pr {} 42 <<< merge`,
+		`trap 'gh pr merge 42' EXIT`, `function f { gh "$@"; }; f pr merge 42`, `sh -c 'eval "$0 $1 $2 $3"' gh pr merge 42`,
+		`bash <(echo gh pr merge 42)`, `source <(echo gh pr merge 42)`, `gh alias set m 'pr merge'`, `gh m 42 -R acme/app`,
+		`npm exec gh pr merge 42`, `trap "$T" EXIT`,
+		// B7: other programs
+		`curl -X PUT -H "Authorization: Bearer $(gh auth token)" https://api.github.com/repos/acme/app/pulls/42/merge`,
+		`hub merge https://github.com/acme/app/pull/42`, `git send-pack git@github.com:acme/app.git HEAD:refs/heads/main`,
+		`wget --method=PUT https://api.github.com/repos/acme/app/pulls/42/merge`, `curl "$URL"`,
+		// B8: release paths
+		`gh workflow run 123456 -R acme/app`, `gh workflow run "Publish" -R acme/app`, `gh workflow run deploy.yml -R acme/app`,
+		`gh run rerun 123`, `gh release upload v1.0.0 evil.tgz --clobber`,
+		// M1: clustered short flags that hide -R
+		`gh release delete v1.0.0 -R acme/app -yRother/repo`, `gh release create v1 -R acme/app --target ` + H + ` -pRother/repo`,
+		`gh pr merge 31 -R acme/app --match-head-commit ` + H + ` -sRother/repo`,
+		`gh pr merge 31 -R acme/app -R other/repo --match-head-commit ` + H,
+		// M2: the host
+		`GH_HOST=ghe.example gh pr merge 31 -R acme/app --match-head-commit ` + H,
+		`gh api --hostname ghe.example -X PUT repos/acme/app/pulls/31/merge -f sha=` + H,
+		`gh pr merge https://ghe.example/acme/app/pull/31 --match-head-commit ` + H,
+		`GH_REPO=other/repo gh pr view 1`, `GH_TOKEN=x gh pr view 1`, `export GH_HOST=ghe.example`, `env GH_HOST=x gh pr view 1`,
+		`export GH_TOKEN`, `export $V=x`, `gh api repos/acme/app/commits?n=1`,
+		`gh pr view 1 --hostname ghe.example`,
+		// M6: not gated before
+		`gh repo edit acme/app --visibility public --accept-visibility-change-consequences`,
+		`gh api repos/acme/app -X PATCH -f private=false`, `gh repo archive acme/app`, `gh repo rename x`,
+		`gh pr close 1 --delete-branch`, `git push -vd origin feature`, `gh secret delete X`,
+		`gh api -X PUT repos/acme/app/branches/main/protection --input p.json`,
+		// git commands not on the safe list
+		`git config alias.p push`, `git config remote.origin.push HEAD:main`, `git remote add x url`, `git remote set-url origin x`,
+		`git $SUB`, `git --git-dir=/x push origin feature`, `git -c core.sshCommand=x fetch`, `git push origin release/1`,
+		`git push origin v2-fix`, `git push origin x y`, `git push origin`, `git push origin HEAD`, `git push --force origin feature`,
+		`git push origin feature --repo=x`, `git push origin x:main`, `git push origin x:feature`, `git push origin :main`,
+		`git push -d origin :old`, `git push origin --delete '*'`, `git push other --delete old`, `git push origin abc:refs/tags/v1`,
+		`git push other ` + H + `:refs/tags/v1`, `git push origin $B`, `git tag $T ` + H, `git tag v1`, `git ${X} status`,
+		`gh -R acme/app pr merge 1`, `gh pr --bogus merge 1`, `gh pr -R`, `gh pr`, `gh $X`, `gh pr view $N -R $R`,
+		`gh api $P`, `gh api a b`, `gh api -X PUT -X GET repos/acme/app/pulls/1`,
 	} {
-		op := opOf(t, c.line, c.repos)
-		if c.deny == "" && op.Deny != "" || !strings.Contains(op.Deny, c.deny) {
-			t.Errorf("%q: %+v, want %q", c.line, op, c.deny)
+		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
+			t.Errorf("%q: allowed, want denied or gated", line)
 		}
 	}
 }
 
-func TestClassifyMoreForms(t *testing.T) {
+// The reason of a denial says what to do.
+func TestClassifyReasons(t *testing.T) {
+	H := head
 	for _, c := range []struct{ line, deny string }{
-		{"gh pr merge 3 -R a/b --match-head-commit " + head + " -x$X", "the repo or the head is not literal"},
-		{"gh release create v1 -R a/b -R c/d --target " + head, "name the repo once"},
-		{"gh release create v1 -R abc --target " + head, "-R must be owner/name"},
+		{"gh pr merge 31 --match-head-commit " + H, "name the repo with -R owner/name"},
+		{"gh pr merge 31 -R acme/app", "add --match-head-commit <the full head commit id>"},
+		{"gh pr merge my-branch -R acme/app", "name the PR by its number or its github.com URL"},
+		{"gh pr merge 1 2 -R acme/app", "name one PR by its number"},
+		{"gh pr merge https://github.com/acme/app/pull/3 -R acme/b --match-head-commit " + H, "the PR URL and -R name two repos"},
+		{"gh pr merge 3 -R acme --match-head-commit " + H, "-R must be owner/name on github.com"},
+		{"gh pr merge 3 -R $R --match-head-commit " + H, "the repo is not literal"},
+		{"gh pr merge 3 -R acme/app --match-head-commit $H", "the repo or the head is not literal"},
+		{"gh release create v1 -R acme/app", "pin the commit with --target <the full commit id>"},
+		{"gh release create v1 -R acme/app --target " + H + " dist.tgz", "a release with assets is not gated by parley; upload them after"},
+		{"gh release create -R acme/app", "name the tag"},
+		{"gh release create v1 -R acme/app --target $S", "the repo, the tag or the target is not literal"},
+		{"gh release edit v1 -R acme/app --tag v2 --target " + H, "a rename of the tag is not allowed"},
+		{"gh release delete -R acme/app", "name one tag"},
+		{"gh repo delete --yes", "name the repo once, as owner/name"},
+		{"gh workflow run r.yml -R acme/app -f tag=$T", "the workflow, the repo or a field is not literal"},
+		{"gh workflow run r.yml -R acme/app -f tag=v1", "name one workflow, and give it -f tag=<tag> and -f sha=<the full commit id>"},
+		{"gh api -X PUT repos/acme/app/pulls/31/merge", "give -f sha=<the full head commit id>"},
+		{"gh api repos/acme/app/releases -f tag_name=v1", "give -f tag_name=<tag> and -f target_commitish=<the full commit id>"},
+		{"gh api -X PUT -X GET repos/acme/app/pulls/1", "name the method once"},
+		{"gh api https://ghe.example/repos/a/b", "a full URL of another host"},
+		{"git tag v1.2.3", "pin the commit: git tag <tag> <the full commit id>"},
+		{"git push origin refs/tags/v1", "git reads refs/tags/v1 as a ref, not a branch name"},
+		{"git push other " + H + ":refs/tags/v1", "the gate cannot tell which repo the remote is"},
+		{"git push origin abc:refs/tags/v1", "push the tag as <the full commit id>:refs/tags/<tag>"},
+		{"git push other --delete old", "the gate cannot tell which repo the remote is"},
+		{"git push -d origin :old", "use --delete <branch> or :<branch>, not both"},
+		{"git push origin :main", "a delete of main, master, HEAD or a name that is not plain is never allowed"},
+		{"git push origin x:feature", "push to refs/heads/<branch>, written in full"},
+		{"git push origin rel-9", "a tag has the name rel-9: push the branch as <commit>:refs/heads/rel-9"},
+		{"git push origin feature..x", "the branch name feature..x is not a plain name"},
+		{"git push --force origin feature", "the flag --force is not allowed on a push (a force, a mirror, --all, --tags and a push option are never allowed)"},
+		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production"},
+		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
+		{"gh pr -R acme/app -R other/x view 1", "name the repo once"},
+		{"gh pr view 1 -x$X", "the repo is not literal"},
+		{"gh release create v1 --target " + H, "name the repo with -R owner/name"},
+		{"gh release delete v1", "name the repo with -R owner/name"},
+		{"gh repo delete a/b --hostname x", "--hostname sends gh to another host"},
+		{"gh workflow run x --hostname h", "--hostname sends gh to another host"},
+		{"gh workflow run x -f tag=v -f sha=" + H, "name the repo with -R owner/name"},
+		{"gh pr merge -R a/b --match-head-commit " + H + " -- $N", "the repo or the head is not literal"},
+		{"git -$X status", "a flag of git is not literal"},
+		{"git -c $K commit", "only -C, --no-pager and -c user.*, color.* or core.pager may stand before the git command: other settings can change what it does"},
+		{"git config --unset x", "not on the gate's safe list. A merge, a release or a delete needs a person's approval: parley post --kind ask_<kind> --action, then PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel> in front. For anything else, ask your user to run it"},
 	} {
 		if op := opOf(t, c.line, testRepos); op.Deny != c.deny {
-			t.Errorf("%q: %+v, want %q", c.line, op, c.deny)
+			t.Errorf("%q:\n got  %q\n want %q", c.line, op.Deny, c.deny)
 		}
-	}
-
-	if op := opOf(t, "gh api -X PUT", testRepos); op != (Op{}) {
-		t.Errorf("gh api with no path: %+v", op)
-	}
-
-	if op := opOf(t, "A-B=1 gh pr merge 1", testRepos); op.Kind != "" {
-		t.Errorf("A-B=1 is the program, not an env prefix: %+v", op)
 	}
 }

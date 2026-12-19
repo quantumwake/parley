@@ -37,9 +37,13 @@ func TestGitFilesReadsACheckout(t *testing.T) {
 	sub := filepath.Join(root, "a", "b")
 	_ = os.MkdirAll(sub, 0o700)
 
+	write(t, filepath.Join(root, ".git", "refs", "tags", "v1"), "abc\n")
+	write(t, filepath.Join(root, ".git", "packed-refs"), "# pack-refs with: peeled\nabc refs/tags/rel-9\nabd refs/heads/x\n")
 	g := GitFiles{}
-	if b, ok := g.Branch(sub); !ok || b != "feature/x" {
-		t.Errorf("branch %q %v", b, ok)
+	for name, want := range map[string]bool{"v1": true, "rel-9": true, "x": false, "v2": false} {
+		if got := g.TagExists(sub, name); got != want {
+			t.Errorf("tag %s: %v", name, got)
+		}
 	}
 
 	for _, c := range []struct{ remote, want string }{
@@ -53,10 +57,6 @@ func TestGitFilesReadsACheckout(t *testing.T) {
 		}
 	}
 
-	write(t, filepath.Join(root, ".git", "HEAD"), "0123456789abcdef\n")
-	if b, ok := g.Branch(root); ok {
-		t.Errorf("a detached HEAD is branch %q", b)
-	}
 }
 
 func TestGitFilesReadsALinkedWorktree(t *testing.T) {
@@ -69,9 +69,10 @@ func TestGitFilesReadsALinkedWorktree(t *testing.T) {
 	wt := t.TempDir()
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+wtGit+"\n")
 
+	write(t, filepath.Join(main, ".git", "refs", "tags", "t1"), "abc\n")
 	g := GitFiles{}
-	if b, ok := g.Branch(wt); !ok || b != "wt-branch" {
-		t.Errorf("branch %q %v", b, ok)
+	if !g.TagExists(wt, "t1") {
+		t.Error("a tag of the main checkout is not seen from the worktree")
 	}
 
 	if r, ok := g.RemoteRepo(wt, "up"); !ok || r != "acme/up" {
@@ -81,21 +82,21 @@ func TestGitFilesReadsALinkedWorktree(t *testing.T) {
 	// A relative gitdir is read from the worktree.
 	rel, _ := filepath.Rel(wt, wtGit)
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+rel+"\n")
-	if b, ok := g.Branch(wt); !ok || b != "wt-branch" {
-		t.Errorf("relative gitdir: %q %v", b, ok)
+	if r, ok := g.RemoteRepo(wt, "origin"); !ok || r != "acme/app" {
+		t.Errorf("relative gitdir: %q %v", r, ok)
 	}
 }
 
 func TestGitFilesWithNoCheckout(t *testing.T) {
 	g := GitFiles{}
-	if _, ok := g.Branch(""); ok {
-		t.Error("an unknown directory has a branch")
+	if g.TagExists("", "v1") {
+		t.Error("an unknown directory has a tag")
 	}
 
 	bad := t.TempDir()
 	write(t, filepath.Join(bad, ".git"), "not a gitdir line")
-	if _, ok := g.Branch(bad); ok {
-		t.Error("a bad .git file has a branch")
+	if g.TagExists(bad, "v1") {
+		t.Error("a bad .git file has a tag")
 	}
 
 	if _, ok := g.RemoteRepo(bad, "origin"); ok {
@@ -108,8 +109,8 @@ func TestGitFilesWithNoCheckout(t *testing.T) {
 		t.Error("no config has a remote")
 	}
 
-	if _, ok := g.Branch("/"); ok && !exists("/.git") {
-		t.Error("the root has a branch")
+	if g.TagExists("/", "v1") && !exists("/.git") {
+		t.Error("the root has a tag")
 	}
 }
 

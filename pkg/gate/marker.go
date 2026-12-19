@@ -106,12 +106,9 @@ func (f *FakeApprovals) Evidence(_ context.Context, channel, qid string, needs K
 
 // FakeRepos is Repos from fixed values, for tests.
 type FakeRepos struct {
-	BranchName string            // "" = not known
-	Remotes    map[string]string // remote name or URL to owner/name
+	Remotes map[string]string // remote name or URL to owner/name
+	Tags    map[string]bool
 }
-
-// Branch answers BranchName.
-func (r FakeRepos) Branch(string) (string, bool) { return r.BranchName, r.BranchName != "" }
 
 // RemoteRepo answers from Remotes; "" is origin.
 func (r FakeRepos) RemoteRepo(_ string, remote string) (string, bool) {
@@ -121,4 +118,26 @@ func (r FakeRepos) RemoteRepo(_ string, remote string) (string, bool) {
 
 	repo, ok := r.Remotes[remote]
 	return repo, ok
+}
+
+// TagExists answers from Tags.
+func (r FakeRepos) TagExists(_ string, name string) bool { return r.Tags[name] }
+
+// FakeRecorder is Recorder in memory, for tests.
+type FakeRecorder struct {
+	mu   sync.Mutex
+	Used []string // channel and question id of each use
+	Err  error
+}
+
+// RecordUse notes the use, or fails with Err.
+func (f *FakeRecorder) RecordUse(_ context.Context, channel, qid string, _ Action) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return f.Err
+	}
+
+	f.Used = append(f.Used, channel+" "+qid)
+	return nil
 }

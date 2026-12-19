@@ -41,7 +41,7 @@ func newGateTest(stdin string) *gateTest {
 		Stdin: strings.NewReader(stdin), Stdout: &g.stdout, Stderr: &g.stderr,
 		Deps: func(session string) gate.Deps {
 			g.sessions = append(g.sessions, session)
-			return gate.Deps{Approvals: approvals, Marker: marker, Repos: gate.FakeRepos{}}
+			return gate.Deps{Approvals: approvals, Marker: marker, Recorder: &gate.FakeRecorder{}, Repos: gate.FakeRepos{}}
 		},
 		Now: func() time.Time { return gNow }, Getwd: func() (string, error) { return "/work", nil },
 		Session: func() string { return "s-1" }, Derived: func() string { return "derived" },
@@ -205,7 +205,7 @@ func TestRunProgram(t *testing.T) {
 }
 
 // The approval gate is a separate PreToolUse hook of the Claude plugin, on
-// Bash, with 30 seconds.
+// every tool (Bash and Monitor take a shell command), with 30 seconds.
 func TestPluginHooksRunTheGate(t *testing.T) {
 	b, err := os.ReadFile("../../hooks/hooks.json")
 	if err != nil {
@@ -229,12 +229,12 @@ func TestPluginHooksRunTheGate(t *testing.T) {
 	for _, group := range doc.Hooks["PreToolUse"] {
 		for _, h := range group.Hooks {
 			if strings.HasSuffix(h.Command, "/scripts/parley-gate claude") {
-				found = group.Matcher == "Bash" && h.Timeout == 30
+				found = group.Matcher == "" && h.Timeout == 30 // every tool: Bash, Monitor, any tool with a command
 			}
 		}
 	}
 
 	if !found {
-		t.Fatalf("no gate hook on Bash with timeout 30:\n%s", b)
+		t.Fatalf("no gate hook on every tool with timeout 30:\n%s", b)
 	}
 }

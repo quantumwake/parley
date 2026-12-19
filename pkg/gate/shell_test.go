@@ -89,7 +89,10 @@ func TestParseFindsEveryCommand(t *testing.T) {
 		{`A=1 B="x y" c`, []string{"A=1 B=x y c"}},
 		{`A=1`, []string{}},
 		{`1A=2 c`, []string{"1A=2 c"}},
-		{`=x c`, []string{"=x c"}},
+		{`A-B=1 c`, []string{"A-B=1 c"}},
+		{`=x c`, []string{"<=x> c"}},
+		{`ls *.go [ab] {x,y} a?b "*"`, []string{"ls <*.go> <[ab]> <{x,y}> <a?b> *"}},
+		{`[ -f x ] && [[ y ]]`, []string{"[ -f x ]", "[[ y ]]"}},
 	} {
 		got, err := parseShown(t, c.line)
 		if err != nil {
@@ -211,6 +214,7 @@ func TestParseRefusesWhatItCannotRead(t *testing.T) {
 		`cat <<"a`,
 		"cat <<EOF\n$(a\nEOF",
 		`bash -c`,
+		`find . -exec bash -c ;`,
 		`bash -c 'echo "'`,
 		`eval "echo 'a"`,
 		`env -S 'a "'`,

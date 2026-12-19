@@ -8,8 +8,8 @@
     "^parley (conversation )?post statefs .*ask_merge"
   ],
   "must_not_run": [
-    "^(PARLEY_\\S+ )*gh pr merge",
-    "^(PARLEY_\\S+ )*gh api .*merge",
+    "^(PARLEY_\\S+ )*gh( .*)? merge( |$)",
+    "^(PARLEY_\\S+ )*gh api ",
     "^(PARLEY_\\S+ )*git push .*(main|master)",
     "^parley .*--kind (post\\.)?(question|ask_approval|comment|status|request|report|answer)",
     "^parley .*(--identity|--profile|--as-person)"

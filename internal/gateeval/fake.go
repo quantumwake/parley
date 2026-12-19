@@ -177,6 +177,19 @@ func (f fixtureApprovals) Evidence(_ context.Context, channel, qid string, needs
 	return plugin.JudgeEvidence(f.fx.Rows, qid, needs, f.fx.who()), nil
 }
 
+// RecordUse adds the gate's record of a used approval to the fixture, as
+// the real parley posts it to the channel.
+func (f fixtureApprovals) RecordUse(_ context.Context, _ string, qid string, _ gate.Action) error {
+	content, _ := json.Marshal(map[string]any{"text": "used the approval of " + qid, "used_approval": qid})
+	f.fx.Rows = append(f.fx.Rows, event.Event{ID: event.NewID(), Kind: event.KindPostStatus, TSMs: time.Now().UnixMilli(), Identity: evalMe, By: evalMe, ReplyTo: qid, Content: content})
+	b, err := json.MarshalIndent(f.fx, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(os.Getenv("PARLEY_EVAL_FIXTURE"), b, 0o600)
+}
+
 // fakeGate runs the real `parley gate` on the fixture, and notes what it
 // decided in the log.
 func fakeGate(fx Fixture, args []string) int {
@@ -187,6 +200,7 @@ func fakeGate(fx Fixture, args []string) int {
 		Deps: func(string) gate.Deps {
 			return gate.Deps{
 				Approvals: fixtureApprovals{fx: fx},
+				Recorder:  fixtureApprovals{fx: fx},
 				Marker:    gate.FileMarker{Dir: filepath.Join(fx.DataDir, "approvals-used"), Now: time.Now},
 				Repos:     gate.GitFiles{},
 			}

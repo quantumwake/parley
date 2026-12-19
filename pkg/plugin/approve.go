@@ -658,7 +658,7 @@ var approvalStore = StoreFromEnv
 // exit code of `parley approve check`: 0 only when the rows prove a yes. An
 // error is for a channel that cannot be read; the exit is never 0 then.
 func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
-	v, _, _, err := readApproval(ctx, env, channel, qid, needs)
+	v, _, _, _, err := readApproval(ctx, env, channel, qid, needs)
 	if err != nil {
 		return ApproveNoProof, err
 	}
@@ -667,16 +667,17 @@ func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w i
 }
 
 // readApproval reads the rows of a channel and judges question qid. It
-// answers the verdict, and the question and the answer it judged.
-func readApproval(ctx context.Context, env Env, channel, qid, needs string) (Approval, *approvalRow, *approvalRow, error) {
+// answers the verdict, the question and the answer it judged, and whether
+// the channel holds a record that the approval was used.
+func readApproval(ctx context.Context, env Env, channel, qid, needs string) (Approval, *approvalRow, *approvalRow, bool, error) {
 	st, err := approvalStore(env)
 	if err != nil {
-		return Approval{}, nil, nil, err
+		return Approval{}, nil, nil, false, err
 	}
 
 	id, same, err := channelNamed(ctx, env, st, channel)
 	if err != nil {
-		return Approval{}, nil, nil, err
+		return Approval{}, nil, nil, false, err
 	}
 
 	if len(same) > 0 {
@@ -685,7 +686,7 @@ func readApproval(ctx context.Context, env Env, channel, qid, needs string) (App
 			ids[i] = cleanField(s)
 		}
 
-		return noProof(fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"), nil, nil, nil
+		return noProof(fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"), nil, nil, false, nil
 	}
 
 	// The head is read first. The statefs client ends a scan with no error
@@ -694,21 +695,39 @@ func readApproval(ctx context.Context, env Env, channel, qid, needs string) (App
 	// is no proof.
 	head, err := st.Head(ctx, id)
 	if err != nil {
-		return Approval{}, nil, nil, err
+		return Approval{}, nil, nil, false, err
 	}
 
 	rows, bad, err := collectApprovalRows(conversation.Attach(st, id).Scan(ctx, store.Position(0), 0))
 	if err != nil {
-		return Approval{}, nil, nil, err
+		return Approval{}, nil, nil, false, err
 	}
 
 	if got := int64(len(rows) + len(bad)); got < int64(head) {
-		return noProof(fmt.Sprintf("parley read %d rows, the channel has %d; read again", got, int64(head))), nil, nil, nil
+		return noProof(fmt.Sprintf("parley read %d rows, the channel has %d; read again", got, int64(head))), nil, nil, false, nil
 	}
 
 	slug, gw := pinnedGateway(env)
 	v, q, a := judgeApprovalRows(rows, qid, needs, approvalWho{Slug: slug, Gateway: gw, Me: authorOf(env), Session: env.Session, Now: judgeNow(), Unreadable: bad})
-	return v, q, a, nil
+	return v, q, a, usedRecord(rows, q, qid), nil
+}
+
+// usedRecord says whether a row after the question records that the
+// approval of qid was used (content.used_approval, written by the gate).
+// Anyone can write such a row; it can only take an approval away.
+func usedRecord(rows []approvalRow, question *approvalRow, qid string) bool {
+	if question == nil {
+		return false
+	}
+
+	for _, r := range rows {
+		said, _ := textOf(contentMap(r.E.Content)["used_approval"])
+		if r.Pos > question.Pos && said == qid {
+			return true
+		}
+	}
+
+	return false
 }
 
 // say prints the line of a verdict, and answers its exit. A line that cannot

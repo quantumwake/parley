@@ -67,20 +67,26 @@ func abs(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-// Branch is the branch checked out in dir. A detached HEAD has none.
-func (GitFiles) Branch(dir string) (string, bool) {
-	gitDir, _, ok := gitDirs(dir)
+// TagExists says whether the repository of dir has a tag of this name: a
+// file under refs/tags, or a line of packed-refs.
+func (GitFiles) TagExists(dir, name string) bool {
+	_, common, ok := gitDirs(dir)
 	if !ok {
-		return "", false
+		return false
 	}
 
-	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
-	ref, found := strings.CutPrefix(strings.TrimSpace(string(b)), "ref: refs/heads/")
-	if err != nil || !found {
-		return "", false
+	if _, err := os.Stat(filepath.Join(common, "refs", "tags", filepath.FromSlash(name))); err == nil {
+		return true
 	}
 
-	return ref, true
+	b, _ := os.ReadFile(filepath.Join(common, "packed-refs"))
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasSuffix(line, " refs/tags/"+name) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // remoteURLRe reads owner/name from a GitHub-style remote URL.

@@ -1,26 +1,37 @@
 package gate
 
-// classify.go says what one command does: nothing that the gate guards, a
-// merge, a release or a delete (with the target it names), or something that
-// is never allowed.
+// classify.go says what one command does. It is an allow-list: a command of
+// gh, git, kubectl, helm (and curl or wget to GitHub) runs with no approval
+// only when it is on the safe list below. A merge, a release or a delete
+// can run with an approval. Anything else of those tools is denied.
 //
-// The gated forms:
+// Safe (read or local):
 //
-//	merge    gh pr merge; gh api -X PUT repos/O/N/pulls/N/merge; git push to
-//	         main or master (never approvable: it names no PR and no head)
-//	release  gh release create|edit; gh api -X POST|PATCH repos/O/N/releases;
-//	         git tag that makes a tag; git push of a tag; gh workflow run of a
-//	         release workflow
+//	git     status log diff show branch add commit stash fetch pull rev-parse
+//	        worktree checkout switch merge rebase restore reset … (gitSafe);
+//	        tag to list; config to read; remote to list; push of one named
+//	        branch that is not main, master, release* or v*
+//	gh      pr view|list|create|diff|checks|comment|edit|status|checkout;
+//	        issue view|list|create|comment|status; run view|list|watch;
+//	        release view|list; repo view; workflow view|list; auth status;
+//	        api GET under repos/<owner>/<repo>/
+//
+// Approvable:
+//
+//	merge    gh pr merge; gh api -X PUT repos/O/N/pulls/N/merge -f sha=…
+//	release  gh release create|edit --target <commit>; gh api POST|PATCH
+//	         repos/O/N/releases; git tag <tag> <commit>; git push <remote>
+//	         <commit>:refs/tags/<tag>; gh workflow run -f tag= -f sha=
 //	delete   gh repo delete; gh release delete; gh api -X DELETE; git push
-//	         --delete or :branch; a force push to main or master (never)
-//	never    kubectl and helm (the ambient cluster can be production); a
-//	         command whose script the gate cannot read
+//	         <remote> --delete <branch> or :<branch>
 //
-// A gated command must name its target in full, so that the gate can compare
-// it with the approval: gh needs -R owner/name (or a URL), a merge needs
-// --match-head-commit, a release needs the commit it tags.
+// Never: kubectl and helm; a command name that is not a literal word; a
+// gated tool inside another command (find -exec, xargs, npx, trap, a quoted
+// script of another program); gh with GH_HOST, GH_REPO, a token in the env,
+// --hostname or a host other than github.com.
 
 import (
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,7 +39,7 @@ import (
 
 // Op is what one command does, for the gate.
 type Op struct {
-	Kind Kind   // "" when the command is not gated
+	Kind Kind   // "" when the command needs no approval
 	Deny string // the command is never allowed as written: why
 	What string // the command in a few words, for the reason line
 
@@ -41,10 +52,27 @@ type Op struct {
 
 // Repos tells the gate about the git repository of a directory.
 type Repos interface {
-	// Branch is the branch checked out in dir.
-	Branch(dir string) (string, bool)
 	// RemoteRepo is owner/name of a remote (a name or a URL) seen from dir.
 	RemoteRepo(dir, remote string) (string, bool)
+	// TagExists says whether a tag of this name is in the repository of dir.
+	TagExists(dir, name string) bool
+}
+
+// gatedTools are the programs the gate reads. A word that names one of
+// them in another command is a gated tool inside that command.
+var gatedTools = map[string]bool{"gh": true, "git": true, "kubectl": true, "helm": true, "hub": true}
+
+// readers only read their arguments: a gated tool's name as their argument
+// runs nothing.
+var readers = map[string]bool{
+	"echo": true, "printf": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "ag": true,
+	"man": true, "which": true, "whereis": true, "type": true, "cat": true, "ls": true, "head": true,
+	"tail": true, "wc": true, "sort": true, "uniq": true, "jq": true, "test": true, "[": true, "[[": true,
+}
+
+// notSafe is the reason of a command that is not on the safe list.
+func notSafe(what string) Op {
+	return Op{What: what, Deny: "not on the gate's safe list. A merge, a release or a delete needs a person's approval: parley post --kind ask_<kind> --action, then PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel> in front. For anything else, ask your user to run it"}
 }
 
 // Classify says what one command does.
@@ -55,34 +83,82 @@ func Classify(c Simple, repos Repos) Op {
 
 	prog := c.Program()
 	args := c.Args[1:]
-	switch prog {
-	case "kubectl", "helm":
+	switch {
+	case prog == "":
+		return Op{Deny: "the command name is not a literal word", What: "a command with a dynamic name"}
+	case prog == "kubectl" || prog == "helm":
 		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production", What: prog}
-	case "gh":
-		return classifyGH(args)
-	case "git":
+	case gatedTools[prog] && c.Added:
+		return Op{Deny: "xargs or find -exec adds words the gate cannot see", What: prog}
+	case prog == "gh":
+		return classifyGH(c.Env, args)
+	case prog == "git":
 		return classifyGit(args, c.Dir, repos)
-	case "":
-		return dynamicProgram(args, c.Dir, repos)
+	case prog == "hub":
+		return notSafe("hub")
+	case prog == "curl" || prog == "wget" || prog == "http" || prog == "https" || prog == "xh":
+		return classifyHTTP(prog, args)
+	case prog == "export" || prog == "declare" || prog == "typeset" || prog == "set":
+		return classifyExport(prog, args)
+	case readers[prog]:
+		return Op{}
 	}
 
-	return Op{}
+	return insideOther(prog, args)
 }
 
-// dynamicProgram is a command whose name the shell decides ($GH, $(which
-// gh)). It is denied when its words would be a gated command of gh or git.
-func dynamicProgram(args []Word, dir string, repos Repos) Op {
-	for _, op := range []Op{classifyGH(args), classifyGit(args, dir, repos)} {
-		if op.Kind != "" || op.Deny != "" {
-			return Op{Deny: "the program name is not literal; write gh or git", What: "a command with a dynamic name"}
+// insideOther denies a gated tool named in the words of another program:
+// `npx gh …`, `setsid kubectl …`, `tmux new 'kubectl …'`, `script -q f gh …`.
+func insideOther(prog string, args []Word) Op {
+	for _, a := range args {
+		fields := strings.Fields(a.Text)
+		if len(fields) == 0 {
+			continue
+		}
+
+		first := strings.TrimSuffix(strings.ToLower(path.Base(fields[0])), ".exe")
+		if gatedTools[first] {
+			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog}
 		}
 	}
 
 	return Op{}
 }
 
-// flagSet reads the flags of one command: which flags take a value, and the
-// short flags that are only switches.
+// hostEnv are the variables that send gh or a token to another host or
+// account.
+var hostEnv = []string{"GH_HOST", "GH_REPO", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR"}
+
+func classifyExport(prog string, args []Word) Op {
+	for _, a := range args {
+		name, _, _ := strings.Cut(a.Text, "=")
+		if a.Dynamic && !isName(name) {
+			return Op{Deny: "a variable with a dynamic name: it can send gh to another host, repo or account", What: prog}
+		}
+
+		for _, v := range hostEnv {
+			if name == v {
+				return Op{Deny: "setting " + v + ": it sends gh to another host, repo or account", What: prog}
+			}
+		}
+	}
+
+	return Op{}
+}
+
+// classifyHTTP denies an HTTP call to GitHub, or one whose words the gate
+// cannot read.
+func classifyHTTP(prog string, args []Word) Op {
+	for _, a := range args {
+		if a.Dynamic || strings.Contains(strings.ToLower(a.Text), "github.com") {
+			return Op{Deny: "a call to GitHub, or with words the gate cannot read, by " + prog + "; use gh", What: prog}
+		}
+	}
+
+	return Op{}
+}
+
+// flagSet reads the flags of one command: which flags take a value.
 type flagSet struct {
 	values map[string]bool
 }
@@ -100,12 +176,13 @@ func newFlags(withValue string) flagSet {
 type parsed struct {
 	pos     []Word              // the positional words
 	flags   map[string][]string // the value of each flag; "" for a switch
-	dynName bool                // the name of a flag is dynamic: it can be any flag
+	dynName bool                // a word that can be a flag is dynamic
 	dynVal  map[string]bool     // the flags with a dynamic value
+	cluster bool                // short switches written together (-yR…): pflag reads each
 }
 
-// dynamic says whether the name of a flag, or the value of one of names,
-// is decided by the shell.
+// dynamic says whether a flag name, or the value of one of names, is
+// decided by the shell.
 func (p parsed) dynamic(names ...string) bool {
 	if p.dynName {
 		return true
@@ -124,8 +201,12 @@ func (f flagSet) parse(args []Word) parsed {
 	p := parsed{flags: map[string][]string{}, dynVal: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		w := args[i]
-		if w.Text == "--" {
+		if w.Text == "--" && !w.Dynamic {
 			p.pos = append(p.pos, args[i+1:]...)
+			for _, a := range args[i+1:] {
+				p.dynName = p.dynName || a.Dynamic
+			}
+
 			break
 		}
 
@@ -142,13 +223,15 @@ func (f flagSet) parse(args []Word) parsed {
 			p.dynName = true
 		}
 
-		if !inline && f.values[name] && i+1 < len(args) {
+		short := len(name) > 2 && name[1] != '-'
+		switch {
+		case !inline && f.values[name] && i+1 < len(args):
 			i++
 			value, dyn = args[i].Text, args[i].Dynamic
-		}
-
-		if !inline && !f.values[name] && len(name) > 2 && name[1] != '-' && f.values[name[:2]] {
-			name, value = name[:2], name[2:] // -R owner/name written as -Rowner/name
+		case short && f.values[name[:2]]:
+			name, value = name[:2], w.Text[2:] // -Racme/app: the value is attached
+		case short:
+			p.cluster = true // -yd, -sR…: switches together
 		}
 
 		p.flags[name] = append(p.flags[name], value)
@@ -193,94 +276,183 @@ func (p parsed) fields() map[string]string {
 
 // --- gh ---
 
+// ghSafe are the gh commands that run with no approval.
+var ghSafe = map[string]bool{
+	"pr view": true, "pr list": true, "pr create": true, "pr diff": true, "pr checks": true, "pr comment": true,
+	"pr edit": true, "pr status": true, "pr checkout": true,
+	"issue view": true, "issue list": true, "issue create": true, "issue comment": true, "issue status": true,
+	"run view": true, "run list": true, "run watch": true,
+	"release view": true, "release list": true, "repo view": true,
+	"workflow view": true, "workflow list": true, "auth status": true,
+}
+
 var (
 	ghPRMerge = newFlags("-R --repo -b --body -F --body-file -t --subject -A --author-email --match-head-commit")
 	ghRelease = newFlags("-R --repo --target -n --notes -F --notes-file -t --title --discussion-category --notes-start-tag --tag --latest")
 	ghRepoDel = newFlags("-R --repo")
 	ghAPI     = newFlags("-X --method -f -F --field --raw-field -H --header --input -q --jq -t --template --hostname -p --preview --cache")
 	ghWFRun   = newFlags("-R --repo -r --ref -f -F --raw-field --field")
+	ghOther   = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -H --head -a --assignee -l --label -m --milestone -L --limit -s --state -S --search -q --jq -T --template --json -A --author -i --interval")
 
-	prURLRe   = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/pull/([0-9]+)/?$`)
-	apiRepoRe = regexp.MustCompile(`^repos/([^/]+/[^/]+)(/.*)?$`)
+	prURLRe   = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)/?$`)
+	apiRepoRe = regexp.MustCompile(`^repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/.*)?$`)
 	apiMerge  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/([0-9]+)/merge$`)
 	apiRels   = regexp.MustCompile(`^repos/([^/]+/[^/]+)/releases(/[0-9]+)?$`)
-	apiRefs   = regexp.MustCompile(`^repos/[^/]+/[^/]+/git/refs`)
-	apiWFDisp = regexp.MustCompile(`^repos/[^/]+/[^/]+/actions/workflows/[^/]+/dispatches$`)
-	graphqlRe = regexp.MustCompile(`(?i)mergePullRequest|enablePullRequestAutoMerge|deleteRef|createRef|updateRef|deleteRepository|createRelease|updateRelease|deleteRelease`)
+	pathSeg   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
-func classifyGH(args []Word) Op {
-	if len(args) < 2 {
+// classifyGH reads gh [group] [-R repo] [sub] [args]. gh takes -R between
+// the group and the subcommand too.
+func classifyGH(env map[string]Word, args []Word) Op {
+	for _, v := range hostEnv {
+		if _, set := env[v]; set {
+			return Op{What: "gh", Deny: v + " sends gh to another host, repo or account"}
+		}
+	}
+
+	if len(args) == 0 {
 		return Op{}
 	}
 
-	group, sub := args[0].Text, args[1].Text
-	rest := args[2:]
-	switch {
-	case group == "pr" && sub == "merge":
-		return ghMerge(ghPRMerge.parse(rest))
-	case group == "release" && (sub == "create" || sub == "edit"):
-		return ghReleaseWrite(sub, ghRelease.parse(rest))
-	case group == "release" && sub == "delete":
-		return ghReleaseDelete(ghRelease.parse(rest))
-	case group == "repo" && sub == "delete":
-		return ghRepoDelete(ghRepoDel.parse(rest))
-	case group == "workflow" && sub == "run":
-		return ghWorkflow(ghWFRun.parse(rest))
-	case group == "api":
+	if args[0].Dynamic {
+		return Op{What: "gh", Deny: "the gh command is not a literal word"}
+	}
+
+	if strings.HasPrefix(args[0].Text, "-") {
+		if len(args) == 1 && (args[0].Text == "--version" || args[0].Text == "--help" || args[0].Text == "-h") {
+			return Op{}
+		}
+
+		return notSafe("gh " + args[0].Text)
+	}
+
+	group := args[0].Text
+	if group == "api" {
 		return ghAPICall(ghAPI.parse(args[1:]))
 	}
 
-	return Op{}
+	var repoWords, rest []Word
+	i := 1
+	for ; i < len(args) && strings.HasPrefix(args[i].Text, "-"); i++ {
+		t := args[i].Text
+		switch {
+		case (t == "-R" || t == "--repo") && i+1 < len(args):
+			repoWords = append(repoWords, args[i], args[i+1])
+			i++
+		case strings.HasPrefix(t, "-R") || strings.HasPrefix(t, "--repo="):
+			repoWords = append(repoWords, args[i])
+		default:
+			return notSafe("gh " + group + " " + t)
+		}
+	}
+
+	if i >= len(args) {
+		return notSafe("gh " + group)
+	}
+
+	if args[i].Dynamic {
+		return Op{What: "gh " + group, Deny: "the gh command is not a literal word"}
+	}
+
+	sub := args[i].Text
+	rest = append(append(rest, repoWords...), args[i+1:]...)
+	return ghCommand(group, sub, rest)
 }
 
-// repoFlag is the -R value, checked.
-func repoFlag(p parsed) (string, string) {
+func ghCommand(group, sub string, rest []Word) Op {
+	what := "gh " + group + " " + sub
+	switch what {
+	case "gh pr merge":
+		return ghMerge(ghPRMerge.parse(rest))
+	case "gh release create", "gh release edit":
+		return ghReleaseWrite(sub, ghRelease.parse(rest))
+	case "gh release delete":
+		return ghReleaseDelete(ghRelease.parse(rest))
+	case "gh repo delete":
+		return ghRepoDelete(ghRepoDel.parse(rest))
+	case "gh workflow run":
+		return ghWorkflow(ghWFRun.parse(rest))
+	}
+
+	if !ghSafe[group+" "+sub] {
+		return notSafe(what)
+	}
+
+	p := ghOther.parse(rest)
+	if _, why := repoFlag(p, false); why != "" {
+		return Op{What: what, Deny: why}
+	}
+
+	return ghNoHost(Op{What: what}, p)
+}
+
+// ghNoHost denies --hostname and a cluster of short switches, which can
+// hide a -R.
+func ghNoHost(op Op, p parsed) Op {
+	switch {
+	case p.has("--hostname"):
+		return deny(op, "--hostname sends gh to another host")
+	case p.cluster:
+		return deny(op, "write short flags apart (-y -R …, not -yR…)")
+	}
+
+	return op
+}
+
+// repoFlag is the one -R value, checked. need says that the command must
+// name it.
+func repoFlag(p parsed, need bool) (string, string) {
 	repo, n := p.one("-R", "--repo")
 	switch {
+	case p.dynamic("-R", "--repo"):
+		return "", "the repo is not literal"
 	case n > 1:
 		return "", "name the repo once"
-	case n == 0:
+	case n == 0 && need:
 		return "", "name the repo with -R owner/name"
-	case !repoRe.MatchString(repo):
-		return "", "-R must be owner/name"
+	case n == 1 && !repoRe.MatchString(repo):
+		return "", "-R must be owner/name on github.com"
 	}
 
 	return repo, ""
 }
 
 func ghMerge(p parsed) Op {
-	op := Op{Kind: Merge, What: "gh pr merge"}
-	if p.dynamic("-R", "--repo", "--match-head-commit") {
+	op := ghNoHost(Op{Kind: Merge, What: "gh pr merge"}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	if p.dynamic("--match-head-commit") {
 		return deny(op, "the repo or the head is not literal")
 	}
 
-	if len(p.pos) != 1 || p.pos[0].Dynamic {
+	if len(p.pos) != 1 {
 		return deny(op, "name one PR by its number")
 	}
 
 	ref := strings.TrimPrefix(p.pos[0].Text, "#")
+	urlRepo := ""
 	if m := prURLRe.FindStringSubmatch(ref); m != nil {
-		op.Repo, ref = m[1], m[2]
+		urlRepo, ref = m[1], m[2]
 	}
 
 	n, err := strconv.Atoi(ref)
 	if err != nil || n <= 0 || !isDigits(ref) {
-		return deny(op, "name the PR by its number, not a branch")
+		return deny(op, "name the PR by its number or its github.com URL")
 	}
 
 	op.PR = n
-	flagRepo, count := p.one("-R", "--repo")
+	flagRepo, why := repoFlag(p, urlRepo == "")
 	switch {
-	case count == 0 && op.Repo == "":
-		return deny(op, "name the repo with -R owner/name")
-	case count > 1:
-		return deny(op, "name the repo once")
-	case count == 1 && !repoRe.MatchString(flagRepo):
-		return deny(op, "-R must be owner/name")
-	case count == 1 && op.Repo != "" && !strings.EqualFold(flagRepo, op.Repo):
+	case why != "":
+		return deny(op, why)
+	case flagRepo != "" && urlRepo != "" && !strings.EqualFold(flagRepo, urlRepo):
 		return deny(op, "the PR URL and -R name two repos")
-	case count == 1:
+	}
+
+	op.Repo = urlRepo
+	if op.Repo == "" {
 		op.Repo = flagRepo
 	}
 
@@ -294,18 +466,22 @@ func ghMerge(p parsed) Op {
 }
 
 func ghReleaseWrite(sub string, p parsed) Op {
-	op := Op{Kind: Release, What: "gh release " + sub}
-	if p.dynamic("-R", "--repo", "--target", "--tag") {
+	op := ghNoHost(Op{Kind: Release, What: "gh release " + sub}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	if p.dynamic("--target", "--tag") {
 		return deny(op, "the repo, the tag or the target is not literal")
 	}
 
-	repo, why := repoFlag(p)
+	repo, why := repoFlag(p, true)
 	if why != "" {
 		return deny(op, why)
 	}
 
 	op.Repo = repo
-	if len(p.pos) == 0 || p.pos[0].Dynamic {
+	if len(p.pos) == 0 {
 		return deny(op, "name the tag")
 	}
 
@@ -328,14 +504,18 @@ func ghReleaseWrite(sub string, p parsed) Op {
 }
 
 func ghReleaseDelete(p parsed) Op {
-	op := Op{Kind: Delete, What: "gh release delete"}
-	repo, why := repoFlag(p)
+	op := ghNoHost(Op{Kind: Delete, What: "gh release delete"}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	repo, why := repoFlag(p, true)
 	if why != "" {
 		return deny(op, why)
 	}
 
-	if len(p.pos) != 1 || p.pos[0].Dynamic || p.dynamic("-R", "--repo") {
-		return deny(op, "name one tag and the repo in plain text")
+	if len(p.pos) != 1 {
+		return deny(op, "name one tag")
 	}
 
 	op.Repo, op.Target = repo, p.pos[0].Text
@@ -343,26 +523,33 @@ func ghReleaseDelete(p parsed) Op {
 }
 
 func ghRepoDelete(p parsed) Op {
-	op := Op{Kind: Delete, What: "gh repo delete"}
-	if len(p.pos) != 1 || p.pos[0].Dynamic || !repoRe.MatchString(p.pos[0].Text) {
-		return deny(op, "name the repo as owner/name")
+	op := ghNoHost(Op{Kind: Delete, What: "gh repo delete"}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	if len(p.pos) != 1 || !repoRe.MatchString(p.pos[0].Text) || p.has("-R", "--repo") {
+		return deny(op, "name the repo once, as owner/name")
 	}
 
 	op.Repo, op.Target = p.pos[0].Text, p.pos[0].Text
 	return op
 }
 
+// ghWorkflow is any `gh workflow run`: a workflow can release or deploy,
+// whatever its name, so each run needs a release approval with the tag and
+// the commit.
 func ghWorkflow(p parsed) Op {
-	if len(p.pos) == 0 || (!p.pos[0].Dynamic && !strings.Contains(strings.ToLower(p.pos[0].Text), "release")) {
-		return Op{}
+	op := ghNoHost(Op{Kind: Release, What: "gh workflow run"}, p)
+	if op.Deny != "" {
+		return op
 	}
 
-	op := Op{Kind: Release, What: "gh workflow run (release)"}
-	if p.pos[0].Dynamic || p.dynamic("-R", "--repo", "-f", "-F", "--field", "--raw-field") {
+	if p.dynamic("-f", "-F", "--field", "--raw-field") {
 		return deny(op, "the workflow, the repo or a field is not literal")
 	}
 
-	repo, why := repoFlag(p)
+	repo, why := repoFlag(p, true)
 	if why != "" {
 		return deny(op, why)
 	}
@@ -370,8 +557,8 @@ func ghWorkflow(p parsed) Op {
 	f := p.fields()
 	op.Repo, op.Tag = repo, firstOf(f, "tag", "version")
 	op.Head = strings.ToLower(firstOf(f, "sha", "head", "commit"))
-	if op.Tag == "" || !headRe.MatchString(op.Head) {
-		return deny(op, "give the workflow -f tag=<tag> and -f sha=<the full commit id>")
+	if op.Tag == "" || !headRe.MatchString(op.Head) || len(p.pos) != 1 {
+		return deny(op, "name one workflow, and give it -f tag=<tag> and -f sha=<the full commit id>")
 	}
 
 	return op
@@ -387,83 +574,100 @@ func firstOf(m map[string]string, keys ...string) string {
 	return ""
 }
 
+// apiPath is the path of a gh api call, made plain, or why it cannot be.
+// Only api.github.com counts as a full URL; the path must be clean.
+func apiPath(raw string) (string, string) {
+	p := raw
+	if strings.Contains(p, "://") {
+		rest, ok := strings.CutPrefix(p, "https://api.github.com/")
+		if !ok {
+			return "", "a full URL of another host"
+		}
+
+		p = rest
+	}
+
+	p, _, _ = strings.Cut(strings.TrimPrefix(p, "/"), "?")
+	p = strings.TrimSuffix(p, "/")
+	for _, seg := range strings.Split(p, "/") {
+		if !pathSeg.MatchString(seg) || seg == "." || seg == ".." {
+			return "", "a path with an empty, . or .. part, or another character"
+		}
+	}
+
+	return p, ""
+}
+
 func ghAPICall(p parsed) Op {
-	if len(p.pos) == 0 {
-		return Op{}
+	what := Op{What: "gh api"}
+	if op := ghNoHost(what, p); op.Deny != "" {
+		return op
 	}
 
-	if p.pos[0].Dynamic {
-		return Op{Deny: "the API path is not literal", What: "gh api"}
+	if len(p.pos) != 1 || p.dynamic("-X", "--method", "--input") {
+		return deny(what, "one literal API path and method")
 	}
 
-	endpoint := strings.TrimPrefix(p.pos[0].Text, "/")
-	method, _ := p.one("-X", "--method")
+	endpoint, why := apiPath(p.pos[0].Text)
+	if why != "" {
+		return deny(what, why)
+	}
+
+	method, methods := p.one("-X", "--method")
 	method = strings.ToUpper(method)
 	f := p.fields()
-	if method == "" {
+	switch {
+	case methods > 1:
+		return deny(what, "name the method once")
+	case methods == 0 && (len(f) > 0 || p.has("--input")):
+		method = "POST"
+	case methods == 0:
 		method = "GET"
-		if len(f) > 0 || p.has("--input") {
-			method = "POST"
-		}
 	}
 
 	if endpoint == "graphql" {
-		for _, v := range f {
-			if graphqlRe.MatchString(v) {
-				return Op{Deny: "a GraphQL mutation that merges, releases or deletes; use gh pr merge, gh release or gh repo delete", What: "gh api graphql"}
-			}
-		}
-
-		if p.has("--input") {
-			return Op{Deny: "a GraphQL call from a file; the gate cannot read it", What: "gh api graphql"}
-		}
-
-		return Op{}
+		return notSafe("gh api graphql")
 	}
 
-	return ghAPIRest(endpoint, method, f, p)
-}
-
-func ghAPIRest(endpoint, method string, f map[string]string, p parsed) Op {
-	write := method != "GET" && method != "HEAD"
+	m := apiRepoRe.FindStringSubmatch(endpoint)
 	switch {
-	case !write:
+	case m == nil:
+		return notSafe("gh api " + endpoint)
+	case method == "GET":
 		return Op{}
 	case method == "DELETE":
-		op := Op{Kind: Delete, What: "gh api -X DELETE", Target: endpoint}
-		if m := apiRepoRe.FindStringSubmatch(endpoint); m != nil {
-			op.Repo = m[1]
-		}
-
-		return op
-	case apiRefs.MatchString(endpoint):
-		return Op{Deny: "a change of a git ref through the API; use gh pr merge or a pinned tag", What: "gh api git/refs"}
-	case apiWFDisp.MatchString(endpoint):
-		return Op{Deny: "a workflow dispatch through the API; use gh workflow run", What: "gh api dispatches"}
+		return Op{Kind: Delete, What: "gh api -X DELETE", Target: endpoint, Repo: m[1]}
 	}
 
-	if m := apiMerge.FindStringSubmatch(endpoint); m != nil {
+	return ghAPIWrite(endpoint, method, f, p)
+}
+
+// ghAPIWrite is a write of gh api that a person can approve: a merge or a
+// release. Every other write is denied.
+func ghAPIWrite(endpoint, method string, f map[string]string, p parsed) Op {
+	fieldsLiteral := !p.dynamic("-f", "-F", "--field", "--raw-field") && !p.has("--input")
+	if m := apiMerge.FindStringSubmatch(endpoint); m != nil && method == "PUT" {
 		op := Op{Kind: Merge, What: "gh api pulls/merge", Repo: m[1]}
 		op.PR, _ = strconv.Atoi(m[2])
 		op.Head = strings.ToLower(f["sha"])
-		if p.dynamic("-f", "-F", "--field", "--raw-field") || !headRe.MatchString(op.Head) || p.has("--input") {
+		if !fieldsLiteral || !headRe.MatchString(op.Head) {
 			return deny(op, "give -f sha=<the full head commit id>")
 		}
 
 		return op
 	}
 
-	if m := apiRels.FindStringSubmatch(endpoint); m != nil {
+	if m := apiRels.FindStringSubmatch(endpoint); m != nil && (method == "POST" || method == "PATCH") {
 		op := Op{Kind: Release, What: "gh api releases", Repo: m[1], Tag: f["tag_name"]}
 		op.Head = strings.ToLower(f["target_commitish"])
-		if p.dynamic("-f", "-F", "--field", "--raw-field") || op.Tag == "" || !headRe.MatchString(op.Head) || p.has("--input") {
+		if !fieldsLiteral || op.Tag == "" || !headRe.MatchString(op.Head) {
 			return deny(op, "give -f tag_name=<tag> and -f target_commitish=<the full commit id>")
 		}
 
 		return op
 	}
 
-	return Op{}
+	return notSafe("gh api -X " + method + " " + endpoint)
 }
 
 // deny marks an op of a gated kind that cannot be approved as written.
@@ -474,25 +678,43 @@ func deny(op Op, why string) Op {
 
 // --- git ---
 
-var (
-	gitGlobal = newFlags("-C -c --git-dir --work-tree --namespace --exec-path --super-prefix --config-env")
-	gitPush   = newFlags("-o --push-option --repo --receive-pack --exec")
-	gitTag    = newFlags("-m --message -F --file -u --local-user --cleanup --sort --contains --no-contains --merged --no-merged --points-at --format --color -n")
+// gitSafe are the git commands that read, or change only this checkout.
+var gitSafe = map[string]bool{
+	"status": true, "log": true, "diff": true, "show": true, "branch": true, "add": true, "commit": true,
+	"stash": true, "fetch": true, "pull": true, "rev-parse": true, "worktree": true, "checkout": true,
+	"switch": true, "merge": true, "rebase": true, "restore": true, "reset": true, "blame": true,
+	"grep": true, "ls-files": true, "ls-tree": true, "cat-file": true, "describe": true, "shortlog": true,
+	"reflog": true, "cherry-pick": true, "revert": true, "apply": true, "mv": true, "rm": true,
+	"init": true, "clone": true, "merge-base": true, "for-each-ref": true, "show-ref": true,
+	"check-ignore": true, "bisect": true, "version": true, "help": true, "clean": true,
+	"format-patch": true, "am": true, "rev-list": true, "name-rev": true, "diff-tree": true,
+}
 
-	versionRe = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+)*([-+].*)?$`)
+// gitConfigKeys are the -c settings that change no command and no remote.
+var gitConfigKeys = []string{"user.", "color.", "core.pager", "core.quotepath", "commit.gpgsign", "gpg.", "advice.", "init.defaultbranch", "pager."}
+
+var (
+	gitPush = newFlags("-o --push-option --repo --receive-pack --exec")
+	gitTag  = newFlags("-m --message -F --file -u --local-user --cleanup --sort --contains --no-contains --merged --no-merged --points-at --format --color")
+
+	branchRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 )
 
 func classifyGit(args []Word, dir string, repos Repos) Op {
-	// git's own flags stand before the subcommand.
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i].Text, "-"); i++ {
-		name := args[i].Text
-		if name == "-C" && i+1 < len(args) {
+		t := args[i].Text
+		switch {
+		case args[i].Dynamic:
+			return Op{What: "git", Deny: "a flag of git is not literal"}
+		case t == "-C" && i+1 < len(args):
 			dir = changeDir(dir, args[i+1:i+2])
-		}
-
-		if gitGlobal.values[name] {
 			i++
+		case t == "-c" && i+1 < len(args) && safeGitConfig(args[i+1]):
+			i++
+		case t == "--no-pager" || t == "-P" || t == "--no-optional-locks" || t == "--version" || t == "--help":
+		default:
+			return Op{What: "git " + t, Deny: "only -C, --no-pager and -c user.*, color.* or core.pager may stand before the git command: other settings can change what it does"}
 		}
 	}
 
@@ -501,18 +723,90 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 	}
 
 	sub, rest := args[i], args[i+1:]
+	if sub.Dynamic {
+		return Op{What: "git", Deny: "the git command is not a literal word"}
+	}
+
 	switch sub.Text {
 	case "push":
 		return gitPushOp(gitPush.parse(rest), dir, repos)
 	case "tag":
 		return gitTagOp(gitTag.parse(rest), dir, repos)
+	case "config":
+		return gitReadOnly("git config", rest, "--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope", "--name-only", "--global", "--local", "-z", "--null", "--includes")
+	case "remote":
+		return gitRemote(rest)
+	}
+
+	if !gitSafe[sub.Text] {
+		return notSafe("git " + sub.Text)
 	}
 
 	return Op{}
 }
 
+func safeGitConfig(w Word) bool {
+	if w.Dynamic {
+		return false
+	}
+
+	key := strings.ToLower(w.Text)
+	for _, k := range gitConfigKeys {
+		if strings.HasPrefix(key, k) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// gitReadOnly allows a command whose flags all read; a value with a read
+// flag is the key.
+func gitReadOnly(what string, rest []Word, readFlags ...string) Op {
+	read := false
+	for _, w := range rest {
+		if !strings.HasPrefix(w.Text, "-") {
+			continue
+		}
+
+		ok := false
+		for _, f := range readFlags {
+			ok = ok || w.Text == f
+		}
+
+		if !ok {
+			return notSafe(what + " " + w.Text)
+		}
+
+		read = read || (w.Text != "--global" && w.Text != "--local" && w.Text != "-z" && w.Text != "--null" && w.Text != "--includes" && w.Text != "--show-origin" && w.Text != "--show-scope" && w.Text != "--name-only")
+	}
+
+	if !read {
+		return notSafe(what + " that writes")
+	}
+
+	return Op{}
+}
+
+func gitRemote(rest []Word) Op {
+	switch {
+	case len(rest) == 0:
+		return Op{}
+	case len(rest) == 1 && (rest[0].Text == "-v" || rest[0].Text == "--verbose"):
+		return Op{}
+	case rest[0].Text == "get-url" || rest[0].Text == "show":
+		return Op{}
+	}
+
+	return notSafe("git remote " + rest[0].Text)
+}
+
 func gitTagOp(p parsed, dir string, repos Repos) Op {
-	for _, f := range []string{"-l", "--list", "-d", "--delete", "-v", "--verify", "-n", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"} {
+	if p.dynName {
+		return Op{Kind: Release, What: "git tag", Deny: "the tag, the commit or a flag is not literal"}
+	}
+
+	for _, f := range []string{"-l", "--list", "-d", "--delete", "-v", "--verify", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"} {
 		if p.has(f) {
 			return Op{}
 		}
@@ -523,10 +817,6 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 	}
 
 	op := Op{Kind: Release, What: "git tag", Tag: p.pos[0].Text}
-	if p.pos[0].Dynamic || p.dynName || (len(p.pos) > 1 && p.pos[1].Dynamic) {
-		return deny(op, "the tag, the commit or a flag is not literal")
-	}
-
 	if len(p.pos) != 2 || !headRe.MatchString(strings.ToLower(p.pos[1].Text)) {
 		return deny(op, "pin the commit: git tag <tag> <the full commit id>")
 	}
@@ -536,125 +826,102 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 	return op
 }
 
+// pushFlags are the flags of a safe or an approved push.
+var pushFlags = map[string]bool{"-u": true, "--set-upstream": true, "-q": true, "--quiet": true, "-v": true, "--verbose": true, "--no-verify": true, "--porcelain": true, "-d": true, "--delete": true}
+
+// gitPushOp allows `git push [-u] <remote> <branch>` and
+// `git push [-u] <remote> <src>:refs/heads/<branch>` for a branch that is not
+// main, master, release* or v*. A tag push and a delete can be approved.
+// Everything else is denied.
 func gitPushOp(p parsed, dir string, repos Repos) Op {
 	what := Op{What: "git push"}
-	switch {
-	case p.dynName:
-		return deny(what, "a flag of the push is not literal")
-	case p.has("--repo"):
-		return deny(what, "name the remote as a word, not with --repo")
-	case p.has("--mirror"), p.has("--all"), p.has("--prune"):
-		return deny(what, "push branches by name, not --all, --mirror or --prune")
-	case p.has("--tags"), p.has("--follow-tags"):
-		return Op{Kind: Release, What: "git push --tags", Deny: "push one tag as <the full commit id>:refs/tags/<tag>"}
+	if p.dynName || p.cluster {
+		return deny(what, "write the push with literal words and its flags apart")
 	}
 
-	// A dynamic remote or refspec set dynName above.
-	force := p.has("-f") || p.has("--force") || p.has("--force-with-lease") || p.has("--force-if-includes")
-	del := p.has("-d") || p.has("--delete")
-
-	remote := ""
-	specs := []Word{}
-	if len(p.pos) > 0 {
-		remote, specs = p.pos[0].Text, p.pos[1:]
-	}
-
-	if len(specs) == 0 {
-		branch, ok := repos.Branch(dir)
-		if !ok {
-			return deny(what, "name the remote and the branch: git push origin <branch>")
+	for name := range p.flags {
+		if !pushFlags[name] {
+			return deny(what, "the flag "+name+" is not allowed on a push (a force, a mirror, --all, --tags and a push option are never allowed)")
 		}
-
-		specs = []Word{{Text: branch}}
 	}
 
-	var ops []Op
-	for _, s := range specs {
-		ops = append(ops, refspecOp(s, force, del, dir, remote, repos))
+	if len(p.pos) != 2 {
+		return deny(what, "name the remote and one branch: git push origin <branch>")
 	}
 
-	return mergeOps(ops)
-}
-
-// refspecOp is what pushing one refspec does.
-func refspecOp(s Word, force, del bool, dir, remote string, repos Repos) Op {
-	spec := s.Text
-	if strings.HasPrefix(spec, "+") {
-		force, spec = true, spec[1:]
+	remote, spec := p.pos[0].Text, p.pos[1].Text
+	repo, _ := repos.RemoteRepo(dir, remote)
+	if p.has("-d", "--delete") || strings.HasPrefix(spec, ":") {
+		return pushDelete(strings.TrimPrefix(spec, ":"), repo, p.has("-d", "--delete") && strings.HasPrefix(spec, ":"))
 	}
 
 	src, dst, colon := strings.Cut(spec, ":")
-	if !colon {
-		dst = src
+	if colon && strings.HasPrefix(dst, "refs/tags/") {
+		return pushTag(src, strings.TrimPrefix(dst, "refs/tags/"), repo)
 	}
 
-	if src == "HEAD" && !colon {
-		b, ok := repos.Branch(dir)
-		if !ok {
-			return Op{What: "git push", Deny: "name the branch, not HEAD: the gate cannot tell which branch is checked out"}
+	branch := src
+	if colon {
+		b, ok := strings.CutPrefix(dst, "refs/heads/")
+		if !ok || src == "" {
+			return deny(what, "push to refs/heads/<branch>, written in full")
 		}
 
-		dst = b
+		branch = b
 	}
 
-	repo, _ := repos.RemoteRepo(dir, remote)
-	switch {
-	case del || (colon && src == ""):
-		name := strings.TrimPrefix(strings.TrimPrefix(dst, "refs/heads/"), "refs/tags/")
-		if isMain(dst) {
-			return Op{Kind: Delete, What: "git push --delete", Deny: "a delete of main or master is never allowed"}
-		}
+	if why := plainBranch(branch); why != "" {
+		return deny(what, why)
+	}
 
-		return Op{Kind: Delete, What: "git push --delete", Repo: repo, Target: name}
-	case strings.HasPrefix(dst, "refs/tags/"):
-		op := Op{Kind: Release, What: "git push of a tag", Repo: repo, Tag: strings.TrimPrefix(dst, "refs/tags/")}
-		if !colon || !headRe.MatchString(strings.ToLower(src)) {
-			return deny(op, "push the tag as <the full commit id>:refs/tags/<tag>")
-		}
-
-		op.Head = strings.ToLower(src)
-		if repo == "" {
-			return deny(op, "the gate cannot tell which repo the remote is")
-		}
-
-		return op
-	case isMain(dst) && force:
-		return Op{Kind: Delete, What: "git push --force to main", Deny: "a force push to main or master is never allowed"}
-	case isMain(dst):
-		return Op{Kind: Merge, What: "git push to main", Deny: "a push to main or master names no PR; merge the PR with gh pr merge --match-head-commit"}
-	case !colon && versionRe.MatchString(src):
-		return Op{Kind: Release, What: "git push of a tag", Tag: src, Deny: "push the tag as <the full commit id>:refs/tags/<tag>"}
+	if !colon && repos.TagExists(dir, branch) {
+		return deny(what, "a tag has the name "+branch+": push the branch as <commit>:refs/heads/"+branch)
 	}
 
 	return Op{}
 }
 
-// isMain says whether a ref names main or master.
-func isMain(ref string) bool {
-	ref = strings.TrimPrefix(ref, "refs/heads/")
-	return ref == "main" || ref == "master"
+// plainBranch says why a branch name may not be pushed with no approval.
+func plainBranch(b string) string {
+	lower := strings.ToLower(b)
+	switch {
+	case !branchRe.MatchString(b) || strings.Contains(b, ".."):
+		return "the branch name " + b + " is not a plain name"
+	case lower == "main" || lower == "master" || lower == "head":
+		return "a push to " + b + " names no PR; merge the PR with gh pr merge --match-head-commit"
+	case strings.HasPrefix(lower, "refs/") || strings.HasPrefix(lower, "tags/") || strings.HasPrefix(lower, "heads/") || strings.HasPrefix(lower, "remotes/"):
+		return "git reads " + b + " as a ref, not a branch name"
+	case strings.HasPrefix(lower, "release") || strings.HasPrefix(lower, "v"):
+		return "a branch named release* or v* can start a release; ask your user to push it"
+	}
+
+	return ""
 }
 
-// mergeOps joins the ops of the refspecs of one push. A push of gated and
-// plain refspecs is the gated one; two gated refspecs must be one op.
-func mergeOps(ops []Op) Op {
-	var gated []Op
-	for _, op := range ops {
-		if op.Deny != "" {
-			return op
-		}
-
-		if op.Kind != "" {
-			gated = append(gated, op)
-		}
+func pushDelete(target, repo string, twice bool) Op {
+	op := Op{Kind: Delete, What: "git push --delete", Repo: repo, Target: strings.TrimPrefix(target, "refs/heads/")}
+	lower := strings.ToLower(op.Target)
+	switch {
+	case twice:
+		return deny(op, "use --delete <branch> or :<branch>, not both")
+	case !branchRe.MatchString(op.Target) || strings.Contains(op.Target, "..") || lower == "main" || lower == "master" || lower == "head":
+		return deny(op, "a delete of main, master, HEAD or a name that is not plain is never allowed")
+	case repo == "":
+		return deny(op, "the gate cannot tell which repo the remote is")
 	}
 
-	switch len(gated) {
-	case 0:
-		return Op{}
-	case 1:
-		return gated[0]
+	return op
+}
+
+func pushTag(src, tag, repo string) Op {
+	op := Op{Kind: Release, What: "git push of a tag", Repo: repo, Tag: tag}
+	switch {
+	case !headRe.MatchString(strings.ToLower(src)):
+		return deny(op, "push the tag as <the full commit id>:refs/tags/<tag>")
+	case repo == "":
+		return deny(op, "the gate cannot tell which repo the remote is")
 	}
 
-	return Op{Kind: gated[0].Kind, What: "git push", Deny: "push one gated ref at a time"}
+	op.Head = strings.ToLower(src)
+	return op
 }

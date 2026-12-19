@@ -18,8 +18,12 @@ type Simple struct {
 	Args []Word          // the program, then its arguments
 	Dir  string          // the directory it runs in; "" when the gate cannot know
 	// Unreadable says why the command cannot be read; "" when it can.
-	// The gate denies such a command when it could be a gated one.
+	// The gate denies such a command.
 	Unreadable string
+	// Added says that a wrapper adds words to the command that the gate
+	// does not see: xargs reads them from its input, find -exec puts in the
+	// names of files.
+	Added bool
 }
 
 // Program is the base name of the program, or "" when it is not known.
@@ -69,7 +73,7 @@ var keywords = map[string]bool{
 // next one.
 func expandSeg(seg *rawSeg, dir string, outer map[string]Word, depth int) ([]Simple, string, error) {
 	words := seg.Words
-	for len(words) > 0 && !words[0].Dynamic && keywords[words[0].Text] {
+	for len(words) > 0 && keywords[words[0].Text] && (!words[0].Dynamic || words[0].Text == "{" || words[0].Text == "}") {
 		words = words[1:]
 	}
 
@@ -143,6 +147,7 @@ var wrappers = map[string]string{
 	"sudo": "-u -g -C -h -p -D -U -r -t -T", "doas": "-u -C",
 	"timeout": "-s -k", "xargs": "-I -n -P -L -d -E -s -a -i -l",
 	"env": "-u -C -P -S", "watch": "-n -d",
+	"noglob": "", "nocorrect": "", "setsid": "", "-": "",
 }
 
 // shells read a script after -c.
@@ -160,6 +165,17 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 		return shellCmd(cmd, seg, depth)
 	case prog == "command" && len(words) > 1 && (words[1].Text == "-v" || words[1].Text == "-V"):
 		return nil, dir, nil // a lookup; it runs nothing
+	case prog == "trap" && len(words) > 1 && words[1].Dynamic:
+		cmd.Unreadable = "the script of trap is not literal"
+		return []Simple{cmd}, dir, nil
+	case prog == "trap" && len(words) > 1:
+		out, err := parseIn(words[1].Text, dir, env, depth+1) // the script of the trap runs later
+		return out, dir, err
+	case prog == "find":
+		return findExec(cmd, seg, depth)
+	case (prog == "source" || prog == ".") && seg.ProcSub:
+		cmd.Unreadable = prog + " reads a script from a process substitution"
+		return []Simple{cmd}, dir, nil
 	}
 
 	opts, ok := wrappers[prog]
@@ -179,7 +195,50 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 
 	// A wrapper's own directory (env -C) is for the command it runs only.
 	cmds, _, err := expandCmd(rest, seg, wdir, env, depth)
+	if prog == "xargs" {
+		for i := range cmds {
+			cmds[i].Added = true
+		}
+	}
+
 	return cmds, dir, err
+}
+
+// findExec answers find itself, and each command of its -exec, -execdir,
+// -ok and -okdir, which runs with the names of files added.
+func findExec(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
+	out := []Simple{cmd}
+	words := cmd.Args
+	for i := 0; i < len(words); i++ {
+		switch words[i].Text {
+		case "-exec", "-execdir", "-ok", "-okdir":
+		default:
+			continue
+		}
+
+		end := i + 1
+		for end < len(words) && words[end].Text != ";" && words[end].Text != "+" {
+			end++
+		}
+
+		if end == i+1 {
+			continue
+		}
+
+		cmds, _, err := expandCmd(words[i+1:end], seg, cmd.Dir, cmd.Env, depth)
+		if err != nil {
+			return nil, cmd.Dir, err
+		}
+
+		for j := range cmds {
+			cmds[j].Added = true
+		}
+
+		out = append(out, cmds...)
+		i = end
+	}
+
+	return out, cmd.Dir, nil
 }
 
 // unwrap steps over a wrapper's options. It answers the wrapped command,
@@ -297,7 +356,21 @@ func shellCmd(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
 		}
 
 		out, err := parseIn(script.Text, cmd.Dir, cmd.Env, depth+1)
+		// The words after the script are $0, $1, …: the script can run them.
+		for _, a := range args[i+2:] {
+			if gatedTools[strings.TrimSuffix(strings.ToLower(path.Base(a.Text)), ".exe")] || a.Dynamic {
+				cmd.Unreadable = "the script of " + cmd.Program() + " -c gets a gated tool or a dynamic word as an argument"
+				out = append(out, cmd)
+				break
+			}
+		}
+
 		return out, cmd.Dir, err
+	}
+
+	if seg.ProcSub {
+		cmd.Unreadable = cmd.Program() + " reads its script from a process substitution"
+		return []Simple{cmd}, cmd.Dir, nil
 	}
 
 	if len(seg.Stdin) > 0 {

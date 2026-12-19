@@ -8,6 +8,7 @@ package plugin
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/quantumwake/parley/pkg/event"
@@ -19,12 +20,22 @@ type GateApprovals struct{ Env Env }
 
 // Evidence reads channel and judges question qid for the permission needs.
 func (g GateApprovals) Evidence(ctx context.Context, channel, qid string, needs gate.Kind) (gate.Evidence, error) {
-	v, q, a, err := readApproval(ctx, g.Env, channel, qid, string(needs))
+	v, q, a, used, err := readApproval(ctx, g.Env, channel, qid, string(needs))
 	if err != nil {
 		return gate.Evidence{}, err
 	}
 
-	return evidenceOf(v, q, a), nil
+	ev := evidenceOf(v, q, a)
+	ev.Used = used
+	return ev, nil
+}
+
+// RecordUse writes the record that the approval of qid was used: a status
+// post that answers the question, with content.used_approval. The gate
+// writes it before it allows the command; the judge reads it back.
+func (g GateApprovals) RecordUse(ctx context.Context, channel, qid string, a gate.Action) error {
+	text := "used the approval of " + qid + ": " + a.String()
+	return Post(ctx, g.Env, channel, "status", text, "", qid, nil, io.Discard, withUsedApproval(qid))
 }
 
 // GateWho is who checks, for JudgeEvidence.
@@ -46,7 +57,9 @@ func JudgeEvidence(rows []event.Event, qid string, needs gate.Kind, w GateWho) g
 	}
 
 	v, q, a := judgeApprovalRows(list, qid, string(needs), approvalWho{Slug: w.Slug, Gateway: Gateway{Name: w.Gateway}, Me: w.Me, Session: w.Session, Now: w.Now})
-	return evidenceOf(v, q, a)
+	ev := evidenceOf(v, q, a)
+	ev.Used = usedRecord(list, q, qid)
+	return ev
 }
 
 // evidenceOf is the verdict with the fields of the question and the answer.

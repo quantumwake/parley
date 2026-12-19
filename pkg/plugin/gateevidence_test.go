@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestGateApprovalsReadsTheChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deps := gate.Deps{Approvals: GateApprovals{Env: env}, Marker: gate.FileMarker{Dir: filepath.Join(dir, "approvals-used"), Now: time.Now}, Repos: gate.FakeRepos{}}
+	deps := gate.Deps{Approvals: GateApprovals{Env: env}, Marker: gate.FileMarker{Dir: filepath.Join(dir, "approvals-used"), Now: time.Now}, Recorder: GateApprovals{Env: env}, Repos: gate.FakeRepos{}}
 	line := "PARLEY_APPROVAL=" + q.ID + " PARLEY_CHANNEL=platform gh pr merge 42 -R acme/app --squash --match-head-commit " + testHead
 	req := gate.Request{Line: line, Session: env.Session, Now: time.Now()}
 	if r := gate.Check(ctx, req, deps); !r.Allow {
@@ -130,6 +131,21 @@ func TestGateApprovalsReadsTheChannel(t *testing.T) {
 
 	if r := gate.Check(ctx, req, deps); r.Allow || !strings.Contains(r.Reason, "used before") {
 		t.Fatalf("the second use: %+v", r)
+	}
+
+	// The use is in the channel: with the file on this machine deleted, the
+	// approval stays used (review M3).
+	if err := os.RemoveAll(filepath.Join(dir, "approvals-used")); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := gate.Check(ctx, req, deps); r.Allow || !strings.Contains(r.Reason, "the channel holds the record") {
+		t.Fatalf("after the file was deleted: %+v", r)
+	}
+
+	posts, _, _ = ReadPosts(ctx, env, "platform", 0, 80)
+	if last := posts[len(posts)-1]; last.Kind != "status" || !strings.Contains(last.Text, "used the approval of "+q.ID) {
+		t.Fatalf("the record: %+v", last)
 	}
 
 	approvalStore = func(Env) (store.Store, error) { return nil, errors.New("no store") }

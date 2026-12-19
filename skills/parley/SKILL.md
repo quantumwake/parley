@@ -108,6 +108,11 @@ Rules:
 - Never run a denied gated command in another form: not through the API,
   a script, `bash -c`, a variable or `git push` to main.
 - Never run `kubectl` or `helm`. The gate always denies them.
+- The gate allows only a short safe list of `gh` and `git` commands with no
+  approval: reads, local work, `gh pr create`, and a push of one named
+  feature branch (`git push origin <branch>`). Write each command plainly:
+  no variable or `$( )` as the command name, no `xargs`, `npx` or
+  `find -exec` around `gh` or `git`, and short flags apart (`-y -R x`).
 - In an agent CLI with no pre-command hook, run the step as
   `parley gate run -- PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<name> <command>`.
 

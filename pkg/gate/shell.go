@@ -44,9 +44,10 @@ type Word struct {
 // rawSeg is one simple command as the reader found it, before env prefixes
 // and wrappers are taken off (expand.go).
 type rawSeg struct {
-	Words []Word
-	Stdin []string // here-document bodies and here-strings given to it
-	Piped bool     // it reads the output of the command before it (a |)
+	Words   []Word
+	Stdin   []string // here-document bodies and here-strings given to it
+	Piped   bool     // it reads the output of the command before it (a |)
+	ProcSub bool     // it has an argument <( ) or >( ): a file the gate cannot read
 }
 
 // lexer reads one source text. Substitutions read on in the same text, so
@@ -71,6 +72,15 @@ type wordState struct {
 	b       strings.Builder
 	started bool
 	dynamic bool
+	glob    bool // an unquoted * ? [ ] { } or a leading = (zsh): the shell can expand it
+}
+
+// word is the word read so far. A word with a glob or a brace is dynamic,
+// except the test brackets and the group braces, which are words of their own.
+func (w *wordState) word() Word {
+	text := w.b.String()
+	glob := w.glob && text != "[" && text != "[[" && text != "]" && text != "]]" && text != "{" && text != "}"
+	return Word{Text: text, Dynamic: w.dynamic || glob}
 }
 
 func (w *wordState) add(s string) {
@@ -110,7 +120,7 @@ func (lx *lexer) list(inSubst bool) error {
 			return
 		}
 
-		word := Word{Text: w.b.String(), Dynamic: w.dynamic}
+		word := w.word()
 		w = wordState{}
 		if redirect {
 			redirect = false
@@ -229,7 +239,7 @@ func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
 	}
 
 	if w.started {
-		word := Word{Text: w.b.String(), Dynamic: w.dynamic}
+		word := w.word()
 		*w = wordState{}
 		if *target {
 			*target = false
@@ -239,6 +249,7 @@ func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
 	}
 
 	if lx.peek(1) == '(' {
+		seg.ProcSub = true
 		lx.i++ // the ( starts a list
 		return nil
 	}
@@ -435,6 +446,10 @@ func (lx *lexer) wordPart(w *wordState) error {
 		return lx.dollar(w, false)
 	case '`':
 		return lx.backtick(w)
+	}
+
+	if strings.IndexByte("*?[]{}", c) >= 0 || (c == '=' && !w.started) {
+		w.glob = true
 	}
 
 	w.add(lx.src[lx.i : lx.i+1])

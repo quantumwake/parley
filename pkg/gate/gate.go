@@ -16,12 +16,18 @@
 //     same action.
 //  5. The decision is new: 1 hour for a merge, 15 minutes for a release or
 //     a delete, from decided_at.
-//  6. Nobody used the approval before. The gate marks it used when it
-//     allows, so an approval works once.
+//  6. Nobody used the approval before. When it allows, the gate claims the
+//     approval on this machine (an O_EXCL file) and writes a record of the
+//     use to the channel, which the judge reads; an agent can delete the
+//     file, not the record. An approval works once.
 //
 // A refusal, a revoke, a choice or any other answer denies. An instruct post
 // never approves: only a decision of the gateway counts. kubectl and helm
 // are always denied.
+//
+// The gate is a guard against mistakes, not a security boundary: a script
+// file or another language can still run a merge. The boundary is on
+// GitHub (docs/design/12_approval-gate.md, phase 2).
 //
 // Layers (hexagonal):
 //   - shell.go, expand.go, classify.go: pure; a command line to the ops it
@@ -74,6 +80,7 @@ type Evidence struct {
 	DecisionAction  json.RawMessage // content.slack.action of the decision
 	DecidedAt       string          // content.slack.decided_at of the decision
 	DecisionTSMs    int64           // ts_ms of the decision row; the gateway writes decided_at at the same time
+	Used            bool            // the channel holds a record that the approval was used
 }
 
 // Approvals reads what a channel proves about a question.
@@ -81,16 +88,24 @@ type Approvals interface {
 	Evidence(ctx context.Context, channel, qid string, needs Kind) (Evidence, error)
 }
 
-// Marker records that an approval was used.
+// Marker records on this machine that an approval was used. It is the fast
+// first claim: two checks at once cannot both pass it.
 type Marker interface {
 	// Use marks qid used, at most once. ok is false when it was used before.
 	Use(qid string) (ok bool, err error)
+}
+
+// Recorder records the use in the channel, where an agent cannot delete it.
+// The judge reads it back as Evidence.Used.
+type Recorder interface {
+	RecordUse(ctx context.Context, channel, qid string, a Action) error
 }
 
 // Deps are the ports of Check.
 type Deps struct {
 	Approvals Approvals
 	Marker    Marker
+	Recorder  Recorder
 	Repos     Repos
 }
 
@@ -223,6 +238,10 @@ func checkApproval(ctx context.Context, req Request, d Deps, found []gated, kind
 		}
 	}
 
+	if ev.Used {
+		return refuse("this approval was used before (the channel holds the record); ask again")
+	}
+
 	ok, err := d.Marker.Use(qid)
 	if err != nil {
 		return Result{Reason: "the gate cannot mark the approval used: " + oneLine(err.Error()), Exit: ExitError}
@@ -230,6 +249,10 @@ func checkApproval(ctx context.Context, req Request, d Deps, found []gated, kind
 
 	if !ok {
 		return refuse("this approval was used before; ask again")
+	}
+
+	if err := d.Recorder.RecordUse(ctx, channel, qid, asked); err != nil {
+		return Result{Reason: "the gate cannot record the use in the channel: " + oneLine(err.Error()), Exit: ExitError}
 	}
 
 	return allow(fmt.Sprintf("approved %s: %s", kind, asked))

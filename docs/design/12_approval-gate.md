@@ -12,6 +12,10 @@ A merge, a release or a delete runs only with a fresh, unused approval from
 the Slack gateway, for that exact target, asked by the same session.
 kubectl and helm never run.
 
+**The hook is a guard against mistakes, not a security boundary.** An agent
+that writes a merge into a script file, or calls the GitHub API from Python,
+is not stopped by it. The boundary is on GitHub: see "Phase 2" below.
+
 ## In plain words
 
 An agent wants to merge PR 42 of `acme/app` at commit `154bec2…`.
@@ -74,59 +78,98 @@ A gated command passes only when all of these are true:
 | Action | The question has a valid `content.action` of the command's kind. The decision carries the same action. |
 | Target | Merge: repo, PR and `--match-head-commit` equal the action. Release: repo, tag and the pinned commit. Delete: the target, and the repo when either names one. |
 | Window | From `decided_at`: 1 hour for a merge, 15 minutes for a release or a delete. `decided_at` must be the row's `ts_ms`, in the gateway's form. |
-| Once | The gate creates `<data dir>/approvals-used/<question id>` with `O_EXCL` when it allows. Only the first create succeeds. |
+| Once | When it allows, the gate claims `<data dir>/approvals-used/<question id>` with `O_EXCL` (two checks at once: one wins), then posts a status with `content.used_approval` to the channel. A record in the channel denies, so deleting the file does not make the approval new. |
 | Revoke | A `revoked` decision wins, whatever the order of the rows. |
 
 Every other answer denies: refused, revoked, chosen, an unknown word, no
 answer, an error. An instruct post never approves: the judge reads only
 `post.decision` and `post.answer` rows of the gateway.
 
-## The gated forms
+## What may run: an allow-list
 
-| Kind | Commands |
+The gate reads every command of a line: the commands of `;`, `&&`, `|`,
+subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
+`find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
+others. A command of `gh`, `git`, `kubectl`, `helm` or `hub`, or `curl` and
+`wget` to GitHub, runs with no approval only when it is on the safe list.
+
+| Tool | Safe with no approval |
 |---|---|
-| merge | `gh pr merge`; `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…`; `git push` to `main` or `master` (always denied: it names no PR) |
-| release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; `gh workflow run` of a workflow whose name holds "release", with `-f tag=` and `-f sha=` |
-| delete | `gh repo delete`; `gh release delete`; `gh api -X DELETE`; `git push --delete` and `:branch` |
-| never | `kubectl`, `helm`; force push or delete of `main`/`master`; `git push --all`, `--mirror`, `--prune`, `--tags`, `--follow-tags`; `gh api` on `git/refs` and workflow dispatches; GraphQL mutations that merge, release or delete; a shell that reads its script from a pipe; a `bash -c` script that is not literal |
+| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work; `tag` to list or delete locally; `config` to read; `remote` to list; `push [-u] <remote> <branch>` or `<src>:refs/heads/<branch>`, where the branch is a plain name that is not main, master, release* or v* and no tag has its name |
+| gh | pr view, list, create, diff, checks, comment, edit, status, checkout; issue view, list, create, comment, status; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
+| kubectl, helm | nothing |
 
-The reader splits a line at `;`, `&&`, `||`, `|`, `&` and new lines. It reads
-subshells, `$( )`, backticks, here-documents, `bash -c '…'`, `eval`, env
-prefixes and wrappers (`env`, `sudo`, `xargs`, `timeout`, `nohup`, …). Text in
-quotes is not a command: `echo "gh pr merge 1"` passes. A line that it
-cannot read is denied.
+| Kind | Commands a person can approve |
+|---|---|
+| merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
+| release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
+| delete | `gh repo delete`; `gh release delete`; `gh api -X DELETE repos/…`; `git push <remote> --delete <branch>` or `:<branch>` |
 
-A gated command must name its target in full. `gh` needs `-R owner/name` or
-a PR URL. A release must pin its commit. A command that does not is denied
-with the form to use.
+Everything else of those tools is denied, with a reason that names the
+approval path. Also denied, always:
+
+- a command name that is not a literal word: `$K`, `$(…)`, a backtick, a
+  brace or a glob, a zsh `=name`;
+- a gated tool inside another program: `npx gh`, `script … gh`,
+  `tmux new 'kubectl …'`, `xargs gh`, `find -exec gh`;
+- git options that change what a command does: `-c` other than `user.*`,
+  `color.*` and a few more, `--git-dir`, `--work-tree`, aliases;
+- gh with `GH_HOST`, `GH_REPO` or a token in the env, `--hostname`, a PR URL
+  of another host, a repo named twice, or short switches written together
+  (`-yR…`, which can hide a `-R`);
+- `gh api` with a path that is not clean (`//`, `/./`, `repositories/<id>`),
+  a URL of another host, or `graphql`;
+- a shell that reads its script from a pipe or a process substitution.
+
+A text in quotes is not a command: `echo "gh pr merge 1"` passes. A line
+that the gate cannot read is denied.
 
 ## What each agent CLI enforces
 
 | CLI | Hook | On deny | When the gate fails or times out |
 |---|---|---|---|
-| Claude Code | plugin `hooks/hooks.json`, PreToolUse on `Bash`, 30 s, through `scripts/parley-gate` | exit 2, reason on stderr; JSON `permissionDecision: deny` | The command runs. Claude Code has no fail-closed switch. The gate denies by itself after 20 s. |
+| Claude Code | plugin `hooks/hooks.json`, PreToolUse on every tool (Bash and Monitor take a command), 30 s, through `scripts/parley-gate` | exit 2, reason on stderr; JSON `permissionDecision: deny` | The command runs. Claude Code has no fail-closed switch. The gate denies by itself after 20 s. |
 | Codex | `~/.codex/hooks.json` PreToolUse (`parley setup codex`), 30 s, through `~/.parley/hooks/parley-gate` | exit 2 and the same JSON | The command runs. |
 | Cursor Agent | `~/.cursor/hooks.json` preToolUse, `failClosed: true` | exit 2; JSON `permission: deny` | Denied. |
 | Grok | `~/.grok/hooks/parley.json` PreToolUse, `failClosed: true` | exit 2 and the Claude JSON | Denied. |
 | Antigravity, others | none that parley can deny with | — | Use `parley gate run -- <command>`, which checks, then runs. Nothing stops the agent from running the command without it. |
 
 Each hook runs the script `parley-gate` (`scripts/parley-gate`; `parley
-setup` writes the same file to `~/.parley/hooks/parley-gate`). The plugin
-can update before the parley binary does. When the parley that the script
-finds does not answer `parley gate check -- true` with an allow, the script
-refuses the gated forms by a fixed pattern (gh pr merge, gh release
-create/edit/delete, gh repo delete, gh workflow run, gh api with DELETE or
-PUT or a `/merge` path, git push to main/master or with --tags, --delete,
-:branch or a force, git tag, kubectl, helm), with the reason "parley is
-older than the plugin: upgrade parley; gated commands are refused until
-then". Every other command runs. The pattern refuses more than the gate
-does (for example any `git tag`), never less, for the forms above.
+setup` writes the same file to `~/.parley/hooks/parley-gate`). A tool call
+with no command passes at once. The script never builds or downloads
+parley (`PARLEY_NO_FETCH`), so it answers fast. When the parley it finds
+does not answer `parley gate check -- true` with an allow (an old parley,
+or none), the script decides by itself, more strictly than the gate: it
+refuses a line that names gh, git, kubectl, helm, hub or github.com, unless
+the line is one plain git read or commit, and a line with `$( )`,
+backticks, a backslash or `eval`. The reason says "parley is older than
+the plugin: upgrade parley; gated commands are refused until then". Every
+other line runs.
 
 The gate stops mistakes and casual workarounds. It does not stop an agent
 that writes the command into a script file and runs the file, or that uses
-another language's process call. The answer to that is the permission of
-the account: the agent's GitHub token should not be able to merge to a
-protected branch alone.
+another language's process call.
+
+## Phase 2: the boundary on GitHub
+
+The hook guards against mistakes. The boundary must be where the merge and
+the tag happen, on GitHub:
+
+1. The owner installs a GitHub App for the Slack gateway, with the
+   permission "Commit statuses: write" on the repositories.
+2. When the owner approves an `ask_merge` in Slack, the gateway sets the
+   commit status `parley/approval` to `success` on `action.head`, with the
+   question id in its description. A revoke sets it to `failure`.
+3. The owner adds a branch ruleset on `main` (and `master`): require a pull
+   request, and require the status check `parley/approval` from that App.
+   No bypass for the agents' accounts.
+4. The owner adds a tag ruleset on `v*`: only the release workflow (or the
+   App) may create or delete such a tag.
+5. The agents' tokens keep "contents: write" for their feature branches, and
+   lose admin, so `--admin` cannot skip the rules.
+
+Then a merge without the click fails on GitHub, whatever the agent runs. The
+hook stays as the fast, readable "no" in the session.
 
 ## Data contract with the Slack gateway
 
@@ -158,8 +201,12 @@ parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
 
 ## Decisions
 
-- The gate requires `-R owner/name` (or a PR URL) on `gh`. It does not guess
-  the repo from the git remotes, as `gh` does.
+- The gate is an allow-list, after the security review of the first
+  version found one-line bypasses of a deny-list (`gh pr -R x merge`,
+  `git push` with an upstream on main, `$K`, brace expansion, `npx gh`, gh
+  api URLs, curl with the gh token).
+- The gate requires `-R owner/name` (or a github.com PR URL) on approved gh
+  commands. It does not guess the repo from the git remotes, as `gh` does.
 - A direct push to `main` is never approvable: it names no PR and no head.
 - The approval is read only from the command's own env prefix, never from
   the environment of the hook. `parley gate run` also reads its own
