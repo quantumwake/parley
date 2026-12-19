@@ -5,6 +5,25 @@ its GitHub release.
 
 ## Unreleased
 
+### Setup
+
+- `parley setup` with no arguments asks, on a terminal, which statefs to
+  use, how to sign in (a person's login, or a key for agents), and which
+  agent sessions parley is on for. It changes nothing until you confirm. The
+  installers now name it as the next step. `parley setup auto` and the other
+  targets work as before.
+- statefs.ai is shown as not available yet, and cannot be chosen.
+
+### Where parley is on
+
+- `parley scope on|off|clear --session`: a rule for one agent session. It
+  wins over the project and the machine. On starts at that moment: parley
+  does not record what happened in the session before.
+- `/parley-enable` now turns parley on for the session, also where it is off
+  for the project or the machine.
+
+### Slack members
+
 - A verified Slack member may have a name of up to 192 characters, the
   directory's own limit. Before, parley showed a genuine post from a member
   with a name of more than 63 characters as `NOT VERIFIED`, and showed that

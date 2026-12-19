@@ -1,13 +1,13 @@
 # Where parley is on
 
-Status: as built, 0.4.0.
+Status: as built, 0.4.0. The session rule is new after 0.6.0.
 
 **Problem.** When you install parley, its hooks record every agent session
 on the machine: Claude Code, Codex, Cursor, Grok and Antigravity. You can
 stop one session with `parley record off`. You cannot keep parley off for
 all sessions and turn it on for one project only.
 
-**Decision.** Two switches decide where parley is on:
+**Decision.** Three switches decide where parley is on:
 
 - **The machine default.** `parley scope off` turns parley off for every
   session on this machine. `parley scope on` turns it on again. On is the
@@ -17,8 +17,14 @@ all sessions and turn it on for one project only.
   project is the git repository that holds the directory, or the directory
   itself when it is not in a repository.
 
-The nearest project rule wins. When no project rule applies, the machine
-default decides.
+- **A session rule.** `parley scope on --session` turns parley on for one
+  agent session. `parley scope off --session` turns it off for that session.
+  Run it in the session, or type `/parley-enable` there.
+
+The session rule wins. Without one, the nearest project rule wins. When no
+project rule applies, the machine default decides.
+
+`parley setup` asks which of these you want, and sets the machine default.
 
 ## Example
 
@@ -46,7 +52,9 @@ Result:
 
 ```mermaid
 flowchart TD
-    hook([a hook starts in directory D]) --> rule{a .parley-scope applies to D?<br/>D, then each parent up to the git root,<br/>then the main checkout of a worktree}
+    hook([a hook starts for session S in directory D]) --> session{~/.parley/sessions/S/scope exists?}
+    session -- yes --> word
+    session -- no --> rule{a .parley-scope applies to D?<br/>D, then each parent up to the git root,<br/>then the main checkout of a worktree}
     rule -- "yes: the nearest one" --> word{it says on?}
     rule -- no --> machine{~/.parley/scope exists?}
     machine -- no --> on[parley is on]
@@ -102,6 +110,16 @@ rule only in part:
   its start. It does not record what the session did with the recording
   off, or while it acted for another profile.
 
+## Turn parley on for one session only
+
+1. Turn parley off for the machine: `parley scope off`.
+2. In the agent session, type `/parley-enable`, or ask the agent to run
+   `parley scope on --session`.
+
+Parley is on from that moment. It does not record what happened in the
+session before. The rule stays when you resume the session. No other session
+changes.
+
 ## Turn parley off for one project only
 
 Keep the machine default on. In the project, run:
@@ -130,6 +148,9 @@ The machine default then decides for the project.
 | `parley enable --project` | Turns parley on for this project. Writes `.parley-scope` at the project root. |
 | `parley disable --project` | Turns parley off for this project. Writes `.parley-scope` at the project root. |
 | `parley scope clear --project` | Removes the project rule that applies here. |
+| `parley scope on --session` | Turns parley on for this agent session, from now on. Writes `~/.parley/sessions/<session id>/scope`. |
+| `parley scope off --session` | Turns parley off for this agent session. A capture daemon that already runs stops recording. |
+| `parley scope clear --session` | Removes this session's rule. |
 | `parley status` | Shows the answer for this directory on the `parley:` line. |
 
 `parley scope on --project` and `parley scope off --project` are the same as
@@ -183,7 +204,8 @@ example `parley post`, `parley read`, `parley wait` and `parley whoami`.
 
 | Switch | Scope |
 |---|---|
-| `parley record off` (`/parley-disable`) | One session, until `parley record on`. |
+| `parley record off` (`/parley-disable`) | Recording of one session, until `parley record on`. Channels still work. |
+| `parley scope off --session` | All of parley's hooks in one session. |
 | `parley disarm` (`/disarm`) | Stops the listener of one session. |
 | `parley scope off` | Every session on the machine, except projects that turn parley on. |
 | `parley disable --project` | Every session in one project. |

@@ -119,6 +119,11 @@ make install
 
 ## 4. Sign in
 
+`parley setup`, in a terminal, asks which statefs to use, how to sign in,
+and which agent sessions parley is on for. Then it runs the commands of this
+section for you. It changes nothing until you confirm. An agent or a script
+cannot answer it: use the commands.
+
 A **profile** is one installation: its directory, identities, data and
 network fence. `parley profile list` shows the profiles, and
 `parley profile use <name>` switches. `--profile <name>` applies to one
