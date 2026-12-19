@@ -51,7 +51,7 @@ func gateHookRig(t *testing.T, parley string) (pluginScript, setupScript, exe st
 
 	exe = filepath.Join(bin, "parley")
 	files := map[string]string{
-		exe:                                  parley,
+		exe:                                   parley,
 		filepath.Join(scripts, "parley"):      "#!/bin/sh\nexec parley \"$@\"\n",
 		filepath.Join(scripts, "parley-gate"): string(gateHookScript),
 	}
