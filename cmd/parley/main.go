@@ -1353,7 +1353,12 @@ func stderrReindex() plugin.ReindexReporter {
 }
 
 func cmdTUI() error {
-	return tui.Run(tuiEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup())
+	return tui.Run(tuiParts())
+}
+
+// tuiParts is what the TUI starts with.
+func tuiParts() (plugin.Env, tui.Account, tui.Setup) {
+	return tuiEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup()
 }
 
 // tuiEnv is actingEnv, and from then on this process stays with the profile

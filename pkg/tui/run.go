@@ -56,6 +56,11 @@ func (m model) runner() Runner {
 		self, _ = os.Executable()
 	}
 
+	return runnerOf(self)
+}
+
+// runnerOf runs the program self.
+func runnerOf(self string) Runner {
 	return func(id string, args, env []string, terminal bool) tea.Cmd {
 		if self == "" {
 			return func() tea.Msg { return ranMsg{id: id, args: args, err: errors.New("cannot find this parley to run")} }
@@ -91,6 +96,10 @@ func runCaptured(self, id string, args, env []string) tea.Cmd {
 		cmd.Stdout, cmd.Stderr = &out, &out
 		cmd.WaitDelay = 2 * time.Second // a process it left behind may hold the output open
 		err := cmd.Run()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // the command ended well; only something it started still runs
+		}
+
 		if ctx.Err() != nil {
 			err = fmt.Errorf("stopped after %s", runLimit)
 		}
@@ -165,8 +174,7 @@ func (h *held) Run() error {
 	var err error
 	select {
 	case <-h.term:
-		_ = h.Process.Kill()
-		<-done
+		h.end(done)
 		return errTold
 	case err = <-done:
 	}
@@ -184,6 +192,25 @@ func (h *held) Run() error {
 	case <-read:
 		return err
 	}
+}
+
+// endGrace is how long a command has to end by itself: another parley TUI
+// puts the terminal back as it was.
+const endGrace = 3 * time.Second
+
+// end asks the command to end, and makes it end after endGrace. Where there
+// is no such signal (Windows) it ends at once.
+func (h *held) end(done <-chan error) {
+	if h.Process.Signal(syscall.SIGTERM) == nil {
+		select {
+		case <-done:
+			return
+		case <-time.After(endGrace):
+		}
+	}
+
+	_ = h.Process.Kill()
+	<-done
 }
 
 func untilEnter(r io.Reader) {

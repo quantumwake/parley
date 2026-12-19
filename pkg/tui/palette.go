@@ -25,7 +25,7 @@ import (
 // palette is the open command search.
 type palette struct {
 	input   textinput.Model
-	cursor  int
+	cursor  int      // the suggestion chosen with the arrows; -1 is none
 	asking  []string // a command that waits for a "y"
 	running string   // the command that runs now
 	said    *ranMsg  // the last command's answer, while it shows
@@ -47,7 +47,7 @@ func (m model) openPalette() (tea.Model, tea.Cmd) {
 	in.Prompt = ": "
 	in.Placeholder = "type a command, or what you want to do"
 	in.Focus()
-	m.pal, m.flash, m.err = &palette{input: in}, "", ""
+	m.pal, m.flash, m.err = &palette{input: in, cursor: -1}, "", ""
 	return m, textinput.Blink
 }
 
@@ -86,9 +86,9 @@ func (m model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.pal = nil
 		return m, nil
 	case tea.KeyUp, tea.KeyCtrlP:
-		p.cursor = max(p.cursor-1, 0)
+		p.cursor = max(m.marked(p, shown)-1, -1)
 	case tea.KeyDown, tea.KeyCtrlN:
-		p.cursor = max(min(p.cursor+1, len(shown)-1), 0)
+		p.cursor = min(m.marked(p, shown)+1, len(shown)-1)
 	case tea.KeyTab:
 		p = p.fill(shown)
 	case tea.KeyEnter:
@@ -96,7 +96,7 @@ func (m model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	default:
 		var cmd tea.Cmd
 		p.input, cmd = p.input.Update(msg)
-		p.cursor, p.note = 0, ""
+		p.cursor, p.note = -1, ""
 		m.pal = &p
 		return m, cmd
 	}
@@ -130,15 +130,33 @@ func (m model) answerKey(p palette, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// fill puts the suggestion under the cursor in the input.
+// marked is the suggestion that carries the mark, -1 for none. The mark and
+// the enter key agree: with a mark, enter takes that suggestion; with a whole
+// command on the line and nothing chosen, there is no mark and enter runs
+// the line. The one exception is the command itself, marked as it is typed.
+func (m model) marked(p palette, shown []suggestion) int {
+	if len(shown) == 0 || p.cursor >= 0 {
+		return min(p.cursor, len(shown)-1)
+	}
+
+	words, _ := splitLine(p.input.Value())
+	c, rest, ok := catalog.Find(afterParley(words))
+	if !ok || (len(rest) == 0 && shown[0].fill == c.Name) {
+		return 0
+	}
+
+	return -1
+}
+
+// fill puts the marked suggestion in the input, or the first one.
 func (p palette) fill(shown []suggestion) palette {
 	if len(shown) == 0 {
 		return p
 	}
 
-	p.input.SetValue(shown[min(p.cursor, len(shown)-1)].fill + " ")
+	p.input.SetValue(shown[max(min(p.cursor, len(shown)-1), 0)].fill + " ")
 	p.input.CursorEnd()
-	p.cursor, p.note = 0, ""
+	p.cursor, p.note = -1, ""
 	return p
 }
 
@@ -155,7 +173,7 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 	c, rest, ok := catalog.Find(words)
 	// Only a command that is on the line runs. Enter on a suggestion puts it
 	// there, and the next enter runs it.
-	if len(shown) > 0 && (!ok || p.cursor > 0) {
+	if len(shown) > 0 && (!ok || p.cursor >= 0) {
 		p = p.fill(shown)
 		p.note = "enter again runs it"
 		m.pal = &p
@@ -165,13 +183,15 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 	switch {
 	case !ok:
 		p.note = "there is no such command"
+	case slices.ContainsFunc(rest, namesProfile):
+		p.note = "commands here act as " + m.env.Profile.Label() + "; for another profile, open it on the PROFILES screen"
 	case c.Name == "enroll":
 		return m.enrollHere(p, rest)
 	case c.Outside:
 		p.note = "run this one in a terminal: parley " + c.Name
 	case given(rest) < c.Needs():
 		p.note = "it needs " + c.Args
-	case c.Ask:
+	case c.Asks(rest):
 		p.asking = words
 	default:
 		return m.start(p, words)
@@ -200,6 +220,13 @@ func (m model) enrollHere(p palette, rest []string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// namesProfile is true for a --profile flag in any spelling that parley
+// takes. It would win over the profile on the screen.
+func namesProfile(w string) bool {
+	name, _, _ := strings.Cut(w, "=")
+	return name == "--profile" || name == "-profile"
+}
+
 // given is how many words of rest are not flags.
 func given(rest []string) int {
 	n := 0
@@ -222,9 +249,20 @@ func afterParley(words []string) []string {
 
 func (m model) start(p palette, words []string) (tea.Model, tea.Cmd) {
 	c, _, _ := catalog.Find(words)
-	p.running, p.note = "parley "+strings.Join(words, " "), ""
+	p.running, p.note = asTyped(words), ""
 	m.pal = &p
 	return m, m.runner()(paletteID, m.asProfile(words), nil, c.Terminal)
+}
+
+// asTyped is a command as a person would type it: a name with a space or a
+// quote in it shows as the one word it is.
+func asTyped(words []string) string {
+	out := []string{"parley"}
+	for _, w := range words {
+		out = append(out, quoted(w))
+	}
+
+	return strings.Join(out, " ")
 }
 
 // paletteRan shows a command's answer. What it changed (a profile, a
@@ -348,7 +386,7 @@ func (m model) paletteView(width int) string {
 	b.WriteString("  " + p.input.View() + "\n\n")
 	switch {
 	case p.asking != nil:
-		b.WriteString(amber.Render("  Run parley "+strings.Join(p.asking, " ")+" ?") + "  y runs it, any other key does not\n")
+		b.WriteString(amber.Render("  Run "+asTyped(p.asking)+" ?") + "  y runs it, any other key does not\n")
 		return b.String()
 	case p.running != "":
 		b.WriteString(amber.Render("  "+p.running) + dim.Render("  is running…") + "\n")
@@ -358,13 +396,14 @@ func (m model) paletteView(width int) string {
 	}
 
 	shown := m.suggest(p.input.Value())
-	detail := m.commandDetail(shown, p.cursor, width)
+	mark := m.marked(p, shown)
+	detail := m.commandDetail(p, shown, mark, width)
 	room := max(m.room()-6-len(detail), 4)
-	from := max(min(p.cursor-room/2, len(shown)-room), 0)
+	from := max(min(mark-room/2, len(shown)-room), 0)
 	for i := from; i < min(from+room, len(shown)); i++ {
-		s, mark, style := shown[i], "  ", amber
-		if i == p.cursor {
-			mark, style = invert.Render("▶")+" ", bright
+		s, sign, style := shown[i], "  ", amber
+		if i == mark {
+			sign, style = invert.Render("▶")+" ", bright
 		}
 
 		name := s.fill
@@ -372,7 +411,7 @@ func (m model) paletteView(width int) string {
 			name += " " + s.args
 		}
 
-		b.WriteString(xansi.Truncate("  "+mark+cell(style, name, 34)+" "+dim.Render(oneLine(clean(s.note))), width, "…") + "\n")
+		b.WriteString(xansi.Truncate("  "+sign+cell(style, name, 34)+" "+dim.Render(oneLine(clean(s.note))), width, "…") + "\n")
 	}
 
 	if len(shown) == 0 && p.input.Value() != "" {
@@ -386,14 +425,19 @@ func (m model) paletteView(width int) string {
 	return b.String()
 }
 
-// commandDetail is, in Galactic mode, the help of the command under the
-// cursor.
-func (m model) commandDetail(shown []suggestion, cursor, width int) []string {
-	if !m.galactic || m.help1 == nil || cursor >= len(shown) {
+// commandDetail is, in Galactic mode, the help of the marked command, or of
+// the one on the line.
+func (m model) commandDetail(p palette, shown []suggestion, mark, width int) []string {
+	if !m.galactic || m.help1 == nil {
 		return nil
 	}
 
-	words, _ := splitLine(shown[cursor].fill)
+	line := p.input.Value()
+	if mark >= 0 {
+		line = shown[mark].fill
+	}
+
+	words, _ := splitLine(line)
 	c, _, ok := catalog.Find(afterParley(words))
 	if !ok {
 		return nil
@@ -439,7 +483,7 @@ func (m model) room() int {
 
 func (m model) answerView(p palette, width int) string {
 	var b strings.Builder
-	b.WriteString(bright.Render("parley "+strings.Join(p.said.args, " ")) + "\n\n")
+	b.WriteString(bright.Render(asTyped(p.said.args)) + "\n\n")
 	lines := m.answerLines(p)
 	for _, l := range lines[min(p.top, len(lines)):min(p.top+m.answerRoom(), len(lines))] {
 		b.WriteString("  " + l + "\n")
@@ -463,5 +507,10 @@ func (m model) paletteStatus() string {
 		return " running…"
 	}
 
-	return " type to search · ↑/↓ choose · tab completes · enter runs · ctrl+g Galactic mode · esc closes"
+	enter := "enter runs the line"
+	if mark := m.marked(*m.pal, m.suggest(m.pal.input.Value())); mark >= 0 {
+		enter = "tab or enter takes the marked one"
+	}
+
+	return " type to search · ↑/↓ choose · " + enter + " · ctrl+g Galactic mode · esc closes"
 }

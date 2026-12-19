@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,12 @@ func TestTheCommandSearch(t *testing.T) {
 		{"a change of the machine asks", []string{"scope off", "enter"}, nil, "Run parley scope off ?"},
 		{"and so does setup auto", []string{"setup auto", "enter"}, nil, "Run parley setup auto ?"},
 		{"an open quote still completes", []string{"read \"parley", "tab", "enter"}, []string{"read parley development"}, "said by"},
+		{"no mark on a whole command: enter runs the line", []string{"scope off ", "enter"}, nil, "Run parley scope off ?"},
+		{"a chosen suggestion is taken, not run", []string{"scope off ", "down", "enter"}, nil, ": scope off --use"},
+		{"a chosen one wins over the typed command", []string{"scope", "down", "enter"}, nil, "enter again runs it"},
+		{"up goes back to the line", []string{"status ", "down", "up", "enter"}, []string{"status"}, "said by status"},
+		{"a profile flag is refused", []string{"whoami --profile sso", "enter"}, nil, "commands here act as kind"},
+		{"in every spelling", []string{"whoami -profile=sso", "enter"}, nil, "commands here act as kind"},
 		{"flags complete from the help", []string{"profile create demo --dir", "tab"}, nil, "profile create demo --directory"},
 		{"it says what is missing", []string{"join", " ", "enter"}, nil, "it needs <channel>"},
 		{"a careful one asks", []string{"logout", "enter"}, nil, "Run parley logout ?"},
@@ -58,6 +65,41 @@ func TestTheCommandSearch(t *testing.T) {
 				t.Errorf("ran %q, want %q and %q:\n%s", got, c.calls, c.says, visible(m.View()))
 			}
 		})
+	}
+}
+
+// Every command that changes the machine asks, in every spelling, and one
+// that a person must run in a terminal does not run.
+func TestWhatAsks(t *testing.T) {
+	for line, asks := range map[string]bool{
+		"scope on": true, "scope off": true, "scope clear --project": true,
+		"scope --project on": true, "scope --session off": true, "scope --project clear": true,
+		"setup auto": true, "setup claude": true, "setup grok": true, "config --directory https://x.example.com": true,
+		"enable": true, "enable ste --project": true, "disable": true, "install-path": true,
+		"profile use sso": true, "identity use bot": true,
+		"scope": false, "setup": false, "config": false, "whoami": false, "read platform": false,
+	} {
+		var calls []call
+		m := press(t, paletteModel(t, &calls, nil), line, "enter")
+		if asked := m.pal.asking != nil; asked != asks || (len(calls) == 0) != asks {
+			t.Errorf("%s: asked %v, ran %q", line, asked, lines(calls))
+		}
+	}
+
+	var calls []call
+	m := press(t, paletteModel(t, &calls, nil), "delegate allow --session x", "enter")
+	if len(calls) != 0 || !strings.Contains(visible(m.View()), "run this one in a terminal") {
+		t.Errorf("delegate allow ran: %q", lines(calls))
+	}
+}
+
+// The question shows a strange name as the one word it is.
+func TestTheQuestionShowsOneWord(t *testing.T) {
+	m := paletteModel(t, &[]call{}, nil)
+	m.rows = []plugin.SharedRow{{Name: "general --yes"}}
+	m = press(t, m, "delete ", "tab", "enter")
+	if !strings.Contains(visible(m.View()), `Run parley delete "general --yes" ?`) {
+		t.Fatal(visible(m.View()))
 	}
 }
 
@@ -172,6 +214,17 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 		t.Skip("no sh")
 	}
 
+	soon := func(done chan error) error {
+		t.Helper()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("it did not end")
+			return nil
+		}
+	}
+
 	start := func(script string, hold bool) (*io.PipeWriter, chan os.Signal, chan error) {
 		r, w := io.Pipe()
 		h := &held{Cmd: exec.Command(sh, "-c", script), hold: hold, term: make(chan os.Signal, 1)}
@@ -190,21 +243,41 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	_, _ = enter.Write([]byte("x\n"))
-	if err := <-done; err != nil {
+	go func() { _, _ = enter.Write([]byte("x\n")) }()
+	if err := soon(done); err != nil {
 		t.Fatal(err)
 	}
 
 	_, term, done := start("sleep 30", true)
 	term <- os.Interrupt
-	if err := <-done; !errors.Is(err, errTold) {
+	if err := soon(done); !errors.Is(err, errTold) {
 		t.Fatalf("told to stop: %v", err)
+	}
+
+	// It is asked first, so it can put the terminal back, and then made to.
+	kept := filepath.Join(t.TempDir(), "kept")
+	_, term, done = start("trap 'echo x > "+kept+"; exit 0' TERM; while :; do sleep 0.05; done", true)
+	time.Sleep(300 * time.Millisecond)
+	term <- os.Interrupt
+	if err := soon(done); !errors.Is(err, errTold) {
+		t.Fatalf("asked to end: %v", err)
+	}
+
+	if _, err := os.Stat(kept); err != nil {
+		t.Error("the command had no time to end by itself")
+	}
+
+	_, term, done = start("trap '' TERM; while :; do sleep 0.05; done", true)
+	time.Sleep(300 * time.Millisecond)
+	term <- os.Interrupt
+	if err := soon(done); !errors.Is(err, errTold) {
+		t.Fatalf("a command that does not listen: %v", err)
 	}
 
 	_, term, done = start("exit 0", true)
 	time.Sleep(300 * time.Millisecond)
 	term <- os.Interrupt
-	if err := <-done; !errors.Is(err, errTold) {
+	if err := soon(done); !errors.Is(err, errTold) {
 		t.Fatalf("told to stop at the question: %v", err)
 	}
 
@@ -226,6 +299,16 @@ func TestTheRealRunner(t *testing.T) {
 	got := runCaptured(sh, "x", []string{"-c", `printf '\033[31mred\033[0m\007 %s' "$V"; exit 3`}, []string{"V=val"})().(ranMsg)
 	if got.out != "red val" || got.err == nil || got.id != "x" {
 		t.Errorf("%+v", got)
+	}
+
+	// Something it started and left behind does not hold the answer back.
+	began := time.Now()
+	if got := runCaptured(sh, "x", []string{"-c", "sleep 20 & echo hi"}, nil)().(ranMsg); got.err != nil || got.out != "hi\n" || time.Since(began) > 10*time.Second {
+		t.Errorf("after %s: %+v", time.Since(began), got)
+	}
+
+	if got := runnerOf("")("x", nil, nil, false)().(ranMsg); got.err == nil || !strings.Contains(got.err.Error(), "cannot find this parley") {
+		t.Errorf("no program: %+v", got)
 	}
 
 	var said strings.Builder
@@ -250,6 +333,17 @@ func TestNoLineIsTooWide(t *testing.T) {
 					t.Errorf("%s at %d: %d columns: %q", name, width, n, l)
 				}
 			}
+		}
+	}
+}
+
+// The mark, the keys line and enter say the same thing.
+func TestTheMarkIsWhatEnterTakes(t *testing.T) {
+	for line, marked := range map[string]bool{"": true, "sco": true, "scope off ": false, "read pl": false} {
+		m := press(t, paletteModel(t, &[]call{}, nil), line)
+		view := visible(m.View())
+		if strings.Contains(view, "▶") != marked || strings.Contains(view, "enter runs the line") == marked {
+			t.Errorf("%q, marked %v:\n%s", line, marked, view)
 		}
 	}
 }

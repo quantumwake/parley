@@ -92,7 +92,7 @@ Open `parley tui` and press `4` for your profiles.
 
 Two more keys, wherever you are not typing text:
 
-- `:` searches all of parley's commands. Type what you want to do, press Tab or Enter to complete it, and press Enter to run it.
+- `:` searches all of parley's commands. Type what you want to do, press Tab or Enter to take the marked line, and press Enter again to run it.
 - `Ctrl+G` turns on **Galactic mode**, which shows every command and every detail. Press it again to go back.
 
 ## If something is wrong

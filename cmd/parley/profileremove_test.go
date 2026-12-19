@@ -94,18 +94,32 @@ func TestTheTUIProcessStaysWithItsProfile(t *testing.T) {
 
 	// No profile chosen yet: nothing to stay with, then the first one chosen.
 	plugin.SetProfileFlag("")
-	_ = tuiEnv()
+	_, acct, _ := tuiParts()
 	for _, next := range []string{"delta", "alpha"} {
 		if err := profile.UseDefault(next); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := tuiEnv().Profile.Label(); got != "delta" {
+		if got := acct.Reload().Profile.Label(); got != "delta" {
 			t.Fatalf("with %s as the default the TUI acts as %s", next, got)
 		}
 
 		if got := plugin.EnvFromProcess().Profile.Label(); got != "delta" {
 			t.Fatalf("the ACCOUNT screen acts as %s", got)
 		}
+	}
+
+	// Started with a profile, it stays from the first moment.
+	plugin.SetProfileFlag("")
+	if env, _, _ := tuiParts(); env.Profile.Label() != "alpha" {
+		t.Fatalf("it starts as %s", env.Profile.Label())
+	}
+
+	if err := profile.UseDefault("delta"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := plugin.EnvFromProcess().Profile.Label(); got != "alpha" {
+		t.Fatalf("after the default moved it acts as %s", got)
 	}
 }

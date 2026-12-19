@@ -252,8 +252,10 @@ const projectIdentityFile = ".parley-identity"
 // command's own --identity flag is applied by the command instead of this,
 // and wins over every pin.
 //
-// The profile is resolved again first: a long-lived process (a wait, the
-// TUI) follows `parley profile use` the way it follows `identity use`.
+// The profile is resolved again first: a wait follows `parley profile use`
+// the way it follows `identity use`. The TUI does not: it names its profile
+// for the whole process (tuiEnv in cmd/parley), so its screens and its
+// commands are always the same one.
 func ActingEnv(base Env) Env {
 	acting, _ := ActingEnvBy(base)
 	return acting

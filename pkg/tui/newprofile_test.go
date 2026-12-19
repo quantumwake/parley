@@ -310,6 +310,35 @@ func TestReloadKeepsTheProfile(t *testing.T) {
 	}
 }
 
+// u on a machine where nothing was chosen: this TUI takes that profile.
+func TestTheFirstProfileChosenIsTaken(t *testing.T) {
+	env := identitiesWorld(t)
+	ids := identityRows(env, env)
+	env.Profile, env.IdentityPath = plugin.Profile{Name: profile.Legacy}, ""
+	var calls []call
+	m := model{env: env, view: viewIdentities, ids: ids, width: 110, height: 40, run: fakeRun(&calls, nil),
+		acct: Account{Reload: func() plugin.Env {
+			t.Setenv("PARLEY_PROFILE", "sso")
+			return plugin.EnvFromProcess()
+		}}}
+	m.cursor, _ = rowNamed(t, m.ids, "sso", "")
+	if m = press(t, m, "u"); m.env.Profile.Label() != "sso" {
+		t.Fatalf("after u it acts as %s", m.env.Profile.Label())
+	}
+}
+
+// The layout from before profiles has no directory of its own to compare an
+// enrollment URL with.
+func TestSignInToTheLegacyLayoutComparesWithNothing(t *testing.T) {
+	compared := "not asked"
+	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40}
+	m.setup.CheckEnrollURL = func(_, directory string) error { compared = directory; return errors.New("no") }
+	next, _ := m.signInTo(idRow{Profile: profile.Legacy, Auth: profile.AuthKeypair, Directory: "~/.statefs"})
+	if m = press(t, next.(model), enrollURL, "enter"); compared != "" {
+		t.Fatalf("compared with %q", compared)
+	}
+}
+
 // What the questions refuse: an enrollment URL that the check refuses, and
 // on a first run the d key, which the review does not offer.
 func TestTheQuestionsCheckAndOfferOnlyWhatTheySay(t *testing.T) {

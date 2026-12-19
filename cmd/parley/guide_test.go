@@ -311,25 +311,27 @@ func TestCtrlCEndsAQuestion(t *testing.T) {
 	keep := make(chan os.Signal, 1) // so the test process itself lives
 	signal.Notify(keep, os.Interrupt)
 	defer signal.Stop(keep)
-	r, w := io.Pipe()
-	defer w.Close()
-	p := &prompt{in: bufio.NewReader(r), out: &bytes.Buffer{}, terminal: true}
-	done := make(chan error, 1)
-	go func() {
-		_, err := p.ask("? ", func(string) error { return nil })
-		done <- err
-	}()
-	time.Sleep(200 * time.Millisecond)
-	if err := self.Signal(os.Interrupt); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case err := <-done:
-		if !errors.Is(err, errInterrupted) {
+	for name, question := range map[string]func(p *prompt) error{
+		"ask":    func(p *prompt) error { _, err := p.ask("? ", func(string) error { return nil }); return err },
+		"choose": func(p *prompt) error { _, err := p.choose("?", []choice{{Label: "a"}, {Label: "b"}}); return err },
+	} {
+		r, w := io.Pipe()
+		defer w.Close()
+		p := &prompt{in: bufio.NewReader(r), out: &bytes.Buffer{}, terminal: true}
+		done := make(chan error, 1)
+		go func() { done <- question(p) }()
+		time.Sleep(200 * time.Millisecond)
+		if err := self.Signal(os.Interrupt); err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the question stayed")
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, errInterrupted) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the question stayed", name)
+		}
 	}
 }

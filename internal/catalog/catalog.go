@@ -24,6 +24,7 @@ type Command struct {
 
 	Terminal bool // it asks questions or opens a browser: it needs the terminal itself
 	Ask      bool // it takes something away, or changes this whole machine: the TUI asks first
+	AskMore  bool // alone it only shows or guides; with more words it can change this machine, so the TUI asks
 	Advanced bool // left out of the short menu
 	Outside  bool // it has no use inside the TUI
 }
@@ -45,7 +46,7 @@ var Groups = []string{GroupStart, GroupProfiles, GroupChannels, GroupListen, Gro
 // Commands is every command a person runs. The ones the hooks call are not
 // here.
 var Commands = []Command{
-	{Name: "setup", Group: GroupStart, Short: "set up parley, step by step", Terminal: true},
+	{Name: "setup", Group: GroupStart, Short: "set up parley, step by step", Terminal: true, AskMore: true},
 	{Name: "tui", Group: GroupStart, Short: "open the screens: profiles, channels, command search", Outside: true},
 	{Name: "whoami", Group: GroupStart, Short: "who you are here, and if the sign-in works"},
 	{Name: "status", Group: GroupStart, Short: "what parley is connected to, and what it recorded"},
@@ -93,7 +94,7 @@ var Commands = []Command{
 	{Name: "record", Args: "<on|off|status>", Group: GroupSessions, Short: "stop or start recording this session"},
 	{Name: "classify", Group: GroupSessions, Short: "file your conversations under the console's groups", Ask: true, Advanced: true},
 
-	{Name: "scope", Group: GroupScope, Short: "is parley on here, and why"},
+	{Name: "scope", Group: GroupScope, Short: "is parley on here, and why", AskMore: true},
 	{Name: "scope on", Group: GroupScope, Short: "turn parley on: for the machine, a project or a session", Ask: true},
 	{Name: "scope off", Group: GroupScope, Short: "turn parley off: for the machine, a project or a session", Ask: true},
 	{Name: "scope clear", Group: GroupScope, Short: "remove a project's or a session's rule", Ask: true, Advanced: true},
@@ -103,7 +104,7 @@ var Commands = []Command{
 	{Name: "disable", Args: "[feature]", Group: GroupMachine, Short: "turn a feature off", Ask: true},
 	{Name: "setup auto", Group: GroupMachine, Short: "add parley to each agent CLI on this machine", Ask: true},
 	{Name: "version", Group: GroupMachine, Short: "this version; --check looks for a newer one"},
-	{Name: "config", Group: GroupMachine, Short: "the directory and the delivery gates", Advanced: true},
+	{Name: "config", Group: GroupMachine, Short: "the directory and the delivery gates", AskMore: true, Advanced: true},
 	{Name: "install-path", Group: GroupMachine, Short: "put parley on your PATH", Ask: true, Advanced: true},
 	{Name: "statusline", Group: GroupMachine, Short: "one line for an agent CLI's status bar", Outside: true, Advanced: true},
 	{Name: "gateway", Args: "[confirm]", Group: GroupMachine, Short: "the Slack gateway parley trusts", Terminal: true, Advanced: true},
@@ -128,6 +129,11 @@ func Find(words []string) (Command, []string, bool) {
 
 	return Command{}, words, false
 }
+
+// Asks is true when the TUI must ask before it runs the command with rest
+// after it. "scope --project on" and "setup claude" are the commands scope
+// and setup with more words, so the name alone does not decide.
+func (c Command) Asks(rest []string) bool { return c.Ask || (c.AskMore && len(rest) > 0) }
 
 // Needs is how many words must follow the command.
 func (c Command) Needs() int { return strings.Count(c.Args, "<") }
