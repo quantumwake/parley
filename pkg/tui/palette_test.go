@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -225,9 +226,14 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 		}
 	}
 
+	// No shell outlives the test, however it ends: the cleanup kills it, and
+	// each loop below ends by itself in case this process is killed.
+	const loop = "i=0; while [ $i -lt 200 ]; do i=$((i+1)); sleep 0.05; done"
 	start := func(script string, hold bool) (*io.PipeWriter, chan os.Signal, chan error) {
 		r, w := io.Pipe()
-		h := &held{Cmd: exec.Command(sh, "-c", script), hold: hold, term: make(chan os.Signal, 1)}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		h := &held{Cmd: exec.CommandContext(ctx, sh, "-c", script), hold: hold, term: make(chan os.Signal, 1)}
 		h.SetStdout(io.Discard)
 		h.Stdin = nil
 		h.in = r
@@ -243,7 +249,18 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	go func() { _, _ = enter.Write([]byte("x\n")) }()
+	// Another key is not enter.
+	if _, err := enter.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-done:
+		t.Fatal("it went on at a key that is not enter")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	go func() { _, _ = enter.Write([]byte("\n")) }()
 	if err := soon(done); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +273,7 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 
 	// It is asked first, so it can put the terminal back, and then made to.
 	kept := filepath.Join(t.TempDir(), "kept")
-	_, term, done = start("trap 'echo x > "+kept+"; exit 0' TERM; while :; do sleep 0.05; done", true)
+	_, term, done = start("trap 'echo x > "+kept+"; exit 0' TERM; "+loop, true)
 	time.Sleep(300 * time.Millisecond)
 	term <- os.Interrupt
 	if err := soon(done); !errors.Is(err, errTold) {
@@ -267,7 +284,7 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 		t.Error("the command had no time to end by itself")
 	}
 
-	_, term, done = start("trap '' TERM; while :; do sleep 0.05; done", true)
+	_, term, done = start("trap '' TERM; "+loop, true)
 	time.Sleep(300 * time.Millisecond)
 	term <- os.Interrupt
 	if err := soon(done); !errors.Is(err, errTold) {
@@ -339,11 +356,14 @@ func TestNoLineIsTooWide(t *testing.T) {
 
 // The mark, the keys line and enter say the same thing.
 func TestTheMarkIsWhatEnterTakes(t *testing.T) {
-	for line, marked := range map[string]bool{"": true, "sco": true, "scope off ": false, "read pl": false} {
+	for line, want := range map[string]struct{ marked, takes bool }{
+		"": {true, true}, "sco": {true, true}, "scope off ": {}, "read pl": {},
+		"status": {marked: true}, "scope off": {marked: true}, // the mark is the line itself
+	} {
 		m := press(t, paletteModel(t, &[]call{}, nil), line)
 		view := visible(m.View())
-		if strings.Contains(view, "▶") != marked || strings.Contains(view, "enter runs the line") == marked {
-			t.Errorf("%q, marked %v:\n%s", line, marked, view)
+		if strings.Contains(view, "▶") != want.marked || strings.Contains(view, "takes the marked one") != want.takes || strings.Contains(view, "enter runs the line") == want.takes {
+			t.Errorf("%q, want %+v:\n%s", line, want, view)
 		}
 	}
 }

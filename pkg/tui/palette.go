@@ -133,7 +133,8 @@ func (m model) answerKey(p palette, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // marked is the suggestion that carries the mark, -1 for none. The mark and
 // the enter key agree: with a mark, enter takes that suggestion; with a whole
 // command on the line and nothing chosen, there is no mark and enter runs
-// the line. The one exception is the command itself, marked as it is typed.
+// the line. The one exception is the command itself, marked as it is typed:
+// there the mark and the line are the same.
 func (m model) marked(p palette, shown []suggestion) int {
 	if len(shown) == 0 || p.cursor >= 0 {
 		return min(p.cursor, len(shown)-1)
@@ -146,6 +147,14 @@ func (m model) marked(p palette, shown []suggestion) int {
 	}
 
 	return -1
+}
+
+// enterTakes is true when enter puts the marked suggestion on the line, and
+// false when it runs the line.
+func (m model) enterTakes(p palette, shown []suggestion) bool {
+	words, _ := splitLine(p.input.Value())
+	_, _, ok := catalog.Find(afterParley(words))
+	return len(shown) > 0 && (!ok || p.cursor >= 0)
 }
 
 // fill puts the marked suggestion in the input, or the first one.
@@ -173,7 +182,7 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 	c, rest, ok := catalog.Find(words)
 	// Only a command that is on the line runs. Enter on a suggestion puts it
 	// there, and the next enter runs it.
-	if len(shown) > 0 && (!ok || p.cursor >= 0) {
+	if m.enterTakes(p, shown) {
 		p = p.fill(shown)
 		p.note = "enter again runs it"
 		m.pal = &p
@@ -508,7 +517,7 @@ func (m model) paletteStatus() string {
 	}
 
 	enter := "enter runs the line"
-	if mark := m.marked(*m.pal, m.suggest(m.pal.input.Value())); mark >= 0 {
+	if m.enterTakes(*m.pal, m.suggest(m.pal.input.Value())) {
 		enter = "tab or enter takes the marked one"
 	}
 

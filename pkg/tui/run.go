@@ -94,7 +94,10 @@ func runCaptured(self, id string, args, env []string) tea.Cmd {
 		cmd.Env = append(os.Environ(), env...)
 		var out capped
 		cmd.Stdout, cmd.Stderr = &out, &out
-		cmd.WaitDelay = 2 * time.Second // a process it left behind may hold the output open
+		// A process that the command left behind may hold the output open. After
+		// this delay the answer shows without it, and its output closes: such a
+		// helper must write to its own log, or a later print can end it.
+		cmd.WaitDelay = 2 * time.Second
 		err := cmd.Run()
 		if errors.Is(err, exec.ErrWaitDelay) {
 			err = nil // the command ended well; only something it started still runs
