@@ -283,6 +283,9 @@ func (p *Printer) Bad(s string) string { return p.red(s) }
 // Strong is s in bold, for a name.
 func (p *Printer) Strong(s string) string { return p.bold(s) }
 
+// Accent is s in the colour of a label: a command or a flag in running text.
+func (p *Printer) Accent(s string) string { return p.cyan(s) }
+
 // WithNote is a value whose explanation in parentheses, "value (why)", is
 // dimmed, so that the value itself stands out.
 func (p *Printer) WithNote(s string) string {

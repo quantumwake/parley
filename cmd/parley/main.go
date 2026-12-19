@@ -61,15 +61,21 @@ func main() {
 		os.Exit(2)
 	}
 
-	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
-		usage()
+	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
+		// Help that was asked for by name is the answer, so it goes to stdout.
+		asked, out := os.Args[min(2, len(os.Args)):], os.Stderr
+		if len(asked) > 0 {
+			out = os.Stdout
+		}
+
+		cmdHelp(asked, out)
 		os.Exit(0)
 	}
 
 	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
 	// through the help path, which ends in 0. Its help is a usage line, exit 2.
 	if help, ok := commandHelp(os.Args[1:]); ok && os.Args[1] != "approve" {
-		fmt.Print(help)
+		fmt.Print(styleHelp(newPrinter(os.Stdout), help))
 		os.Exit(0)
 	}
 
@@ -183,7 +189,8 @@ func main() {
 	case "upgrade-check":
 		err = cmdUpgradeCheck(ctx)
 	default:
-		usage()
+		unknownCommand(os.Stderr, os.Args[1])
+		cmdHelp(nil, os.Stderr)
 		os.Exit(2)
 	}
 
@@ -207,10 +214,6 @@ func main() {
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, usageText())
-}
-
 // usageText is the whole help text.
 func usageText() string {
 	return `parley ` + strings.TrimSpace(version) + `  (agent sessions and org channels on statefs)
@@ -218,6 +221,10 @@ func usageText() string {
 Once this machine is signed in to a statefs organization, sessions are
 recorded as conversations that identity can access: org channels, teams,
 what it owns and shares, and private agent records.
+
+HELP
+  parley help <command>         one command, for example: parley help profile create
+  parley help --all             this text
 
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use
@@ -234,6 +241,8 @@ PROFILES (one installation each: directory, identities, data, network)
                                   that lists no sign-in provider gets a keypair profile (enroll)
   parley profile use <name>     act for this profile   --session  --project (.parley-profile)
                                   (neither: machine default; "legacy" is the pre-profile layout)
+  parley profile remove <name>  put a profile aside: its files move to ~/.parley/removed, keys included.
+                                  Nothing is deleted   --yes  do not ask
   parley --profile <name> ...   this command only (or PARLEY_PROFILE=<name>)
 
 SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of enrolling a key)
@@ -279,6 +288,7 @@ SETUP
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
+                                  with no URL it takes PARLEY_ENROLL_URL, so it is not in the process list
                                   --passphrase-file F  for a protected link ("-" = stdin); without it a
                                   terminal prompts (hidden) and a piped stdin is read. Never on argv
                                   (own: title, describe, share and delete what this identity creates)
@@ -344,11 +354,14 @@ SETUP
 
 VIEW
   parley tui                    terminal UI (k9s-style), this terminal, no browser.
-                                Conversations list, enter for the stream.
-                                4 IDENTITIES: the profiles and identities on this machine; enter
-                                on an identity shows its channels (this TUI only, no default changes),
-                                on another profile runs that profile's TUI
-                                j/k  enter  esc  / filter  r refresh  q quit
+                                With no profile yet it asks a few questions and makes one.
+                                3 CHANNELS: the channels; enter opens one.
+                                4 PROFILES: n makes one, l signs in, u and p choose it for the
+                                machine or the project, x puts it aside; enter on a key shows its
+                                channels (this TUI only), on another profile runs that profile's TUI
+                                :  searches, completes and runs any command
+                                ctrl+g  Galactic mode: every command and every detail
+                                j/k  enter  esc  / filter  r refresh  ? keys  q quit
 
 YOUR RECORDED SESSIONS
   parley sessions [--limit N]   this identity's recorded sessions, newest first, each with the
@@ -528,6 +541,20 @@ func enrollFlagName(a string) (string, bool) {
 	return name, name != ""
 }
 
+// enrollURLEnv can hold the enrollment URL in place of the argument. The URL
+// is a secret, and every user of the machine can read an argument. The
+// environment is for this user's own processes only.
+const enrollURLEnv = "PARLEY_ENROLL_URL"
+
+// enrollArgs is the URL given, else the one in the environment.
+func enrollArgs(positional []string) []string {
+	if u := os.Getenv(enrollURLEnv); len(positional) == 0 && u != "" {
+		return []string{u}
+	}
+
+	return positional
+}
+
 func cmdEnroll(ctx context.Context, args []string) error {
 	env := plugin.EnvFromProcess()
 	if plugin.UsesOIDC(env) {
@@ -548,7 +575,7 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if len(positional) != 1 {
+	if positional = enrollArgs(positional); len(positional) != 1 {
 		return errors.New("enroll needs exactly one URL or token")
 	}
 
@@ -1326,7 +1353,26 @@ func stderrReindex() plugin.ReindexReporter {
 }
 
 func cmdTUI() error {
-	return tui.Run(actingEnv(), tuiAccount(plugin.EnvFromProcess))
+	return tui.Run(tuiParts())
+}
+
+// tuiParts is what the TUI starts with.
+func tuiParts() (plugin.Env, tui.Account, tui.Setup) {
+	return tuiEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup()
+}
+
+// tuiEnv is actingEnv, and from then on this process stays with the profile
+// it found, as if --profile named it. The TUI can change the machine's
+// default and a project's pin; without this, what it does next (a sign-out,
+// a post) would act as the new profile while the screens show the old one.
+// With no profile yet, the first one chosen is the one it stays with.
+func tuiEnv() plugin.Env {
+	env := actingEnv()
+	if tui.HasProfile(env) {
+		plugin.SetProfileFlag(env.Profile.Label())
+	}
+
+	return env
 }
 
 // errConsoleGone answers `parley console`, which served a local browser

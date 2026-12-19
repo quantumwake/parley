@@ -87,9 +87,18 @@ func TestTheIdentitiesScreenListsProfilesAndIdentities(t *testing.T) {
 	_, alice := rowNamed(t, rows, "kind", "default")
 	_, bot := rowNamed(t, rows, "kind", "bot")
 	_, sso := rowNamed(t, rows, "sso", "")
-	_, legacy := rowNamed(t, rows, profile.Legacy, "")
-	if !kind.Here || kind.Auth != "keypair" || sso.Here || sso.Auth != "oidc" || legacy.Here {
-		t.Fatalf("profile rows: kind %+v, sso %+v, legacy %+v", kind, sso, legacy)
+	if !kind.Here || kind.Auth != "keypair" || sso.Here || sso.Auth != "oidc" {
+		t.Fatalf("profile rows: kind %+v, sso %+v", kind, sso)
+	}
+
+	// The layout from before profiles is listed only where it has a key.
+	if rows[0].Profile == profile.Legacy {
+		t.Fatalf("an empty legacy layout is listed: %+v", rows[0])
+	}
+
+	writeIdentity(t, filepath.Join(os.Getenv("HOME"), ".statefs", "identity"), "old")
+	if _, legacy := rowNamed(t, identityRows(env, env), profile.Legacy, ""); legacy.Here {
+		t.Fatalf("legacy row: %+v", legacy)
 	}
 
 	if alice.Username != "alice" || !alice.Acting || !alice.Viewing || bot.Username != "bot" || bot.Acting || bot.Viewing {
@@ -97,7 +106,7 @@ func TestTheIdentitiesScreenListsProfilesAndIdentities(t *testing.T) {
 	}
 
 	out := identitiesPanel(rows, 0, 120)
-	for _, want := range []string{"IDENTITIES ON THIS MACHINE", "kind", "sso", "oidc", "alice", "bot", "*›", "parley identity use <name> --session|--project"} {
+	for _, want := range []string{"PROFILES ON THIS MACHINE", "kind", "sso", "login", "key", "in use", "alice", "bot", "*›", "n  make a new profile"} {
 		if !strings.Contains(visible(out), want) {
 			t.Fatalf("the identities screen does not say %q:\n%s", want, visible(out))
 		}

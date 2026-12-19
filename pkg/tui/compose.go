@@ -18,7 +18,7 @@ package tui
 // Each conversation keeps its own draft for as long as the TUI runs.
 //
 // Posting always speaks as the TUI's acting identity. While the channels
-// are browsed as another identity (the IDENTITIES screen), composing is
+// are browsed as another identity (the PROFILES screen), composing is
 // refused rather than posting under a name the screen does not show.
 
 import (
@@ -118,7 +118,7 @@ func draftOptions(d widget.Draft) []plugin.PostOption {
 // answer the post under the cursor.
 func (m model) openComposer(reply bool) (tea.Model, tea.Cmd) {
 	if m.viewer != nil {
-		m.flash = "browsing as " + m.viewingAs() + "; posts go out as " + m.author() + ". Return to it on IDENTITIES (enter on the * row) to post"
+		m.flash = "browsing as " + m.viewingAs() + "; posts go out as " + m.author() + ". Return to it on PROFILES (enter on the * row) to post"
 		return m, nil
 	}
 

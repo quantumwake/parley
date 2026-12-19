@@ -39,7 +39,7 @@ func (m model) joinLeave(join bool) (tea.Model, tea.Cmd) {
 	}
 
 	if m.viewer != nil {
-		m.flash = "browsing as " + m.viewingAs() + "; joins and leaves are this session's. Return to it on IDENTITIES (enter on the * row)"
+		m.flash = "browsing as " + m.viewingAs() + "; joins and leaves are this session's. Return to it on PROFILES (enter on the * row)"
 		return m, nil
 	}
 

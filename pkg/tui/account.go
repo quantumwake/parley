@@ -182,13 +182,21 @@ func (m model) cancelSignIn() model {
 	return m
 }
 
-// reloaded is the model acting as the profile's env read again.
+// reloaded is the model acting as the profile's env read again. It never
+// moves from one profile to another: this process has the network fence of
+// the one it started with. Another profile opens in a process of its own
+// (openProfile). A TUI with no profile yet takes the first one chosen.
 func (m model) reloaded() model {
 	if m.acct.Reload == nil {
 		return m
 	}
 
-	m.env = m.acct.Reload()
+	env := m.acct.Reload()
+	if HasProfile(m.env) && env.Profile.Label() != m.env.Profile.Label() {
+		return m
+	}
+
+	m.env = env
 	if who := plugin.Username(m.env); who != "" {
 		m.who = who
 	}

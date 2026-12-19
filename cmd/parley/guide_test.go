@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
@@ -263,6 +268,70 @@ func TestScopeSessionCommand(t *testing.T) {
 	for _, bad := range [][]string{{"--session"}, {"on", "--session", "--project"}} {
 		if _, _, err := scopeArgs(bad); err == nil {
 			t.Errorf("scope %v: no error", bad)
+		}
+	}
+}
+
+// With no directory to compare with, the URL says where the secret goes.
+func TestCheckEnrollURL(t *testing.T) {
+	const d = "https://directory.example.com"
+	for _, c := range []struct {
+		url, directory string
+		ok             bool
+	}{
+		{d + "/enroll#en_x", d, true},
+		{"en_x", d, true},
+		{"https://other.example.com/enroll#en_x", d, false},
+		{d + "/enroll#en_x", "", true},
+		{"http://127.0.0.1:30080/enroll#en_x", "", true},
+		{"http://localhost:30080/enroll#en_x", "", true},
+		{"https://statefs.ai/enroll#en_x", "", false},
+		{"http://198.51.100.7:8080/enroll#en_x", "", false},
+		{"http://localhost.example.com/enroll#en_x", "", false},
+		{"en_x", "", false},
+	} {
+		err := checkEnrollURL(c.url, c.directory)
+		if (err == nil) != c.ok {
+			t.Errorf("%s for %q: %v", c.url, c.directory, err)
+		}
+
+		if err != nil && strings.Contains(err.Error(), "en_x") {
+			t.Errorf("the answer repeats the secret: %v", err)
+		}
+	}
+}
+
+// ctrl+c ends a question at once.
+func TestCtrlCEndsAQuestion(t *testing.T) {
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("no signal to send")
+	}
+
+	keep := make(chan os.Signal, 1) // so the test process itself lives
+	signal.Notify(keep, os.Interrupt)
+	defer signal.Stop(keep)
+	for name, question := range map[string]func(p *prompt) error{
+		"ask":    func(p *prompt) error { _, err := p.ask("? ", func(string) error { return nil }); return err },
+		"choose": func(p *prompt) error { _, err := p.choose("?", []choice{{Label: "a"}, {Label: "b"}}); return err },
+	} {
+		r, w := io.Pipe()
+		defer w.Close()
+		p := &prompt{in: bufio.NewReader(r), out: &bytes.Buffer{}, terminal: true}
+		done := make(chan error, 1)
+		go func() { done <- question(p) }()
+		time.Sleep(200 * time.Millisecond)
+		if err := self.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, errInterrupted) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the question stayed", name)
 		}
 	}
 }

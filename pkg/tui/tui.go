@@ -6,12 +6,13 @@
 //	1 SEATS       who is on this machine and what each is doing (center.go)
 //	2 CONTROLS    the handle and the optional paths (center.go)
 //	3 CHANNELS    the conversations, joined and unread; enter opens one, + joins, - leaves (channels.go)
-//	4 IDENTITIES  profiles and identities; browse the channels each sees (identities.go)
+//	4 PROFILES    profiles and their keys: make, use, sign in, browse (identities.go, newprofile.go)
 //	5 ACCOUNT     how this profile signs in: sign in (device code), out, organization (account.go)
 //	  stream      one conversation, its posts rendered as markdown (stream.go);
 //	              c writes a post and R a reply, through plugin.Post (compose.go)
 //
-// ? shows every key (help.go).
+// : searches and runs any parley command (palette.go), ctrl+g shows more on
+// every screen (galactic.go), and ? shows every key (help.go).
 //
 // The widgets a screen draws with (the post card, the markdown renderer,
 // the badge, the composer) live in pkg/tui/widget, so another parley UI
@@ -20,6 +21,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -75,12 +77,21 @@ type model struct {
 	drafts    map[string]widget.Draft // each conversation's unsent post, for this run
 
 	seats   []plugin.Seat
-	ids     []idRow     // the IDENTITIES screen
+	ids     []idRow     // the PROFILES screen
 	viewer  *plugin.Env // the identity CHANNELS browses as; nil = the session's own (identities.go)
 	editing bool        // typing a handle
 	handle  string      // what has been typed
 	flash   string      // what just happened, said once
 	reindex string      // a post's read rebuilding the channel's work, while it runs (compose.go)
+
+	setup    Setup                   // what making a profile needs from cmd/parley (newprofile.go)
+	help1    func(cmd string) string // one command's help lines
+	run      Runner                  // runs parley's commands; nil = this parley (run.go)
+	pal      *palette                // the open command search (palette.go)
+	wiz      *wizard                 // the open new-profile questions (newprofile.go)
+	aside    string                  // x asked "put this profile aside?"
+	leaving  bool                    // quit when the profile's own TUI ends
+	galactic bool                    // show everything (galactic.go)
 }
 
 type listMsg struct {
@@ -113,6 +124,10 @@ func tick() tea.Cmd {
 
 func (m model) Init() tea.Cmd {
 	m.seats = plugin.Seats(m.env)
+	if m.wiz != nil || m.view == viewIdentities {
+		return tick() // nothing to read the channels with yet
+	}
+
 	return tea.Batch(loadList(m.channelEnv()), tick())
 }
 
@@ -132,7 +147,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		return m, nil
+	case ranMsg:
+		if errors.Is(msg.err, errTold) {
+			return m, tea.Quit
+		}
+
+		switch msg.id {
+		case paletteID:
+			return m.paletteRan(msg)
+		case wizardID:
+			return m.wizardRan(msg)
+		}
+
+		return m.profileRan(msg)
 	case profileExitMsg:
+		if errors.Is(msg.err, errTold) || (m.leaving && msg.err == nil) {
+			return m, tea.Quit
+		}
+
+		m.leaving = false
 		m.err = errString(msg.err)
 		m.flash = "back from profile " + msg.name
 		return m, nil
@@ -178,6 +211,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleKey(msg)
 		}
 
+		if m.pal != nil {
+			return m.paletteKey(msg)
+		}
+
+		if m.wiz != nil {
+			return m.wizardKey(msg)
+		}
+
 		if m.help {
 			m.help = false
 			if msg.Type == tea.KeyCtrlC {
@@ -192,6 +233,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		if m.aside != "" {
+			return m.asideKey(msg)
+		}
+
+		switch msg.String() {
+		case ":":
+			return m.openPalette()
+		case "ctrl+g":
+			return m.toggleGalactic(), nil
+		}
+
 		if m.view == viewStream {
 			if next, cmd, ok := m.streamKey(msg.String()); ok {
 				return next, cmd
@@ -200,6 +252,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.view == viewAccount {
 			if next, cmd, ok := m.accountKey(msg); ok {
+				return next, cmd
+			}
+		}
+
+		if m.view == viewIdentities {
+			if next, cmd, ok := m.profileKey(msg.String()); ok {
 				return next, cmd
 			}
 		}
@@ -371,6 +429,10 @@ func (m model) View() string {
 	switch {
 	case m.help:
 		body = m.helpView(width)
+	case m.pal != nil:
+		body = m.paletteView(width)
+	case m.wiz != nil:
+		body = m.wizardView(width)
 	case m.view == viewSeats:
 		if len(m.seats) == 0 {
 			body = dim.Render("no sessions on this machine yet")
@@ -386,6 +448,9 @@ func (m model) View() string {
 		}
 	case m.view == viewIdentities:
 		body = identitiesPanel(m.ids, m.cursor, width)
+		if m.galactic && m.cursor < len(m.ids) {
+			body += profileDetail(m.ids[m.cursor], m.env, width)
+		}
 	case m.view == viewAccount:
 		body = m.accountPanel(width)
 	case m.view == viewStream:
@@ -395,6 +460,9 @@ func (m model) View() string {
 		}
 	default:
 		body = m.channelsPanel(width)
+		if vis := m.visible(); m.galactic && m.cursor < len(vis) {
+			body += channelDetail(vis[m.cursor], width)
+		}
 	}
 
 	return m.chrome(width) + "\n" + body + "\n" + m.statusBar(width)
@@ -404,7 +472,15 @@ func (m model) View() string {
 // is in front — the retro part, and it earns its space by saying where
 // you are without a menu.
 func (m model) chrome(width int) string {
-	title := amber.Render("▛▀▘ PARLEY COMMAND") + dim.Render(" · "+m.who)
+	title := amber.Render("▛▀▘ PARLEY COMMAND")
+	if m.galactic {
+		title = amber.Render("✦ · ˚ PARLEY GALACTIC ˚ · ✦")
+	}
+
+	if m.who != "" {
+		title += dim.Render(" · " + m.who)
+	}
+
 	if as := m.viewingAs(); as != "" && (m.view == viewList || m.view == viewStream) {
 		title += amber.Render(" · channels as " + as)
 	}
@@ -425,7 +501,7 @@ func (m model) chrome(width int) string {
 // tabs is the screen tabs, the one in front lit; short names the others
 // by number only.
 func (m model) tabs(short bool) string {
-	names := []string{"SEATS", "CONTROLS", "CHANNELS", "IDENTITIES", "ACCOUNT"}
+	names := []string{"SEATS", "CONTROLS", "CHANNELS", "PROFILES", "ACCOUNT"}
 	var rendered []string
 	for i, name := range names {
 		label := fmt.Sprintf("%d %s", i+1, name)
@@ -446,8 +522,25 @@ func (m model) tabs(short bool) string {
 
 // statusBar says what just happened, or what the keys do.
 func (m model) statusBar(width int) string {
+	if m.pal != nil || m.wiz != nil {
+		keys := ""
+		if m.wiz != nil {
+			keys = m.wizardStatus()
+		}
+
+		if m.pal != nil {
+			keys = m.paletteStatus()
+		}
+
+		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + dim.Render(xansi.Truncate(keys, width, "…"))
+	}
+
 	if m.err != "" {
 		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + amber.Render(xansi.Truncate(" "+m.err, width, "…"))
+	}
+
+	if m.aside != "" {
+		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + amber.Render(" put "+m.aside+" aside? Its files are kept; projects pinned to it need another one. y does it, any other key does not")
 	}
 
 	if m.reindex != "" {
@@ -458,7 +551,7 @@ func (m model) statusBar(width int) string {
 		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + green.Render(xansi.Truncate(" ✓ "+m.flash, width, "…"))
 	}
 
-	keys := " tab/1-5 screens · j/k move · r refresh · ? help · q quit"
+	keys := " : commands · tab/1-5 screens · j/k move · r refresh · ? help · q quit"
 	switch {
 	case m.filtering:
 		keys = " /" + m.filter + "█"
@@ -467,9 +560,9 @@ func (m model) statusBar(width int) string {
 	case m.view == viewControls:
 		keys = " space: machine · p: project · e edits the handle · tab/1-5 screens · ? help · q quit"
 	case m.view == viewList:
-		keys = " enter opens · + join · - leave · / filters · tab/1-5 screens · r refresh · ? help · q quit"
+		keys = " enter opens · + join · - leave · / filters · : commands · tab/1-5 screens · ? help · q quit"
 	case m.view == viewIdentities:
-		keys = " enter browses its channels (this TUI only) · tab/1-5 screens · r refresh · ? help · q quit"
+		keys = " n new · enter opens · l sign in · u use on this machine · x put aside · : commands · ? help · q quit"
 	case m.view == viewStream:
 		keys = m.streamStatus()
 	case m.view == viewAccount && m.as.busy != "":
@@ -488,17 +581,38 @@ func errString(err error) string {
 	return err.Error()
 }
 
+// opening is the first screen: the questions on a machine with no profile,
+// the profiles when none of them is chosen, else the seats.
+func (m model) opening() model {
+	switch {
+	case firstRun(m.env):
+		return m.newProfile(true)
+	case !HasProfile(m.env):
+		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
+		m.flash = "no profile is chosen here: enter opens one, u uses it for this machine"
+	case plugin.UsesOIDC(m.env) && plugin.Username(m.env) == "":
+		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
+		m.flash = "you are not signed in: press l to sign in"
+	}
+
+	return m
+}
+
 // Run starts the TUI, acting as env. acct is what the ACCOUNT screen runs
-// (cmd/parley's login, logout and org). Needs a real terminal.
-func Run(env plugin.Env, acct Account) error {
+// (cmd/parley's login, logout and org), and setup what making a profile
+// needs. Needs a real terminal. On a machine with no profile it opens with
+// the questions that make one.
+func Run(env plugin.Env, acct Account, setup Setup) error {
 	who := plugin.Username(env)
-	if who == "" {
+	if who == "" && hasKey(env.IdentityPath) {
 		who = env.IdentityPath
 	}
+
 	// The theme is read before the program owns the terminal: asking the
 	// background colour reads stdin.
 	theme := widget.DetectTheme()
-	p := tea.NewProgram(model{env: env, who: who, theme: theme, md: widget.NewMarkdown(theme), acct: acct}, tea.WithAltScreen())
+	m := model{env: env, who: who, theme: theme, md: widget.NewMarkdown(theme), acct: acct, setup: setup, help1: setup.Help, galactic: galacticOn()}
+	p := tea.NewProgram(m.opening(), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }

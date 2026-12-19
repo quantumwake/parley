@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -231,6 +232,8 @@ func checkDirectory(s string) error {
 }
 
 // checkEnrollURL accepts an enrollment URL for directory, or a bare token.
+// With no directory to compare with, the URL chooses it: then it must be one
+// that checkDirectory takes, over https unless it is this machine.
 // It never repeats the URL: the URL holds a secret.
 func checkEnrollURL(s, directory string) error {
 	req, err := enroll.ParseURL(s)
@@ -238,8 +241,32 @@ func checkEnrollURL(s, directory string) error {
 		return errors.New("that is not an enrollment URL")
 	}
 
+	if directory == "" {
+		return checkNewDirectory(req.Directory)
+	}
+
 	if req.Directory != "" && !plugin.SameDirectory(req.Directory, directory) {
 		return fmt.Errorf("that URL is for %s, not for %s", req.Directory, directory)
+	}
+
+	return nil
+}
+
+// checkNewDirectory is checkDirectory for an address that came in a URL: a
+// secret goes there, so plain http is for this machine only.
+func checkNewDirectory(s string) error {
+	if s == "" {
+		return errors.New("paste the whole enrollment URL, with its address")
+	}
+
+	if err := checkDirectory(s); err != nil {
+		return err
+	}
+
+	u, _ := url.Parse(s)
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme != "https" && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return fmt.Errorf("that URL is not safe: it uses http, not https, for %s", u.Hostname())
 	}
 
 	return nil
@@ -355,6 +382,21 @@ func profileFor(directory, auth string) (name string, exists bool) {
 	}
 }
 
+// freeProfileName is a name that no profile has yet.
+func freeProfileName(directory, auth string) string {
+	base := profileBase(directory)
+	if auth == profile.AuthKeypair {
+		base += "-key"
+	}
+
+	name := base
+	for n := 2; profileTaken(name); n++ {
+		name = base + "-" + strconv.Itoa(n)
+	}
+
+	return name
+}
+
 // profileTaken says a profile of that name has a file.
 func profileTaken(name string) bool {
 	_, err := os.Stat(profile.PathsFor(name).Config)
@@ -410,7 +452,8 @@ const tries = 3
 
 // choose asks a question with numbered answers. An empty line is the first.
 func (p *prompt) choose(question string, choices []choice) (int, error) {
-	fmt.Fprintln(p.out, "\n"+question)
+	ui := newPrinter(p.out)
+	fmt.Fprintln(p.out, "\n"+ui.Strong(question))
 	for i, c := range choices {
 		note := ""
 		switch {
@@ -420,12 +463,21 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 			note = " (default)"
 		}
 
-		fmt.Fprintf(p.out, "  %d) %s%s\n", i+1, c.Label, note)
+		label := c.Label
+		if c.Closed != "" {
+			label = ui.Faint(label)
+		}
+
+		fmt.Fprintf(p.out, "  %s %s%s\n", ui.Accent(strconv.Itoa(i+1)+")"), label, ui.Faint(note))
 	}
 
 	for range tries {
 		fmt.Fprintf(p.out, "Choose 1-%d: ", len(choices))
-		line, err := p.in.ReadString('\n')
+		line, err := p.line()
+		if errors.Is(err, errInterrupted) {
+			return 0, err
+		}
+
 		if err != nil && line == "" {
 			return 0, errNoAnswer // a closed input is not "the default"
 		}
@@ -455,7 +507,11 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 func (p *prompt) ask(question string, check func(string) error) (string, error) {
 	for range tries {
 		fmt.Fprint(p.out, question)
-		line, err := p.in.ReadString('\n')
+		line, err := p.line()
+		if errors.Is(err, errInterrupted) {
+			return "", err
+		}
+
 		if err != nil && line == "" {
 			return "", errNoAnswer
 		}

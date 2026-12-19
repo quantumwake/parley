@@ -121,9 +121,11 @@ func cmdProfile(args []string) error {
 		return profileCreate(args)
 	case "use":
 		return profileUse(args)
+	case "remove", "rm":
+		return profileRemove(args, promptFromTerminal(), os.Stdout)
 	}
 
-	return fmt.Errorf("profile: unknown subcommand %q (list, show, create, use)", sub)
+	return fmt.Errorf("profile: unknown subcommand %q (list, show, create, use, remove)", sub)
 }
 
 func profileList() error {
