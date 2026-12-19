@@ -3,6 +3,13 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- A verified Slack member may have a name of up to 192 characters, the
+  directory's own limit. Before, parley showed a genuine post from a member
+  with a name of more than 63 characters as `NOT VERIFIED`, and showed that
+  member's approval as from "a member".
+
 ## 0.6.0 — a writing standard, and features per project
 
 ### Writing standard
