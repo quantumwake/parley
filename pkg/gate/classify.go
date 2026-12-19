@@ -33,6 +33,7 @@ package gate
 import (
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -54,8 +55,6 @@ type Op struct {
 type Repos interface {
 	// RemoteRepo is owner/name of a remote (a name or a URL) seen from dir.
 	RemoteRepo(dir, remote string) (string, bool)
-	// TagExists says whether a tag of this name is in the repository of dir.
-	TagExists(dir, name string) bool
 }
 
 // gatedTools are the programs the gate reads. A word that names one of
@@ -88,10 +87,14 @@ func Classify(c Simple, repos Repos) Op {
 		return Op{Deny: "the command name is not a literal word", What: "a command with a dynamic name"}
 	case prog == "kubectl" || prog == "helm":
 		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production", What: prog}
+	case strings.HasPrefix(prog, "git-"):
+		return Op{Deny: "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>", What: prog}
 	case gatedTools[prog] && c.Added:
 		return Op{Deny: "xargs or find -exec adds words the gate cannot see", What: prog}
+	case (prog == "gh" || prog == "git") && foreignEnv(c.Env) != "":
+		return Op{Deny: "a variable in front of " + prog + " (" + foreignEnv(c.Env) + ") can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there", What: prog}
 	case prog == "gh":
-		return classifyGH(c.Env, args)
+		return classifyGH(args)
 	case prog == "git":
 		return classifyGit(args, c.Dir, repos)
 	case prog == "hub":
@@ -125,21 +128,45 @@ func insideOther(prog string, args []Word) Op {
 	return Op{}
 }
 
-// hostEnv are the variables that send gh or a token to another host or
-// account.
-var hostEnv = []string{"GH_HOST", "GH_REPO", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR"}
+// foreignEnv is the first variable of an env prefix other than the
+// approval, or "".
+func foreignEnv(env map[string]Word) string {
+	var names []string
+	for k := range env {
+		if k != EnvApproval && k != EnvChannel {
+			names = append(names, k)
+		}
+	}
+
+	if len(names) == 0 {
+		return ""
+	}
+
+	sort.Strings(names)
+	return names[0]
+}
+
+// steering says whether a variable changes where gh or git goes or what
+// they run: GIT_* (GIT_SSH_COMMAND, GIT_CONFIG_*, GIT_EXTERNAL_DIFF, …),
+// GH_* and GITHUB_*, the editors and pagers, and the askpass programs.
+func steering(name string) bool {
+	switch name {
+	case "EDITOR", "VISUAL", "PAGER", "SSH_ASKPASS", "LESSOPEN", "LESSCLOSE":
+		return true
+	}
+
+	return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GH_") || strings.HasPrefix(name, "GITHUB_")
+}
 
 func classifyExport(prog string, args []Word) Op {
 	for _, a := range args {
 		name, _, _ := strings.Cut(a.Text, "=")
 		if a.Dynamic && !isName(name) {
-			return Op{Deny: "a variable with a dynamic name: it can send gh to another host, repo or account", What: prog}
+			return Op{Deny: "a variable with a dynamic name: it can change what gh or git run", What: prog}
 		}
 
-		for _, v := range hostEnv {
-			if name == v {
-				return Op{Deny: "setting " + v + ": it sends gh to another host, repo or account", What: prog}
-			}
+		if steering(name) {
+			return Op{Deny: "setting " + name + ": it changes what gh or git run, or where they go", What: prog}
 		}
 	}
 
@@ -303,13 +330,7 @@ var (
 
 // classifyGH reads gh [group] [-R repo] [sub] [args]. gh takes -R between
 // the group and the subcommand too.
-func classifyGH(env map[string]Word, args []Word) Op {
-	for _, v := range hostEnv {
-		if _, set := env[v]; set {
-			return Op{What: "gh", Deny: v + " sends gh to another host, repo or account"}
-		}
-	}
-
+func classifyGH(args []Word) Op {
 	if len(args) == 0 {
 		return Op{}
 	}
@@ -690,9 +711,6 @@ var gitSafe = map[string]bool{
 	"format-patch": true, "am": true, "rev-list": true, "name-rev": true, "diff-tree": true,
 }
 
-// gitConfigKeys are the -c settings that change no command and no remote.
-var gitConfigKeys = []string{"user.", "color.", "core.pager", "core.quotepath", "commit.gpgsign", "gpg.", "advice.", "init.defaultbranch", "pager."}
-
 var (
 	gitPush = newFlags("-o --push-option --repo --receive-pack --exec")
 	gitTag  = newFlags("-m --message -F --file -u --local-user --cleanup --sort --contains --no-contains --merged --no-merged --points-at --format --color")
@@ -710,11 +728,9 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 		case t == "-C" && i+1 < len(args):
 			dir = changeDir(dir, args[i+1:i+2])
 			i++
-		case t == "-c" && i+1 < len(args) && safeGitConfig(args[i+1]):
-			i++
 		case t == "--no-pager" || t == "-P" || t == "--no-optional-locks" || t == "--version" || t == "--help":
 		default:
-			return Op{What: "git " + t, Deny: "only -C, --no-pager and -c user.*, color.* or core.pager may stand before the git command: other settings can change what it does"}
+			return Op{What: "git " + t, Deny: "only -C and --no-pager may stand before the git command: -c and other settings can change what it runs"}
 		}
 	}
 
@@ -742,22 +758,48 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 		return notSafe("git " + sub.Text)
 	}
 
-	return Op{}
+	return gitRunsNothing(sub.Text, rest)
 }
 
-func safeGitConfig(w Word) bool {
-	if w.Dynamic {
-		return false
-	}
+// gitExecFlags are the flags of a safe git command that make git run
+// another program, or write the refs of a fetch: "-x" matches -x and -xcmd.
+var gitExecFlags = map[string][]string{
+	"rebase": {"-x", "--exec", "-i", "--interactive"},
+	"fetch":  {"--upload-pack", "--config", "--refmap"},
+	"pull":   {"--upload-pack", "--config", "--refmap", "--rebase=interactive", "--rebase=i"},
+	"clone":  {"-u", "--upload-pack", "-c", "--config", "--template", "--recurse-submodules", "--recursive"},
+	"grep":   {"-O", "--open-files-in-pager"},
+	"diff":   {"--ext-diff"},
+	"log":    {"--ext-diff"},
+	"show":   {"--ext-diff"},
+	"commit": {"-S", "--gpg-sign"},
+	"merge":  {"-S", "--gpg-sign", "-s", "--strategy"},
+	"bisect": {"run"},
+}
 
-	key := strings.ToLower(w.Text)
-	for _, k := range gitConfigKeys {
-		if strings.HasPrefix(key, k) {
-			return true
+// gitRunsNothing denies a safe git command whose words would make git run
+// another program, or that the gate cannot read.
+func gitRunsNothing(sub string, rest []Word) Op {
+	what := "git " + sub
+	for i, w := range rest {
+		if w.Dynamic && strings.HasPrefix(w.Text, "-") {
+			return Op{What: what, Deny: "a flag that is not literal"}
+		}
+
+		for _, f := range gitExecFlags[sub] {
+			if w.Text == f || strings.HasPrefix(w.Text, f+"=") || (len(f) == 2 && f[1] != '-' && strings.HasPrefix(w.Text, f)) ||
+				(sub == "rebase" && len(w.Text) > 2 && w.Text[0] == '-' && w.Text[1] != '-' && strings.ContainsAny(w.Text, "xi")) {
+				return Op{What: what, Deny: "the flag " + w.Text + " makes git run another program; ask your user to run it"}
+			}
+		}
+
+		url := strings.Contains(w.Text, "://") || strings.Contains(w.Text, "@")
+		if (sub == "fetch" || sub == "pull") && i > 0 && strings.Contains(w.Text, ":") && !strings.HasPrefix(w.Text, "-") && !url {
+			return Op{What: what, Deny: "a " + sub + " refspec with a destination (" + w.Text + ") writes a ref; fetch without one"}
 		}
 	}
 
-	return false
+	return Op{}
 }
 
 // gitReadOnly allows a command whose flags all read; a value with a read
@@ -827,12 +869,13 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 }
 
 // pushFlags are the flags of a safe or an approved push.
-var pushFlags = map[string]bool{"-u": true, "--set-upstream": true, "-q": true, "--quiet": true, "-v": true, "--verbose": true, "--no-verify": true, "--porcelain": true, "-d": true, "--delete": true}
+var pushFlags = map[string]bool{"-u": true, "--set-upstream": true, "-d": true, "--delete": true}
 
-// gitPushOp allows `git push [-u] <remote> <branch>` and
-// `git push [-u] <remote> <src>:refs/heads/<branch>` for a branch that is not
-// main, master, release* or v*. A tag push and a delete can be approved.
-// Everything else is denied.
+// gitPushOp allows one form with no approval:
+// `git push [-u] <remote> <src>:refs/heads/<branch>`, the target written in
+// full, for a branch that is not main, master, release*, v* or HEAD. With an
+// explicit target, git does not use the remote's configured push refspecs.
+// A tag push and a delete can be approved. Everything else is denied.
 func gitPushOp(p parsed, dir string, repos Repos) Op {
 	what := Op{What: "git push"}
 	if p.dynName || p.cluster {
@@ -846,7 +889,7 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 	}
 
 	if len(p.pos) != 2 {
-		return deny(what, "name the remote and one branch: git push origin <branch>")
+		return deny(what, "name the remote and one refspec: git push -u <remote> HEAD:refs/heads/<branch>")
 	}
 
 	remote, spec := p.pos[0].Text, p.pos[1].Text
@@ -860,22 +903,13 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 		return pushTag(src, strings.TrimPrefix(dst, "refs/tags/"), repo)
 	}
 
-	branch := src
-	if colon {
-		b, ok := strings.CutPrefix(dst, "refs/heads/")
-		if !ok || src == "" {
-			return deny(what, "push to refs/heads/<branch>, written in full")
-		}
-
-		branch = b
+	branch, full := strings.CutPrefix(dst, "refs/heads/")
+	if !colon || !full || src == "" {
+		return deny(what, "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full")
 	}
 
 	if why := plainBranch(branch); why != "" {
 		return deny(what, why)
-	}
-
-	if !colon && repos.TagExists(dir, branch) {
-		return deny(what, "a tag has the name "+branch+": push the branch as <commit>:refs/heads/"+branch)
 	}
 
 	return Op{}

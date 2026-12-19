@@ -2,7 +2,9 @@ package gate
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,15 +39,7 @@ func TestGitFilesReadsACheckout(t *testing.T) {
 	sub := filepath.Join(root, "a", "b")
 	_ = os.MkdirAll(sub, 0o700)
 
-	write(t, filepath.Join(root, ".git", "refs", "tags", "v1"), "abc\n")
-	write(t, filepath.Join(root, ".git", "packed-refs"), "# pack-refs with: peeled\nabc refs/tags/rel-9\nabd refs/heads/x\n")
 	g := GitFiles{}
-	for name, want := range map[string]bool{"v1": true, "rel-9": true, "x": false, "v2": false} {
-		if got := g.TagExists(sub, name); got != want {
-			t.Errorf("tag %s: %v", name, got)
-		}
-	}
-
 	for _, c := range []struct{ remote, want string }{
 		{"", "acme/app"}, {"origin", "acme/app"}, {"up", "acme/up"},
 		{"https://github.com/o/n.git", "o/n"}, {"ssh://git@github.com:22/o/n.git", "o/n"}, {"git@example.test:o/n", "o/n"},
@@ -69,12 +63,7 @@ func TestGitFilesReadsALinkedWorktree(t *testing.T) {
 	wt := t.TempDir()
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+wtGit+"\n")
 
-	write(t, filepath.Join(main, ".git", "refs", "tags", "t1"), "abc\n")
 	g := GitFiles{}
-	if !g.TagExists(wt, "t1") {
-		t.Error("a tag of the main checkout is not seen from the worktree")
-	}
-
 	if r, ok := g.RemoteRepo(wt, "up"); !ok || r != "acme/up" {
 		t.Errorf("remote %q %v", r, ok)
 	}
@@ -89,15 +78,12 @@ func TestGitFilesReadsALinkedWorktree(t *testing.T) {
 
 func TestGitFilesWithNoCheckout(t *testing.T) {
 	g := GitFiles{}
-	if g.TagExists("", "v1") {
-		t.Error("an unknown directory has a tag")
+	if _, ok := g.RemoteRepo("", "origin"); ok {
+		t.Error("an unknown directory has a remote")
 	}
 
 	bad := t.TempDir()
 	write(t, filepath.Join(bad, ".git"), "not a gitdir line")
-	if g.TagExists(bad, "v1") {
-		t.Error("a bad .git file has a tag")
-	}
 
 	if _, ok := g.RemoteRepo(bad, "origin"); ok {
 		t.Error("a bad .git file has a remote")
@@ -109,12 +95,71 @@ func TestGitFilesWithNoCheckout(t *testing.T) {
 		t.Error("no config has a remote")
 	}
 
-	if g.TagExists("/", "v1") && !exists("/.git") {
-		t.Error("the root has a tag")
+	if _, ok := g.RemoteRepo("/", "origin"); ok && !exists("/.git") {
+		t.Error("the root has a remote")
 	}
 }
 
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// With the target written in full, git does not use the remote's push
+// refspecs from the config. A real git and a local bare remote: the safe
+// push form lands on the feature branch, while the short form, which the
+// gate denies, follows the config to main (review round 2).
+func TestExplicitPushIgnoresConfiguredPushRefspecs(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git on PATH")
+	}
+
+	root := t.TempDir()
+	remote, work := filepath.Join(root, "remote.git"), filepath.Join(root, "work")
+	env := append(os.Environ(), "HOME="+root, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test")
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gitBin, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+
+	run(root, "init", "-q", "--bare", "-b", "main", remote)
+	run(root, "init", "-q", "-b", "main", work)
+	run(work, "commit", "-q", "--allow-empty", "-m", "base")
+	run(work, "remote", "add", "origin", remote)
+	run(work, "push", "-q", "origin", "HEAD:refs/heads/main")
+	base := run(remote, "rev-parse", "refs/heads/main")
+	run(work, "checkout", "-q", "-b", "feature")
+	run(work, "commit", "-q", "--allow-empty", "-m", "feature")
+	run(work, "config", "--add", "remote.origin.push", "refs/heads/feature:refs/heads/main")
+
+	if op := opOf(t, "git push -u origin HEAD:refs/heads/feature", testRepos); op != (Op{}) {
+		t.Fatalf("the safe form is denied: %+v", op)
+	}
+
+	run(work, "push", "-q", "-u", "origin", "HEAD:refs/heads/feature")
+	if got := run(remote, "rev-parse", "refs/heads/main"); got != base {
+		t.Fatalf("the explicit push moved main: %s, want %s", got, base)
+	}
+
+	if run(remote, "rev-parse", "refs/heads/feature") != run(work, "rev-parse", "HEAD") {
+		t.Fatal("the explicit push did not land on feature")
+	}
+
+	// The control: the short form follows the config, and the gate denies it.
+	if op := opOf(t, "git push origin feature", testRepos); op.Deny == "" {
+		t.Fatal("the short form is allowed")
+	}
+
+	run(work, "push", "-q", "origin", "feature")
+	if run(remote, "rev-parse", "refs/heads/main") == base {
+		t.Fatal("the control did not move main: the config refspec was not used")
+	}
 }

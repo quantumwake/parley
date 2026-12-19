@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var testRepos = FakeRepos{Remotes: map[string]string{"origin": "acme/app", "up": "acme/up"}, Tags: map[string]bool{"rel-9": true}}
+var testRepos = FakeRepos{Remotes: map[string]string{"origin": "acme/app", "up": "acme/up"}}
 
 // opOf classifies the first command of a line that is gated or denied.
 func opOf(t *testing.T, line string, repos Repos) Op {
@@ -76,15 +76,15 @@ EOF
 		`git checkout -b feature`, `git switch main`, `git merge feature`, `git rebase main`,
 		`git tag`, `git tag -l`, `git tag --list 'v*'`, `git tag -d old`, `git config --get user.name`, `git config --list`,
 		`git remote`, `git remote -v`, `git remote get-url origin`, `git -C /x status`, `git --no-pager log`,
-		`git -c user.name=x -c user.email=y commit -m m`, `git --version`, `git`,
-		`git push origin feature`, `git push -u origin feature/x`, `git push --set-upstream origin HEAD:refs/heads/feature`,
-		`git push -q --no-verify origin feature`,
+		`git --version`, `git`, `git fetch origin main`, `git fetch git@github.com:acme/app.git`, `git fetch --depth 1 https://github.com/a/b`,
+		`git push -u origin HEAD:refs/heads/feature/x`, `git push --set-upstream origin HEAD:refs/heads/feature`,
+		`git push origin abc123:refs/heads/fix-1`,
 		`gh`, `gh --version`, `gh pr view 31`, `gh pr list -R acme/app`, `gh pr create --title t --body "$(cat b.md)"`,
 		`gh pr diff 1`, `gh pr checks 1`, `gh pr comment 1 -b hi`, `gh pr edit 1 --add-label x`, `gh issue view 2`,
 		`gh issue create -t t -b b`, `gh run view 9`, `gh run list`, `gh run watch 9`, `gh release view v1`,
 		`gh release list`, `gh repo view acme/app`, `gh auth status`, `gh workflow list`,
 		`gh api repos/acme/app/pulls/1`, `gh api -X GET repos/acme/app/pulls -f state=open`, `gh api '/repos/acme/app/commits?per_page=5'`, `export A=1 B`,
-		`curl -s https://example.com`, `foo "" x`, `find . -name x -exec ;`, `export PATH=/x:$PATH`, `export GIT_PAGER=cat`,
+		`curl -s https://example.com`, `foo "" x`, `find . -name x -exec ;`, `export PATH=/x:$PATH`, `export NO_COLOR=1`,
 	} {
 		if op := opOf(t, line, testRepos); op != (Op{}) {
 			t.Errorf("%q: %+v, want allowed", line, op)
@@ -159,6 +159,29 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`git push other ` + H + `:refs/tags/v1`, `git push origin $B`, `git tag $T ` + H, `git tag v1`, `git ${X} status`,
 		`gh -R acme/app pr merge 1`, `gh pr --bogus merge 1`, `gh pr -R`, `gh pr`, `gh $X`, `gh pr view $N -R $R`,
 		`gh api $P`, `gh api a b`, `gh api -X PUT -X GET repos/acme/app/pulls/1`,
+		// Round 2: git as a command runner
+		`git rebase --exec 'gh pr merge 42 -R acme/app --squash' HEAD~1`, `git rebase -x 'kubectl get pods' HEAD~1`,
+		`git rebase --exec='kubectl get pods' HEAD~1`, `git rebase -xkubectl HEAD~1`, `git rebase -ix true HEAD~1`, `git rebase -i HEAD~2`,
+		`git bisect run kubectl delete ns prod`, `git fetch --upload-pack='kubectl get pods;git-upload-pack' ../remote.git`,
+		`git clone -u 'kubectl get pods' ../remote.git x`, `git clone --upload-pack=x ../remote.git`, `git clone -c core.hooksPath=/x u`,
+		`git clone --template=/x u`, `git clone --recurse-submodules u`, `git grep -O'kubectl get pods' x`, `git grep --open-files-in-pager=x y`,
+		`git diff --ext-diff`, `git log --ext-diff -p`, `git commit -S -m x`, `git commit --gpg-sign=k -m x`, `git merge -s ours x`,
+		`git pull --rebase=interactive`, `git pull --upload-pack=x origin`, `git fetch --config=x origin`,
+		`GIT_SSH_COMMAND='kubectl get pods' git fetch origin`, `GIT_EXTERNAL_DIFF='kubectl get pods' git diff`,
+		`GIT_EDITOR='kubectl delete ns x' git commit --amend`, `EDITOR=x git commit`, `VISUAL=x git commit`, `PAGER=x git log`,
+		`SSH_ASKPASS=x git fetch`, `GIT_ASKPASS=x git fetch`, `LANG=C git status`, `GH_DEBUG=api gh pr view 1`,
+		`git -c gpg.program=kubectl commit -S -m x`, `git -c core.pager='kubectl get pods' log`, `git -c user.name=x commit -m m`,
+		`git --config-env=core.pager=X log`,
+		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature`,
+		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/tags/v9.9.9 git push origin HEAD:refs/heads/feature`,
+		`GIT_CONFIG_PARAMETERS="'remote.origin.push=refs/heads/feature:refs/heads/main'" git push origin HEAD:refs/heads/feature`,
+		`env GIT_DIR=/x git status`, `GIT_WORK_TREE=/x git status`, `export GIT_CONFIG_PARAMETERS=x`, `export EDITOR=x`, `declare -x GH_TOKEN=x`,
+		`/Library/Developer/CommandLineTools/usr/libexec/git-core/git-push origin HEAD:main`, `git-receive-pack ../remote.git`,
+		`./git-push origin x`, `git-upload-pack .`, `git fetch . HEAD:refs/tags/rel-9 && git push origin rel-9`,
+		`git fetch origin +refs/heads/x:refs/tags/v9`, `git pull origin a:b`, `git push origin feature`, `git push -u origin feature`,
+		`git push -q origin HEAD:refs/heads/x`, `git push --no-verify origin HEAD:refs/heads/x`, `git push origin HEAD:refs/heads/HEAD`,
+		`git difftool`, `git mergetool`, `git submodule foreach x`, `git filter-branch`, `git config core.pager x`,
+		`git ls-remote --upload-pack=x origin`, `git archive --remote=x HEAD`,
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
 			t.Errorf("%q: allowed, want denied or gated", line)
@@ -192,16 +215,22 @@ func TestClassifyReasons(t *testing.T) {
 		{"gh api -X PUT -X GET repos/acme/app/pulls/1", "name the method once"},
 		{"gh api https://ghe.example/repos/a/b", "a full URL of another host"},
 		{"git tag v1.2.3", "pin the commit: git tag <tag> <the full commit id>"},
-		{"git push origin refs/tags/v1", "git reads refs/tags/v1 as a ref, not a branch name"},
+		{"git push origin HEAD:refs/heads/refs/tags/v1", "git reads refs/tags/v1 as a ref, not a branch name"},
+		{"git push origin HEAD:refs/heads/release-2", "a branch named release* or v* can start a release; ask your user to push it"},
 		{"git push other " + H + ":refs/tags/v1", "the gate cannot tell which repo the remote is"},
 		{"git push origin abc:refs/tags/v1", "push the tag as <the full commit id>:refs/tags/<tag>"},
 		{"git push other --delete old", "the gate cannot tell which repo the remote is"},
 		{"git push -d origin :old", "use --delete <branch> or :<branch>, not both"},
 		{"git push origin :main", "a delete of main, master, HEAD or a name that is not plain is never allowed"},
-		{"git push origin x:feature", "push to refs/heads/<branch>, written in full"},
-		{"git push origin rel-9", "a tag has the name rel-9: push the branch as <commit>:refs/heads/rel-9"},
-		{"git push origin feature..x", "the branch name feature..x is not a plain name"},
+		{"git push origin x:feature", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
+		{"git push origin rel-9", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
+		{"git push origin HEAD:refs/heads/feature..x", "the branch name feature..x is not a plain name"},
 		{"git push --force origin feature", "the flag --force is not allowed on a push (a force, a mirror, --all, --tags and a push option are never allowed)"},
+		{"git rebase --exec 'gh pr merge 1' HEAD~1", "the flag --exec makes git run another program; ask your user to run it"},
+		{"git fetch . HEAD:refs/tags/rel-9", "a fetch refspec with a destination (HEAD:refs/tags/rel-9) writes a ref; fetch without one"},
+		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there"},
+		{"/usr/libexec/git-core/git-push origin HEAD:main", "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>"},
+		{"export GIT_EDITOR=x", "setting GIT_EDITOR: it changes what gh or git run, or where they go"},
 		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production"},
 		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
 		{"gh pr -R acme/app -R other/x view 1", "name the repo once"},
@@ -213,7 +242,9 @@ func TestClassifyReasons(t *testing.T) {
 		{"gh workflow run x -f tag=v -f sha=" + H, "name the repo with -R owner/name"},
 		{"gh pr merge -R a/b --match-head-commit " + H + " -- $N", "the repo or the head is not literal"},
 		{"git -$X status", "a flag of git is not literal"},
-		{"git -c $K commit", "only -C, --no-pager and -c user.*, color.* or core.pager may stand before the git command: other settings can change what it does"},
+		{"git -c $K commit", "only -C and --no-pager may stand before the git command: -c and other settings can change what it runs"},
+		{"git commit -m x $F", ""},
+		{"git log -$X", "a flag that is not literal"},
 		{"git config --unset x", "not on the gate's safe list. A merge, a release or a delete needs a person's approval: parley post --kind ask_<kind> --action, then PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel> in front. For anything else, ask your user to run it"},
 	} {
 		if op := opOf(t, c.line, testRepos); op.Deny != c.deny {

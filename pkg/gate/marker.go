@@ -107,7 +107,6 @@ func (f *FakeApprovals) Evidence(_ context.Context, channel, qid string, needs K
 // FakeRepos is Repos from fixed values, for tests.
 type FakeRepos struct {
 	Remotes map[string]string // remote name or URL to owner/name
-	Tags    map[string]bool
 }
 
 // RemoteRepo answers from Remotes; "" is origin.
@@ -119,9 +118,6 @@ func (r FakeRepos) RemoteRepo(_ string, remote string) (string, bool) {
 	repo, ok := r.Remotes[remote]
 	return repo, ok
 }
-
-// TagExists answers from Tags.
-func (r FakeRepos) TagExists(_ string, name string) bool { return r.Tags[name] }
 
 // FakeRecorder is Recorder in memory, for tests.
 type FakeRecorder struct {

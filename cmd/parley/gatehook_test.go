@@ -117,6 +117,7 @@ func TestGateHookWithAnOldParley(t *testing.T) {
 		"K=kubectl; $K get pods", "g\\h pr merge 1", "g''h pr merge 1", "=kubectl get pods",
 		"eval gh pr merge 1", "curl -X PUT https://api.github.com/repos/a/b/pulls/1/merge",
 		"echo \"$(date)\"",
+		"/usr/libexec/git-core/git-push origin HEAD:main", "GIT_SSH_COMMAND=x git fetch",
 	}
 	plain := []string{"ls", "git status", "git commit -m 'add tag'", "git log --oneline -5", "go test ./...", "cat helmet.txt", "echo hi", "npm test"}
 

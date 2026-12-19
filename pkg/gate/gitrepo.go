@@ -67,28 +67,6 @@ func abs(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-// TagExists says whether the repository of dir has a tag of this name: a
-// file under refs/tags, or a line of packed-refs.
-func (GitFiles) TagExists(dir, name string) bool {
-	_, common, ok := gitDirs(dir)
-	if !ok {
-		return false
-	}
-
-	if _, err := os.Stat(filepath.Join(common, "refs", "tags", filepath.FromSlash(name))); err == nil {
-		return true
-	}
-
-	b, _ := os.ReadFile(filepath.Join(common, "packed-refs"))
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasSuffix(line, " refs/tags/"+name) {
-			return true
-		}
-	}
-
-	return false
-}
-
 // remoteURLRe reads owner/name from a GitHub-style remote URL.
 var remoteURLRe = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?[^:/]+(?::[0-9]+)?[:/]([^/]+/[^/]+?)(?:\.git)?/?$`)
 

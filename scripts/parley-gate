@@ -11,7 +11,7 @@
 # (PARLEY_NO_FETCH), and when the parley it finds does not answer
 # `parley gate check -- true` with an allow (an old parley, or none), it
 # decides by itself, strictly:
-#   - it refuses a line that names gh, git, kubectl, helm, hub or github.com,
+#   - it refuses a line that names gh, git, git-*, kubectl, helm, hub or github.com,
 #     unless the line is one plain git command that reads or works locally;
 #   - it refuses a line that can make a command name the gate cannot see:
 #     $( ), backticks, $'…', a backslash, empty quotes in a word, eval, a
@@ -59,7 +59,7 @@ fi
 
 w='(^|[^A-Za-z0-9_.-]|\\[nt])'   # the start of a word (a line break in JSON is \n)
 e='([^A-Za-z0-9_.-]|$)'
-tools="${w}(gh|git|kubectl|helm|hub)${e}|github\.com"
+tools="${w}(gh|git|kubectl|helm|hub)${e}|${w}git-[a-z]|github\.com"
 safe_git='"command": *"git (status|log|diff|show|add|commit|fetch|branch|rev-parse|stash|checkout|switch)( [^"\;&|$`<>()]*)?"'
 tricks='\$\(|`|\$'"'"'|\\\\|'"''"'|\\"\\"|(^|[;&|( ])=[A-Za-z]|(^|[^A-Za-z0-9_])eval( |$)|(^|[;&|(]|"command": *") *\$[A-Za-z_{]'
 

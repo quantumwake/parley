@@ -104,7 +104,7 @@ func TestCheckDenies(t *testing.T) {
 		{"a second merge in the line (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin", good, "add --match-head-commit"},
 		{"a second merge with its head (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin --match-head-commit " + head, good, "needs an approval"},
 		{"a hidden -R with an approval (review M1)", prefix + "gh pr merge 31 -R acme/app --match-head-commit " + head + " -sRother/repo", good, "write short flags apart"},
-		{"another host with an approval (review M2)", "GH_HOST=ghe.example " + mergeLine, good, "GH_HOST sends gh to another host"},
+		{"another host with an approval (review M2)", "GH_HOST=ghe.example " + mergeLine, good, "a variable in front of gh (GH_HOST)"},
 		{"a PR URL of another host (review M2)", prefix + "gh pr merge https://ghe.example/acme/app/pull/31 --match-head-commit " + head, good, "name the PR by its number or its github.com URL"},
 		{"a push to main with an approval", prefix + "git push origin HEAD:refs/heads/main", good, "names no PR"},
 		{"unreadable", mergeLine + " '", good, "cannot read"},

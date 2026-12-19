@@ -95,7 +95,7 @@ others. A command of `gh`, `git`, `kubectl`, `helm` or `hub`, or `curl` and
 
 | Tool | Safe with no approval |
 |---|---|
-| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work; `tag` to list or delete locally; `config` to read; `remote` to list; `push [-u] <remote> <branch>` or `<src>:refs/heads/<branch>`, where the branch is a plain name that is not main, master, release* or v* and no tag has its name |
+| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
 | gh | pr view, list, create, diff, checks, comment, edit, status, checkout; issue view, list, create, comment, status; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
 | kubectl, helm | nothing |
 
@@ -112,8 +112,13 @@ approval path. Also denied, always:
   brace or a glob, a zsh `=name`;
 - a gated tool inside another program: `npx gh`, `script … gh`,
   `tmux new 'kubectl …'`, `xargs gh`, `find -exec gh`;
-- git options that change what a command does: `-c` other than `user.*`,
-  `color.*` and a few more, `--git-dir`, `--work-tree`, aliases;
+- any variable in front of `gh` or `git` other than `PARLEY_APPROVAL` and
+  `PARLEY_CHANNEL` (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `GIT_EDITOR`,
+  `EDITOR`, `PAGER`, `GH_*`, …), and `export` of such a variable;
+- every git option before the command except `-C` and `--no-pager`: no
+  `-c`, `--config-env`, `--git-dir` or `--work-tree`; no aliases;
+- a git program by its own name (`git-push`, `git-receive-pack`, any path
+  into git-core);
 - gh with `GH_HOST`, `GH_REPO` or a token in the env, `--hostname`, a PR URL
   of another host, a repo named twice, or short switches written together
   (`-yR…`, which can hide a `-R`);
@@ -201,6 +206,11 @@ parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
 
 ## Decisions
 
+- After the second review: git is a command runner (`rebase --exec`,
+  `GIT_SSH_COMMAND`, `-c gpg.program`, `GIT_CONFIG_*` push refspecs,
+  `git-push` by path, a fetch that writes a tag). The gate now denies every
+  env prefix on gh and git, every `-c`, the child-exec flags, fetch
+  refspecs with a destination, and every push but the full-target form.
 - The gate is an allow-list, after the security review of the first
   version found one-line bypasses of a deny-list (`gh pr -R x merge`,
   `git push` with an upstream on main, `$K`, brace expansion, `npx gh`, gh
