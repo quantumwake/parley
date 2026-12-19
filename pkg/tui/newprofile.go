@@ -140,6 +140,12 @@ func firstRun(env plugin.Env) bool {
 	return !hasKey(env.IdentityPath)
 }
 
+// HasProfile is true when env acts for a profile: a named one, or the layout
+// from before profiles with a key in it.
+func HasProfile(env plugin.Env) bool {
+	return env.Profile.Err == nil && (env.Profile.Named() || hasKey(env.IdentityPath))
+}
+
 func hasKey(path string) bool {
 	if path == "" {
 		return false

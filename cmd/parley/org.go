@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 
@@ -42,8 +43,39 @@ import (
 // prompt is where a choice among several organizations is asked; nil
 // when nobody is at a keyboard (the choice must then come from --org).
 type prompt struct {
-	in  *bufio.Reader
-	out io.Writer
+	in       *bufio.Reader
+	out      io.Writer
+	terminal bool // a person is there, who can press ctrl+c
+}
+
+var errInterrupted = errors.New("stopped")
+
+// line is one typed line. The process keeps ctrl+c from ending it (a command
+// finishes what it does), so a question must hear it, or it would stay.
+func (p *prompt) line() (string, error) {
+	if !p.terminal {
+		return p.in.ReadString('\n')
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	type answer struct {
+		s   string
+		err error
+	}
+
+	got := make(chan answer, 1)
+	go func() {
+		s, err := p.in.ReadString('\n')
+		got <- answer{s, err}
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(p.out)
+		return "", errInterrupted
+	case a := <-got:
+		return a.s, a.err
+	}
 }
 
 // promptFromTerminal is a prompt on the terminal, or nil when stdin is not one.
@@ -52,7 +84,7 @@ func promptFromTerminal() *prompt {
 		return nil
 	}
 
-	return &prompt{in: bufio.NewReader(os.Stdin), out: os.Stderr}
+	return &prompt{in: bufio.NewReader(os.Stdin), out: os.Stderr, terminal: true}
 }
 
 // settleOrg chooses the organization a fresh sign-in acts in and learns
@@ -243,7 +275,7 @@ func askOrg(p *prompt, orgs []plugin.Org) (string, error) {
 
 	for range 3 {
 		fmt.Fprintf(p.out, "Use which one (1-%d, or a slug)? ", len(orgs))
-		line, err := p.in.ReadString('\n')
+		line, err := p.line()
 		line = strings.TrimSpace(line)
 		if slug, ok := pickAnswer(line, slugs); ok {
 			return slug, nil

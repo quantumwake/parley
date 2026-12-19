@@ -17,7 +17,8 @@ const enrollURL = "https://directory.example.com/enroll#en_secret"
 
 // call is one command the TUI ran.
 type call struct {
-	line     string
+	line     string   // the command, without the profile every one is given
+	args     []string // the same, whole
 	env      []string
 	terminal bool
 }
@@ -26,8 +27,8 @@ type call struct {
 // words it starts with.
 func fakeRun(calls *[]call, failing map[string]string) Runner {
 	return func(id string, args, env []string, terminal bool) tea.Cmd {
-		line := strings.Join(args, " ")
-		*calls = append(*calls, call{line, env, terminal})
+		line := strings.TrimPrefix(strings.Join(args, " "), "--profile kind ")
+		*calls = append(*calls, call{line, args, env, terminal})
 		return func() tea.Msg {
 			if why, ok := failing[line]; ok {
 				return ranMsg{id: id, args: args, out: why, err: errors.New("exit status 4")}
@@ -256,12 +257,17 @@ func TestProfileKeys(t *testing.T) {
 		{[]string{"x"}, nil, "put sso aside?"},
 		{[]string{"x", "n"}, nil, "nothing changed"},
 		{[]string{"x", "y"}, []string{"profile remove sso --yes"}, "said by"},
+		{[]string{"k", "x", "y"}, nil, "kind is the one open here"},
 	} {
 		var calls []call
 		env := identitiesWorld(t)
 		m := model{env: env, view: viewIdentities, ids: identityRows(env, env), setup: fakeSetup(), width: 110, height: 40, run: fakeRun(&calls, nil)}
 		m.cursor, _ = rowNamed(t, m.ids, "sso", "")
 		m = press(t, m, c.keys...)
+		if c.calls != nil && c.keys[0] == "x" && calls[0].args[1] != "kind" {
+			t.Errorf("remove does not name the profile that is open: %q", calls[0].args)
+		}
+
 		if got := lines(calls); !slices.Equal(got, c.calls) || !strings.Contains(visible(m.View()), c.says) {
 			t.Errorf("%v ran %q, want %q and %q:\n%s", c.keys, got, c.calls, c.says, visible(m.View()))
 		}
@@ -279,7 +285,7 @@ func TestSignInToAKeyProfile(t *testing.T) {
 	}
 
 	m = press(t, m, "enter")
-	if got := lines(calls); !slices.Equal(got, []string{"--profile kind enroll", "--profile kind whoami"}) {
+	if got := lines(calls); !slices.Equal(got, []string{"enroll", "whoami"}) {
 		t.Fatalf("ran %q", got)
 	}
 }
@@ -294,6 +300,30 @@ func TestReloadKeepsTheProfile(t *testing.T) {
 	}}}
 	if got := m.reloaded().env.Profile.Label(); got != "kind" {
 		t.Fatalf("the TUI moved to %s", got)
+	}
+
+	// With no profile yet, the first one chosen is the one it takes.
+	m.env.Profile = plugin.Profile{Name: profile.Legacy}
+	m.env.IdentityPath = ""
+	if got := m.reloaded().env.Profile.Label(); got != "sso" {
+		t.Fatalf("a TUI with no profile stayed with %s", got)
+	}
+}
+
+// What the questions refuse: an enrollment URL that the check refuses, and
+// on a first run the d key, which the review does not offer.
+func TestTheQuestionsCheckAndOfferOnlyWhatTheySay(t *testing.T) {
+	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40}.newProfile(false)
+	if m = press(t, m, "1", "2", "https://x.example.com/other", "enter"); m.wiz.step != stepURL || !strings.Contains(visible(m.View()), "not an enrollment URL") {
+		t.Fatalf("a refused URL:\n%s", visible(m.View()))
+	}
+
+	for _, first := range []bool{true, false} {
+		w := wizard{first: first, setDefault: first, step: stepReview, name: "n", signIn: signLater}
+		m.wiz = &w
+		if m = press(t, m, "d"); !m.wiz.setDefault {
+			t.Errorf("first run %v: d left the default %v", first, m.wiz.setDefault)
+		}
 	}
 }
 

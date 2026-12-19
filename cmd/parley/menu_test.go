@@ -22,6 +22,7 @@ func TestTheCatalogueAndTheHelpAgree(t *testing.T) {
 	}
 
 	people, _, _ := strings.Cut(usageText(), "\nINTERNAL")
+	_, people, _ = strings.Cut(people, "\nPROFILES") // "parley help" is not in its own list
 	for _, m := range regexp.MustCompile(`(?m)^  parley ([a-z][a-z-]*)( [a-z][a-z-]*)?`).FindAllStringSubmatch(people, -1) {
 		if _, _, ok := catalog.Find(strings.Fields(m[1] + m[2])); !ok {
 			t.Errorf("the catalogue has no `parley %s%s`", m[1], m[2])
@@ -83,5 +84,13 @@ func TestAnUnknownCommandNamesTheNearest(t *testing.T) {
 	unknownCommand(&b, "prof")
 	if got := b.String(); !strings.Contains(got, `no command "chanels"`) || !strings.Contains(got, "parley profile list") {
 		t.Fatal(got)
+	}
+}
+
+// `parley <command> <sub> --help` is the help of that subcommand.
+func TestHelpOfASubcommand(t *testing.T) {
+	got, ok := commandHelp([]string{"profile", "remove", "--help"})
+	if !ok || !strings.Contains(got, "parley profile remove") || strings.Contains(got, "parley profile list") {
+		t.Fatalf("%v\n%s", ok, got)
 	}
 }

@@ -10,6 +10,7 @@ package tui
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -152,17 +153,20 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 
 	words = afterParley(words)
 	c, rest, ok := catalog.Find(words)
-	// The cursor moved to another command, or the words name none: take the
-	// one under the cursor.
-	if len(shown) > 0 && (!ok || (len(rest) == 0 && p.cursor > 0)) {
+	// Only a command that is on the line runs. Enter on a suggestion puts it
+	// there, and the next enter runs it.
+	if len(shown) > 0 && (!ok || p.cursor > 0) {
 		p = p.fill(shown)
-		words, _ = splitLine(p.input.Value())
-		c, rest, ok = catalog.Find(words)
+		p.note = "enter again runs it"
+		m.pal = &p
+		return m, nil
 	}
 
 	switch {
 	case !ok:
 		p.note = "there is no such command"
+	case c.Name == "enroll":
+		return m.enrollHere(p, rest)
 	case c.Outside:
 		p.note = "run this one in a terminal: parley " + c.Name
 	case given(rest) < c.Needs():
@@ -171,6 +175,25 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 		p.asking = words
 	default:
 		return m.start(p, words)
+	}
+
+	m.pal = &p
+	return m, nil
+}
+
+// enrollHere asks for the enrollment URL where it does not show. A URL on
+// the search line is on the screen, and would be an argument of the command.
+func (m model) enrollHere(p palette, rest []string) (tea.Model, tea.Cmd) {
+	switch {
+	case slices.ContainsFunc(rest, func(w string) bool { return strings.HasPrefix(w, "-") }):
+		p.note = "with flags, run this one in a terminal: parley enroll"
+	case !HasProfile(m.env) && !m.env.Profile.Named():
+		p.note = "make a profile first: n on the PROFILES screen"
+	case plugin.UsesOIDC(m.env):
+		p.note = "this profile signs in with a login, not with a key: run login"
+	default:
+		m.pal = nil
+		return m.signInTo(hereRows(m.env, m.env)[0])
 	}
 
 	m.pal = &p
@@ -223,22 +246,24 @@ var flagWord = regexp.MustCompile(`--[a-z][a-z-]*`)
 // suggest is what fits the typed line: commands, then the names and flags
 // that can follow the command.
 func (m model) suggest(line string) []suggestion {
-	words := afterParley(strings.Fields(line))
+	all, start, _ := cutLine(line)
+	words := afterParley(all)
+	between := start == len(line) // the line ends after a space
 	c, rest, ok := catalog.Find(words)
-	if !ok || (len(rest) == 0 && !strings.HasSuffix(line, " ")) {
+	if !ok || (len(rest) == 0 && !between) {
 		return m.suggestCommands(strings.Join(words, " "))
 	}
 
-	word := ""
-	if len(rest) > 0 && !strings.HasSuffix(line, " ") {
+	// What stands before the word being typed stays as it was typed.
+	word, base := "", line[:start]
+	if !between {
 		word, rest = rest[len(rest)-1], rest[:len(rest)-1]
 	}
 
-	base := strings.Join(append([]string{c.Name}, rest...), " ")
 	var out []suggestion
 	add := func(v, note string) {
 		if strings.HasPrefix(strings.ToLower(v), strings.ToLower(word)) && v != word {
-			out = append(out, suggestion{fill: base + " " + quoted(v), note: note})
+			out = append(out, suggestion{fill: base + quoted(v), note: note})
 		}
 	}
 
@@ -251,7 +276,7 @@ func (m model) suggest(line string) []suggestion {
 	if m.help1 != nil {
 		seen := map[string]bool{}
 		for _, f := range flagWord.FindAllString(m.help1(c.Name), -1) {
-			if !seen[f] && !strings.Contains(" "+base+" ", " "+f+" ") {
+			if !seen[f] && !slices.Contains(rest, f) {
 				seen[f] = true
 				add(f, "")
 			}
@@ -282,6 +307,10 @@ func (m model) names(args string) [][2]string {
 	switch {
 	case strings.Contains(args, "channel"):
 		for _, r := range m.rows {
+			if strings.HasPrefix(r.Name, "-") {
+				continue // a command would read it as a flag
+			}
+
 			out = append(out, [2]string{r.Name, r.Description})
 		}
 	case strings.Contains(args, "profile"):
@@ -305,14 +334,6 @@ func (m model) names(args string) [][2]string {
 	}
 
 	return out
-}
-
-func quoted(s string) string {
-	if strings.ContainsAny(s, " \t") {
-		return `"` + s + `"`
-	}
-
-	return s
 }
 
 // paletteView draws the search, or the answer of the last command.
@@ -372,7 +393,8 @@ func (m model) commandDetail(shown []suggestion, cursor, width int) []string {
 		return nil
 	}
 
-	c, _, ok := catalog.Find(strings.Fields(shown[cursor].fill))
+	words, _ := splitLine(shown[cursor].fill)
+	c, _, ok := catalog.Find(afterParley(words))
 	if !ok {
 		return nil
 	}

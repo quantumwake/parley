@@ -17,13 +17,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	xansi "github.com/charmbracelet/x/ansi"
-
-	"github.com/quantumwake/parley/pkg/profile"
 )
 
 // runLimit is how long a command may take, and outputCap how much of its
@@ -57,6 +57,10 @@ func (m model) runner() Runner {
 	}
 
 	return func(id string, args, env []string, terminal bool) tea.Cmd {
+		if self == "" {
+			return func() tea.Msg { return ranMsg{id: id, args: args, err: errors.New("cannot find this parley to run")} }
+		}
+
 		if terminal {
 			return runInTerminal(self, id, args, env)
 		}
@@ -65,10 +69,12 @@ func (m model) runner() Runner {
 	}
 }
 
-// asProfile puts --profile before args when a flag chose this TUI's profile:
-// a child does not see the flag, so it would act as another one.
+// asProfile names this TUI's profile on every command. The machine's default
+// and the project's pin can change while the TUI is open, and a child that
+// chose for itself would then act as another profile than the screens show.
+// With no profile yet there is nothing to name.
 func (m model) asProfile(args []string) []string {
-	if m.env.Profile.Source != profile.SourceFlag {
+	if !HasProfile(m.env) {
 		return args
 	}
 
@@ -83,6 +89,7 @@ func runCaptured(self, id string, args, env []string) tea.Cmd {
 		cmd.Env = append(os.Environ(), env...)
 		var out capped
 		cmd.Stdout, cmd.Stderr = &out, &out
+		cmd.WaitDelay = 2 * time.Second // a process it left behind may hold the output open
 		err := cmd.Run()
 		if ctx.Err() != nil {
 			err = fmt.Errorf("stopped after %s", runLimit)
@@ -119,62 +126,146 @@ func clean(s string) string {
 func runInTerminal(self, id string, args, env []string) tea.Cmd {
 	cmd := exec.Command(self, args...)
 	cmd.Env = append(os.Environ(), env...)
-	return tea.Exec(&held{Cmd: cmd}, func(err error) tea.Msg { return ranMsg{id: id, args: args, err: err} })
+	return tea.Exec(&held{Cmd: cmd, hold: true}, func(err error) tea.Msg { return ranMsg{id: id, args: args, err: err} })
 }
 
-// held is a command that keeps its last words on the terminal until the
-// person presses enter.
-type held struct{ *exec.Cmd }
+// errTold is a command ended because this process was told to end.
+var errTold = errors.New("parley was told to stop")
 
-func (h *held) SetStdin(r io.Reader)  { h.Stdin = r }
+// held is a command that has the terminal. With hold, its last words stay
+// until the person presses enter.
+//
+// The TUI's own signal handling is off while a command has the terminal, so
+// a request to end this process is taken here: the command ends, and the TUI
+// quits after it (errTold).
+type held struct {
+	*exec.Cmd
+	hold bool
+	in   io.Reader      // where enter is read
+	term chan os.Signal // tests send on it
+}
+
+func (h *held) SetStdin(r io.Reader)  { h.Stdin, h.in = r, r }
 func (h *held) SetStdout(w io.Writer) { h.Stdout = w }
 func (h *held) SetStderr(w io.Writer) { h.Stderr = w }
 
 func (h *held) Run() error {
-	err := h.Cmd.Run()
+	if h.term == nil {
+		h.term = make(chan os.Signal, 1)
+		signal.Notify(h.term, syscall.SIGTERM)
+		defer signal.Stop(h.term)
+	}
+
+	if err := h.Start(); err != nil {
+		return err
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- h.Wait() }()
+	var err error
+	select {
+	case <-h.term:
+		_ = h.Process.Kill()
+		<-done
+		return errTold
+	case err = <-done:
+	}
+
+	if !h.hold {
+		return err
+	}
+
 	fmt.Fprint(h.Stdout, "\nPress enter to go back to parley. ")
+	read := make(chan struct{})
+	go func() { defer close(read); untilEnter(h.in) }()
+	select {
+	case <-h.term:
+		return errTold
+	case <-read:
+		return err
+	}
+}
+
+func untilEnter(r io.Reader) {
 	one := make([]byte, 1)
 	for {
-		n, rerr := h.Stdin.Read(one)
-		if rerr != nil || (n == 1 && (one[0] == '\n' || one[0] == '\r')) {
-			return err
+		n, err := r.Read(one)
+		if err != nil || (n == 1 && (one[0] == '\n' || one[0] == '\r')) {
+			return
 		}
 	}
 }
 
-// splitLine reads a typed line into words. Quotes keep words together; there
+// splitLine reads a typed line into words. Quotes keep words together, and
+// in double quotes a backslash keeps a quote or a backslash as it is. There
 // is no shell, so nothing else is special.
 func splitLine(line string) ([]string, error) {
-	var out []string
+	words, _, err := cutLine(line)
+	if err != nil {
+		return nil, err
+	}
+
+	return words, nil
+}
+
+// cutLine is splitLine, and where the last word starts: the length of line
+// when it ends between words. An open quote ends with the line, and is an
+// error beside the words.
+func cutLine(line string) (words []string, last int, err error) {
 	var word strings.Builder
-	quote, inWord := rune(0), false
-	for _, r := range line {
+	quote, inWord, escaped := rune(0), false, false
+	last = len(line)
+	for i, r := range line {
+		if !inWord && r != ' ' {
+			inWord, last = true, i
+		}
+
 		switch {
+		case escaped:
+			if r != '"' && r != '\\' {
+				word.WriteRune('\\')
+			}
+
+			word.WriteRune(r)
+			escaped = false
+		case quote == '"' && r == '\\':
+			escaped = true
 		case quote != 0 && r == quote:
 			quote = 0
 		case quote != 0:
 			word.WriteRune(r)
 		case r == '\'' || r == '"':
-			quote, inWord = r, true
+			quote = r
 		case r == ' ':
 			if inWord {
-				out = append(out, word.String())
+				words = append(words, word.String())
 				word.Reset()
-				inWord = false
 			}
+
+			inWord, last = false, len(line)
 		default:
 			word.WriteRune(r)
-			inWord = true
 		}
 	}
 
-	if quote != 0 {
-		return nil, errors.New("a quote is not closed")
-	}
-
 	if inWord {
-		out = append(out, word.String())
+		words = append(words, word.String())
 	}
 
-	return out, nil
+	if quote != 0 {
+		err = errors.New("a quote is not closed")
+	}
+
+	return words, last, err
+}
+
+// quoted is s as one word for splitLine: what it reads back is s, whatever
+// is in it. A channel's name comes from another person, so a name must never
+// become a second word or a flag.
+func quoted(s string) string {
+	if s != "" && !strings.ContainsAny(s, ` '"\`) {
+		return s
+	}
+
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }

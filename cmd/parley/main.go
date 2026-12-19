@@ -62,7 +62,13 @@ func main() {
 	}
 
 	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
-		cmdHelp(os.Args[min(2, len(os.Args)):], os.Stderr)
+		// Help that was asked for by name is the answer, so it goes to stdout.
+		asked, out := os.Args[min(2, len(os.Args)):], os.Stderr
+		if len(asked) > 0 {
+			out = os.Stdout
+		}
+
+		cmdHelp(asked, out)
 		os.Exit(0)
 	}
 
@@ -216,6 +222,10 @@ Once this machine is signed in to a statefs organization, sessions are
 recorded as conversations that identity can access: org channels, teams,
 what it owns and shares, and private agent records.
 
+HELP
+  parley help <command>         one command, for example: parley help profile create
+  parley help --all             this text
+
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use
   parley profile show [name]    a profile's settings and where its files are
@@ -278,7 +288,7 @@ SETUP
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
-                                  with no URL it takes PARLEY_ENROLL_URL, which other processes cannot list
+                                  with no URL it takes PARLEY_ENROLL_URL, so it is not in the process list
                                   --passphrase-file F  for a protected link ("-" = stdin); without it a
                                   terminal prompts (hidden) and a piped stdin is read. Never on argv
                                   (own: title, describe, share and delete what this identity creates)
@@ -532,7 +542,8 @@ func enrollFlagName(a string) (string, bool) {
 }
 
 // enrollURLEnv can hold the enrollment URL in place of the argument. The URL
-// is a secret, and every process on the machine can read an argument.
+// is a secret, and every user of the machine can read an argument. The
+// environment is for this user's own processes only.
 const enrollURLEnv = "PARLEY_ENROLL_URL"
 
 // enrollArgs is the URL given, else the one in the environment.
@@ -1342,7 +1353,21 @@ func stderrReindex() plugin.ReindexReporter {
 }
 
 func cmdTUI() error {
-	return tui.Run(actingEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup())
+	return tui.Run(tuiEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup())
+}
+
+// tuiEnv is actingEnv, and from then on this process stays with the profile
+// it found, as if --profile named it. The TUI can change the machine's
+// default and a project's pin; without this, what it does next (a sign-out,
+// a post) would act as the new profile while the screens show the old one.
+// With no profile yet, the first one chosen is the one it stays with.
+func tuiEnv() plugin.Env {
+	env := actingEnv()
+	if tui.HasProfile(env) {
+		plugin.SetProfileFlag(env.Profile.Label())
+	}
+
+	return env
 }
 
 // errConsoleGone answers `parley console`, which served a local browser

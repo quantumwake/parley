@@ -183,15 +183,16 @@ func (m model) cancelSignIn() model {
 }
 
 // reloaded is the model acting as the profile's env read again. It never
-// moves to another profile: this process has the network fence of the one it
-// started with. Another profile opens in a process of its own (openProfile).
+// moves from one profile to another: this process has the network fence of
+// the one it started with. Another profile opens in a process of its own
+// (openProfile). A TUI with no profile yet takes the first one chosen.
 func (m model) reloaded() model {
 	if m.acct.Reload == nil {
 		return m
 	}
 
 	env := m.acct.Reload()
-	if env.Profile.Label() != m.env.Profile.Label() {
+	if HasProfile(m.env) && env.Profile.Label() != m.env.Profile.Label() {
 		return m
 	}
 

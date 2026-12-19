@@ -37,7 +37,8 @@ its GitHub release.
 - `parley profile remove <name>` puts a profile aside. Its files move to
   `~/.parley/removed`; nothing is deleted.
 - `parley enroll` also reads the URL from `PARLEY_ENROLL_URL`, so it does not
-  have to be an argument that other programs on the machine can see.
+  have to be an argument, which every user of the machine can see.
+- Ctrl+C now ends a question at once.
 
 ### Where parley is on
 

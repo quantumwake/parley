@@ -23,7 +23,7 @@ type Command struct {
 	Group string
 
 	Terminal bool // it asks questions or opens a browser: it needs the terminal itself
-	Ask      bool // it takes something away: the TUI asks first
+	Ask      bool // it takes something away, or changes this whole machine: the TUI asks first
 	Advanced bool // left out of the short menu
 	Outside  bool // it has no use inside the TUI
 }
@@ -53,7 +53,7 @@ var Commands = []Command{
 	{Name: "profile list", Group: GroupProfiles, Short: "the profiles on this machine"},
 	{Name: "profile show", Args: "[profile]", Group: GroupProfiles, Short: "one profile's settings and files"},
 	{Name: "profile create", Args: "<name>", Group: GroupProfiles, Short: "make a profile: which statefs, and how to sign in"},
-	{Name: "profile use", Args: "<profile>", Group: GroupProfiles, Short: "choose the profile parley uses"},
+	{Name: "profile use", Args: "<profile>", Group: GroupProfiles, Short: "choose the profile parley uses", Ask: true},
 	{Name: "profile remove", Args: "<profile>", Group: GroupProfiles, Short: "put a profile aside", Ask: true, Terminal: true, Advanced: true},
 	{Name: "login", Group: GroupProfiles, Short: "sign in as a person, in a browser", Terminal: true},
 	{Name: "logout", Group: GroupProfiles, Short: "sign out", Ask: true},
@@ -64,7 +64,7 @@ var Commands = []Command{
 	{Name: "org join", Args: "<link>", Group: GroupProfiles, Short: "join an organization, with an invitation", Advanced: true},
 	{Name: "org invite", Group: GroupProfiles, Short: "invite a person to your organization", Advanced: true},
 	{Name: "identity list", Group: GroupProfiles, Short: "the keys in this profile", Advanced: true},
-	{Name: "identity use", Args: "<identity>", Group: GroupProfiles, Short: "act as another key", Advanced: true},
+	{Name: "identity use", Args: "<identity>", Group: GroupProfiles, Short: "act as another key", Ask: true, Advanced: true},
 	{Name: "identity remove", Args: "<identity>", Group: GroupProfiles, Short: "delete a key file", Ask: true, Terminal: true, Advanced: true},
 	{Name: "auth status", Group: GroupProfiles, Short: "how this profile signs in, and until when", Advanced: true},
 	{Name: "auth id-token", Group: GroupProfiles, Short: "print a token for the statefs client", Outside: true, Advanced: true},
@@ -94,21 +94,21 @@ var Commands = []Command{
 	{Name: "classify", Group: GroupSessions, Short: "file your conversations under the console's groups", Ask: true, Advanced: true},
 
 	{Name: "scope", Group: GroupScope, Short: "is parley on here, and why"},
-	{Name: "scope on", Group: GroupScope, Short: "turn parley on: for the machine, a project or a session"},
-	{Name: "scope off", Group: GroupScope, Short: "turn parley off: for the machine, a project or a session"},
-	{Name: "scope clear", Group: GroupScope, Short: "remove a project's or a session's rule", Advanced: true},
+	{Name: "scope on", Group: GroupScope, Short: "turn parley on: for the machine, a project or a session", Ask: true},
+	{Name: "scope off", Group: GroupScope, Short: "turn parley off: for the machine, a project or a session", Ask: true},
+	{Name: "scope clear", Group: GroupScope, Short: "remove a project's or a session's rule", Ask: true, Advanced: true},
 
 	{Name: "features", Group: GroupMachine, Short: "the optional features, and which are on"},
-	{Name: "enable", Args: "[feature]", Group: GroupMachine, Short: "turn a feature on"},
-	{Name: "disable", Args: "[feature]", Group: GroupMachine, Short: "turn a feature off"},
-	{Name: "setup auto", Group: GroupMachine, Short: "add parley to each agent CLI on this machine"},
+	{Name: "enable", Args: "[feature]", Group: GroupMachine, Short: "turn a feature on", Ask: true},
+	{Name: "disable", Args: "[feature]", Group: GroupMachine, Short: "turn a feature off", Ask: true},
+	{Name: "setup auto", Group: GroupMachine, Short: "add parley to each agent CLI on this machine", Ask: true},
 	{Name: "version", Group: GroupMachine, Short: "this version; --check looks for a newer one"},
 	{Name: "config", Group: GroupMachine, Short: "the directory and the delivery gates", Advanced: true},
-	{Name: "install-path", Group: GroupMachine, Short: "put parley on your PATH", Advanced: true},
+	{Name: "install-path", Group: GroupMachine, Short: "put parley on your PATH", Ask: true, Advanced: true},
 	{Name: "statusline", Group: GroupMachine, Short: "one line for an agent CLI's status bar", Outside: true, Advanced: true},
 	{Name: "gateway", Args: "[confirm]", Group: GroupMachine, Short: "the Slack gateway parley trusts", Terminal: true, Advanced: true},
 	{Name: "approve check", Args: "<question>", Group: GroupMachine, Short: "is an approval from Slack true", Advanced: true},
-	{Name: "delegate allow", Group: GroupMachine, Short: "let one agent session write as a person", Ask: true, Terminal: true, Advanced: true},
+	{Name: "delegate allow", Group: GroupMachine, Short: "let one agent session write as a person", Outside: true, Advanced: true},
 	{Name: "delegate list", Group: GroupMachine, Short: "which sessions may do that", Advanced: true},
 	{Name: "delegate revoke", Args: "[id]", Group: GroupMachine, Short: "take that back", Advanced: true},
 	{Name: "uninstall", Group: GroupMachine, Short: "what removing parley would delete", Ask: true, Advanced: true},

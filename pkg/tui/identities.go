@@ -242,6 +242,11 @@ func (m model) profileKey(key string) (tea.Model, tea.Cmd, bool) {
 		next, cmd := m.signInTo(r)
 		return next, cmd, true
 	case "x":
+		if r.Here {
+			m.flash = r.Profile + " is the one open here; open another profile first"
+			return m, nil, true
+		}
+
 		m.aside = r.Profile
 		return m, nil, true
 	}
@@ -277,6 +282,11 @@ func (m model) profileRan(msg ranMsg) (tea.Model, tea.Cmd) {
 		}
 
 		return m, nil
+	}
+
+	if !HasProfile(m.env) {
+		m = m.reloaded() // the one just chosen
+		m.ids = identityRows(m.env, m.channelEnv())
 	}
 
 	m.flash = firstLine(msg.out)
@@ -362,7 +372,7 @@ func (m model) openProfile(name string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	return m, tea.ExecProcess(profileTUI(self, name), func(err error) tea.Msg { return profileExitMsg{name: name, err: err} })
+	return m, tea.Exec(&held{Cmd: profileTUI(self, name)}, func(err error) tea.Msg { return profileExitMsg{name: name, err: err} })
 }
 
 // channelEnv is the env the CHANNELS and stream screens read as: the

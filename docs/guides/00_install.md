@@ -90,9 +90,9 @@ Open `parley tui` and press `4` for your profiles.
 | `p` | Use it in this project. |
 | `x` | Put it aside. Its files are kept in `~/.parley/removed`. |
 
-Two keys work on every screen:
+Two more keys, wherever you are not typing text:
 
-- `:` searches all of parley's commands. Type what you want to do, press Tab to complete, and press Enter to run it.
+- `:` searches all of parley's commands. Type what you want to do, press Tab or Enter to complete it, and press Enter to run it.
 - `Ctrl+G` turns on **Galactic mode**, which shows every command and every detail. Press it again to go back.
 
 ## If something is wrong

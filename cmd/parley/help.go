@@ -28,7 +28,7 @@ func commandHelp(args []string) (string, bool) {
 		return "", false
 	}
 
-	return helpLines(cmd), true
+	return helpFor(append([]string{cmd}, rest...)), true
 }
 
 func isHelpFlag(a string) bool {

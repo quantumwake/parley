@@ -21,6 +21,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -147,6 +148,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 	case ranMsg:
+		if errors.Is(msg.err, errTold) {
+			return m, tea.Quit
+		}
+
 		switch msg.id {
 		case paletteID:
 			return m.paletteRan(msg)
@@ -156,7 +161,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m.profileRan(msg)
 	case profileExitMsg:
-		if m.leaving && msg.err == nil {
+		if errors.Is(msg.err, errTold) || (m.leaving && msg.err == nil) {
 			return m, tea.Quit
 		}
 
@@ -535,7 +540,7 @@ func (m model) statusBar(width int) string {
 	}
 
 	if m.aside != "" {
-		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + amber.Render(" put "+m.aside+" aside? Its files are kept. y does it, any other key does not")
+		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + amber.Render(" put "+m.aside+" aside? Its files are kept; projects pinned to it need another one. y does it, any other key does not")
 	}
 
 	if m.reindex != "" {
@@ -582,7 +587,7 @@ func (m model) opening() model {
 	switch {
 	case firstRun(m.env):
 		return m.newProfile(true)
-	case m.env.Profile.Err != nil, !m.env.Profile.Named() && !hasKey(m.env.IdentityPath):
+	case !HasProfile(m.env):
 		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
 		m.flash = "no profile is chosen here: enter opens one, u uses it for this machine"
 	case plugin.UsesOIDC(m.env) && plugin.Username(m.env) == "":

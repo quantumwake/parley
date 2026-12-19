@@ -55,6 +55,7 @@ func profileRemove(args []string, p *prompt, out io.Writer) error {
 
 	fmt.Fprintf(out, "profile %s is put aside: %s\n", name, to)
 	fmt.Fprintln(out, strings.TrimSpace(`
+A project or a session that was set to use it now refuses to act, until you choose another profile there.
 Its keys and its sign-in are still in that folder. Delete the folder when you are sure.
 To end its access as well, remove its credential in the statefs console.`))
 	return nil

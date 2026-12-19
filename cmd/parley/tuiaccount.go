@@ -38,7 +38,7 @@ func tuiAccount(profileEnv func() plugin.Env) tui.Account {
 
 			return orgUse(ctx, env, []string{slug}, out)
 		},
-		Reload: actingEnv,
+		Reload: tuiEnv,
 	}
 }
 
