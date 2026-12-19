@@ -11,8 +11,8 @@ import (
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-// errNoSession is a session id that cannot name a rule file.
-var errNoSession = errors.New("no usable session id")
+// ErrNoSession is a session id that cannot name a rule file.
+var ErrNoSession = errors.New("no usable session id")
 
 // SessionPath is ~/.parley/sessions/<session>/scope, or "" for a session id
 // that could not be a directory name.
@@ -38,7 +38,7 @@ func For(session, dir string) Answer {
 func SetSession(session string, on bool) (path string, changed bool, err error) {
 	path = SessionPath(session)
 	if path == "" {
-		return "", false, errNoSession
+		return "", false, ErrNoSession
 	}
 
 	return setRule(path, on, 0o600)
@@ -49,7 +49,7 @@ func SetSession(session string, on bool) (path string, changed bool, err error) 
 func ClearSession(session string) (string, error) {
 	path := SessionPath(session)
 	if path == "" {
-		return "", errNoSession
+		return "", ErrNoSession
 	}
 
 	err := os.Remove(path)

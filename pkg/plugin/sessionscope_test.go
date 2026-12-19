@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -99,5 +101,27 @@ func TestASessionRuleNeedsASession(t *testing.T) {
 
 	if _, _, err := scope.SetSession("../x", true); err == nil {
 		t.Fatal("an id that is a path was taken")
+	}
+}
+
+// An id that cannot name a rule file is refused before anything is written.
+func TestASessionRuleWithABadIDLeavesNoFile(t *testing.T) {
+	realScope(t)
+	for _, id := range []string{"a/b", "..", "../x"} {
+		env := Env{DataDir: t.TempDir(), Session: id}
+		for _, on := range []bool{true, false} {
+			if _, err := SetSessionScope(env, t.TempDir(), on, time.Now()); !errors.Is(err, scope.ErrNoSession) {
+				t.Errorf("%q, on %v: err = %v", id, on, err)
+			}
+		}
+
+		if _, err := ClearSessionScope(env, t.TempDir(), time.Now()); !errors.Is(err, scope.ErrNoSession) {
+			t.Errorf("%q, clear: err = %v", id, err)
+		}
+
+		left, err := os.ReadDir(env.DataDir)
+		if err != nil || len(left) != 0 {
+			t.Errorf("%q left %v, err %v", id, left, err)
+		}
 	}
 }

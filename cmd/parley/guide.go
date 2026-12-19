@@ -52,6 +52,12 @@ const (
 	onSessions   onFor = "sessions"
 )
 
+// statefs.ai cannot be chosen yet, from the list or by its URL.
+const (
+	statefsAI = "statefs.ai"
+	notYet    = "not available yet"
+)
+
 // setupPlan is what the person answered.
 type setupPlan struct {
 	Keep      string // the profile to keep using; "" makes one
@@ -177,7 +183,7 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	i, err := p.choose("Which statefs does parley use?", []choice{
 		{Label: "statefs.io"},
 		{Label: "My organization's own statefs"},
-		{Label: "statefs.ai", Closed: "not available yet"},
+		{Label: statefsAI, Closed: notYet},
 	})
 	if err != nil {
 		return err
@@ -208,11 +214,17 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	return err
 }
 
-// checkDirectory accepts an http or https URL with a host.
+// checkDirectory accepts an http or https URL with a host. A host of
+// statefs.ai is refused, as it is in the list.
 func checkDirectory(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return errors.New("that is not a URL such as https://directory.example.com")
+	}
+
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == statefsAI || strings.HasSuffix(host, "."+statefsAI) {
+		return errors.New(statefsAI + " is " + notYet + ".")
 	}
 
 	return nil

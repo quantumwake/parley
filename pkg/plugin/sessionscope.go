@@ -21,7 +21,7 @@ import (
 // SetSessionScope turns parley on or off for env's session from now on. cwd
 // is the directory whose rule applied until now.
 func SetSessionScope(env Env, cwd string, on bool, now time.Time) (changed bool, err error) {
-	if err := requireSession(env); err != nil {
+	if err := requireRuleSession(env); err != nil {
 		return false, err
 	}
 
@@ -38,7 +38,7 @@ func SetSessionScope(env Env, cwd string, on bool, now time.Time) (changed bool,
 // ClearSessionScope removes the session's rule, so its project or the
 // machine decides again. It answers false when there was none.
 func ClearSessionScope(env Env, cwd string, now time.Time) (removed bool, err error) {
-	if err := requireSession(env); err != nil {
+	if err := requireRuleSession(env); err != nil {
 		return false, err
 	}
 
@@ -53,6 +53,20 @@ func ClearSessionScope(env Env, cwd string, now time.Time) (removed bool, err er
 
 	_, err = scope.ClearSession(env.Session)
 	return err == nil, err
+}
+
+// requireRuleSession refuses a session that cannot have a rule, before
+// anything is written for it.
+func requireRuleSession(env Env) error {
+	if err := requireSession(env); err != nil {
+		return err
+	}
+
+	if scope.SessionPath(env.Session) == "" {
+		return scope.ErrNoSession
+	}
+
+	return nil
 }
 
 // recordFrom sets the session's recording switch for parley turning on or

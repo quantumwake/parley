@@ -114,6 +114,28 @@ func TestGuidedSetupWithoutAnAnswerChangesNothing(t *testing.T) {
 	}
 }
 
+// The URL of statefs.ai is refused with the words of the list. A host that
+// only looks like it is somebody else's.
+func TestCheckDirectoryRefusesStatefsAI(t *testing.T) {
+	for _, s := range []string{"https://statefs.ai", "https://app.statefs.ai/", "http://directory.STATEFS.ai:8443/x", "https://statefs.ai."} {
+		if err := checkDirectory(s); err == nil || err.Error() != "statefs.ai is not available yet." {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+
+	for _, s := range []string{defaultDirectory, "https://notstatefs.ai", "https://statefs.ai.example.com"} {
+		if err := checkDirectory(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+
+	do, did := guideWorld(t)
+	_, asked, err := runGuide(t, do, "2\n"+strings.Repeat("https://app.statefs.ai\n", 3))
+	if !errors.Is(err, errNoAnswer) || len(*did) != 0 || !strings.Contains(asked, "statefs.ai is not available yet.") {
+		t.Fatalf("err = %v, did %v, asked:\n%s", err, *did, asked)
+	}
+}
+
 func TestGuidedSetupNeedsATerminal(t *testing.T) {
 	do, did := guideWorld(t)
 	err := guidedSetup(context.Background(), nil, do, &bytes.Buffer{})
