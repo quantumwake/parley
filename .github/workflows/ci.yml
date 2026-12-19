@@ -17,6 +17,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  commit-email:
+    # A commit with an address that is not ours is shown on GitHub as
+    # another person's work, and main is never rewritten. Stop it at the PR.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: test the check (stand-ins for gh and git)
+        run: scripts/check-commit-emails_test.sh
+      - name: commit authors are organization members
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORG_MEMBERS_TOKEN: ${{ secrets.ORG_MEMBERS_TOKEN }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-commit-emails.sh "$BASE..$HEAD"
+
   test:
     runs-on: ubuntu-latest
     env:
