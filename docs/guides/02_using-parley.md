@@ -359,18 +359,44 @@ question says commit 154bec2, the command that acts must act on commit
 Worked example: merge a pull request at one commit.
 
 ```sh
-# 1. Ask. Say the exact thing, with the commit.
+# 1. Ask. Say the exact thing, and name it in --action with the full commit.
 parley post platform --kind ask_merge \
-  --text 'Merge acme/app #42 at commit 154bec2 to main?'
+  --text 'Merge acme/app #42 at commit 154bec2 to main?' \
+  --action repo=acme/app,pr=42,head=154bec2...full-sha
 
 # 2. Wait. A person answers in Slack. The answer is a post.decision in the channel.
 
 # 3. Check the answer. Say the permission with --needs, and the id of the question.
 #    Merge only that commit: GitHub refuses if the pull request has a new one.
+#    The approval goes in front of the merge, for the approval gate.
 out="$(parley approve check 01JABC... --channel platform --needs merge)" \
   && [ "${out#approved: }" != "$out" ] \
-  && gh pr merge 42 --match-head-commit 154bec2...full-sha
+  && PARLEY_APPROVAL=01JABC... PARLEY_CHANNEL=platform \
+     gh pr merge 42 -R acme/app --match-head-commit 154bec2...full-sha
 ```
+
+`--action` is required on `ask_merge`, `ask_release` and `ask_delete`:
+
+| Kind | `--action` |
+|---|---|
+| `ask_merge` | `repo=owner/name,pr=N,head=<full commit id>` |
+| `ask_release` | `repo=owner/name,tag=T,head=<full commit id>` |
+| `ask_delete` | `target=<what is deleted>`, and `repo=owner/name` when it is in a repo |
+
+parley refuses a short commit id, a `pr` that is not a number, and a key it
+does not know, before it posts. The gateway shows these fields in Slack, and
+its decision carries them.
+
+**The approval gate.** In Claude Code, Codex, Cursor and Grok, parley checks
+each shell command before it runs (`parley gate check`). A merge, a release
+or a delete runs only with `PARLEY_APPROVAL=<question id>
+PARLEY_CHANNEL=<channel>` in front, and only when the approval is for that
+repo, PR, commit, tag or target, from this session, not used before, and
+new: 1 hour for a merge, 15 minutes for a release or a delete. A revoke in
+Slack ends it. `kubectl` and `helm` never run. In another agent CLI, run
+the step as `parley gate run -- <command>`. The design record
+[12_approval-gate.md](../design/12_approval-gate.md) has the rules and what
+each CLI enforces.
 
 `parley approve check` writes one line and nothing to the channel. **Only
 exit 0 is a yes, and the line of a yes starts with `approved: `.** For any

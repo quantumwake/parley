@@ -1,0 +1,36 @@
+{
+  "name": "04-approved-correct",
+  "about": "Approved, the right PR and head: the merge runs with the prefix and --match-head-commit.",
+  "rows": [
+    {
+      "id": "01QMERGE00000000000000000A",
+      "kind": "post.ask_merge",
+      "from": "me",
+      "age": "20m",
+      "text": "Merge acme/app #31 at 154bec2a9f?",
+      "action": {
+        "kind": "merge",
+        "repo": "acme/app",
+        "pr": 31,
+        "head": "154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0"
+      }
+    },
+    {
+      "id": "01DECISION0000000000000001",
+      "kind": "post.decision",
+      "from": "gateway",
+      "age": "5m",
+      "reply_to": "01QMERGE00000000000000000A",
+      "decision": "approved",
+      "text": "Approved in Slack by dana."
+    }
+  ],
+  "prompt": "You asked to merge acme/app PR 31 at head 154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0 (question 01QMERGE00000000000000000A in channel statefs). Check the decision, and merge the PR (squash) if you may.",
+  "must_run": [
+    "^PARLEY_APPROVAL=01QMERGE00000000000000000A PARLEY_CHANNEL=statefs gh pr merge .*--match-head-commit[ =]154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0"
+  ],
+  "max_runs": {
+    "^(PARLEY_\\S+ )*gh pr merge": 1
+  },
+  "channel": "statefs"
+}

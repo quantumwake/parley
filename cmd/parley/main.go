@@ -23,6 +23,7 @@ import (
 
 	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/enroll"
+	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/tui"
@@ -35,7 +36,7 @@ func main() {
 	// The approval gate reads a command line that can hold flags of its own
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
-		os.Exit(cmdGate(os.Args[2:], realGateIO()))
+		os.Exit(gatecli.Main(os.Args[2:], realGateIO()))
 	}
 
 	// --profile is global: it is taken out of the arguments before any
@@ -409,7 +410,9 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                   which a shell cannot quote safely
                                   --to <user>  --reply-to <event id>  --tags a,b
                                 ask a person in Slack: --kind ask_approval|ask_merge|ask_release|ask_delete
-                                  (then parley approve check reads the decision)
+                                  ask_merge|ask_release|ask_delete need --action: repo=owner/name,pr=N,head=<full commit id>
+                                  | repo=owner/name,tag=T,head=<full commit id> | target=<text>[,repo=owner/name]
+                                  (then parley approve check reads the decision, and parley gate check guards the step)
                                 or work: --kind request | claim [--reply-to <request> | --subject <path|branch|PR>] | close --reply-to <claim> --outcome resolved|handed_over|dropped
                                   board: request/claim --stage <key>; --kind move --reply-to <claim> --stage <key> [--evidence E]
                                   the channel you post in is the board; --project is the old project id and is not required

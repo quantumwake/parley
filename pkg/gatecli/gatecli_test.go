@@ -1,4 +1,4 @@
-package main
+package gatecli
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ var gNow = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
 // gateTest is a gateIO with fake ports: an approved merge of acme/app #31.
 type gateTest struct {
-	io             gateIO
+	io             IO
 	stdout, stderr bytes.Buffer
 	ran            [][]string
 	ranEnv         []string
@@ -37,15 +37,15 @@ func newGateTest(stdin string) *gateTest {
 		DecidedAt: at.Format(gate.DecidedAtLayout), DecisionTSMs: at.UnixMilli()}
 	approvals := &gate.FakeApprovals{Rows: map[string]gate.Evidence{gQID: ev}}
 	marker := &gate.FakeMarker{}
-	g.io = gateIO{
-		stdin: strings.NewReader(stdin), stdout: &g.stdout, stderr: &g.stderr,
-		deps: func(session string) gate.Deps {
+	g.io = IO{
+		Stdin: strings.NewReader(stdin), Stdout: &g.stdout, Stderr: &g.stderr,
+		Deps: func(session string) gate.Deps {
 			g.sessions = append(g.sessions, session)
 			return gate.Deps{Approvals: approvals, Marker: marker, Repos: gate.FakeRepos{}}
 		},
-		now: func() time.Time { return gNow }, getwd: func() (string, error) { return "/work", nil },
-		session: func() string { return "s-1" },
-		run: func(argv, env []string) int {
+		Now: func() time.Time { return gNow }, Getwd: func() (string, error) { return "/work", nil },
+		Session: func() string { return "s-1" }, Derived: func() string { return "derived" },
+		Run: func(argv, env []string) int {
 			g.ran = append(g.ran, argv)
 			g.ranEnv = env
 			return 7
@@ -69,7 +69,7 @@ func TestGateCheckPrintsOneLine(t *testing.T) {
 		{[]string{"check", "--", "gh pr merge 31 -R acme/app --match-head-commit " + gHead}, 1, `PARLEY_APPROVAL=<question id>`},
 	} {
 		g := newGateTest("")
-		if exit := cmdGate(c.args, g.io); exit != c.exit || !strings.Contains(g.stdout.String(), c.out) || strings.Count(g.stdout.String(), "\n") != 1 {
+		if exit := Main(c.args, g.io); exit != c.exit || !strings.Contains(g.stdout.String(), c.out) || strings.Count(g.stdout.String(), "\n") != 1 {
 			t.Errorf("%q: exit %d, %q", c.args, exit, g.stdout.String())
 		}
 	}
@@ -78,7 +78,7 @@ func TestGateCheckPrintsOneLine(t *testing.T) {
 func TestGateUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"what"}, {"check"}, {"check", "--"}, {"check", "--bogus"}, {"check", "--hook", "vim"}, {"check", "--hook"}, {"run"}, {"run", "--"}} {
 		g := newGateTest("")
-		if exit := cmdGate(args, g.io); exit != gate.ExitError || g.stderr.Len() == 0 {
+		if exit := Main(args, g.io); exit != gate.ExitError || g.stderr.Len() == 0 {
 			t.Errorf("%q: exit %d %q", args, exit, g.stderr.String())
 		}
 	}
@@ -109,7 +109,7 @@ func TestGateHookReplies(t *testing.T) {
 		{"claude", `not json`, 2, "cannot read the hook input"},
 	} {
 		g := newGateTest(c.stdin)
-		exit := cmdGate([]string{"check", "--hook", c.host}, g.io)
+		exit := Main([]string{"check", "--hook", c.host}, g.io)
 		if exit != c.exit || !strings.Contains(g.stdout.String(), c.stdout) || (c.stdout == "" && g.stdout.Len() > 0) {
 			t.Errorf("%s %s: exit %d, stdout %q", c.host, c.stdin, exit, g.stdout.String())
 		}
@@ -124,16 +124,16 @@ func TestGateHookReplies(t *testing.T) {
 // else the hook's session_id, else the derived one.
 func TestGateHookSession(t *testing.T) {
 	g := newGateTest(hookJSON(gMerge))
-	g.io.session = func() string { return "" }
-	_ = cmdGate([]string{"check", "--hook=claude"}, g.io)
+	g.io.Session = func() string { return "" }
+	_ = Main([]string{"check", "--hook=claude"}, g.io)
 	if len(g.sessions) != 1 || g.sessions[0] != "hook-session" {
 		t.Errorf("sessions %q", g.sessions)
 	}
 
 	g = newGateTest(`{"tool_input":{"command":"git status"}}`)
-	g.io.session = func() string { return "" }
-	g.io.getwd = func() (string, error) { return "/elsewhere", nil }
-	_ = cmdGate([]string{"check", "--hook", "codex"}, g.io)
+	g.io.Session = func() string { return "" }
+	g.io.Getwd = func() (string, error) { return "/elsewhere", nil }
+	_ = Main([]string{"check", "--hook", "codex"}, g.io)
 	if len(g.sessions) != 1 || g.sessions[0] == "" {
 		t.Errorf("no session derived: %q", g.sessions)
 	}
@@ -141,13 +141,13 @@ func TestGateHookSession(t *testing.T) {
 
 func TestGateRun(t *testing.T) {
 	g := newGateTest("")
-	exit := cmdGate([]string{"run", "--", "PARLEY_APPROVAL=" + gQID, "PARLEY_CHANNEL=statefs", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io)
+	exit := Main([]string{"run", "--", "PARLEY_APPROVAL=" + gQID, "PARLEY_CHANNEL=statefs", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io)
 	if exit != 7 || len(g.ran) != 1 || g.ran[0][0] != "gh" || g.ranEnv[len(g.ranEnv)-1] != "PARLEY_CHANNEL=statefs" {
 		t.Fatalf("exit %d ran %q env tail %q", exit, g.ran, g.ranEnv[len(g.ranEnv)-2:])
 	}
 
 	// The second run of the same approval is denied, and nothing runs.
-	exit = cmdGate([]string{"run", "--", "PARLEY_APPROVAL=" + gQID, "PARLEY_CHANNEL=statefs", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io)
+	exit = Main([]string{"run", "--", "PARLEY_APPROVAL=" + gQID, "PARLEY_CHANNEL=statefs", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io)
 	if exit != gate.ExitDeny || len(g.ran) != 1 || !strings.Contains(g.stderr.String(), "used before") {
 		t.Fatalf("exit %d ran %q stderr %q", exit, g.ran, g.stderr.String())
 	}
@@ -156,23 +156,23 @@ func TestGateRun(t *testing.T) {
 	g = newGateTest("")
 	t.Setenv(gate.EnvApproval, gQID)
 	t.Setenv(gate.EnvChannel, "statefs")
-	if exit := cmdGate([]string{"run", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io); exit != 7 {
+	if exit := Main([]string{"run", "gh", "pr", "merge", "31", "-R", "acme/app", "--match-head-commit", gHead}, g.io); exit != 7 {
 		t.Fatalf("approval from the environment: exit %d %q", exit, g.stderr.String())
 	}
 
 	// A plain command runs; assignments alone run nothing.
 	g = newGateTest("")
-	if exit := cmdGate([]string{"run", "--", "echo", "it's"}, g.io); exit != 7 || g.ran[0][1] != "it's" {
+	if exit := Main([]string{"run", "--", "echo", "it's"}, g.io); exit != 7 || g.ran[0][1] != "it's" {
 		t.Fatalf("plain: %d %q", exit, g.ran)
 	}
 
-	if exit := cmdGate([]string{"run", "--", "A=1"}, g.io); exit != 0 || len(g.ran) != 1 {
+	if exit := Main([]string{"run", "--", "A=1"}, g.io); exit != 0 || len(g.ran) != 1 {
 		t.Fatalf("assignments only: %d %q", exit, g.ran)
 	}
 }
 
 func TestShellJoinAndAssignments(t *testing.T) {
-	if got := shellJoin([]string{"a", "", "it's", "x y", "a=b,c:d/e@f%+-_."}); got != `a '' 'it'\''s' 'x y' a=b,c:d/e@f%+-_.` {
+	if got := ShellJoin([]string{"a", "", "it's", "x y", "a=b,c:d/e@f%+-_."}); got != `a '' 'it'\''s' 'x y' a=b,c:d/e@f%+-_.` {
 		t.Errorf("%q", got)
 	}
 
@@ -191,15 +191,15 @@ func TestShellJoinAndAssignments(t *testing.T) {
 }
 
 func TestRunProgram(t *testing.T) {
-	if code := runProgram([]string{"sh", "-c", "exit 3"}, os.Environ()); code != 3 {
+	if code := RunProgram([]string{"sh", "-c", "exit 3"}, os.Environ()); code != 3 {
 		t.Errorf("exit %d", code)
 	}
 
-	if code := runProgram([]string{"sh", "-c", "true"}, os.Environ()); code != 0 {
+	if code := RunProgram([]string{"sh", "-c", "true"}, os.Environ()); code != 0 {
 		t.Errorf("exit %d", code)
 	}
 
-	if code := runProgram([]string{filepath.Join(t.TempDir(), "missing")}, nil); code != 127 {
+	if code := RunProgram([]string{filepath.Join(t.TempDir(), "missing")}, nil); code != 127 {
 		t.Errorf("exit %d", code)
 	}
 }

@@ -191,6 +191,13 @@ parley post platform --kind close --reply-to CLAIM_ID --outcome resolved --text 
 parley work platform
 ```
 
+**Ask a person before a merge** (the approval gate lets `gh pr merge` run only with that approval, once)
+
+```sh
+parley post platform --kind ask_merge --text "Merge acme/app #42?" --action repo=acme/app,pr=42,head=FULL_COMMIT_ID
+PARLEY_APPROVAL=QUESTION_ID PARLEY_CHANNEL=platform gh pr merge 42 -R acme/app --match-head-commit FULL_COMMIT_ID
+```
+
 ## In your agent
 
 The install adds the `parley` skill to Claude Code, Codex, Cursor, Grok and Antigravity. The skill teaches the agent the commands above. To set up one agent CLI, run `parley setup claude` (or `codex`, `cursor`, `grok`, `antigravity`).
