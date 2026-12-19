@@ -15,7 +15,8 @@
 //     commit of a release; the target of a delete. The decision carries the
 //     same action.
 //  5. The decision is new: 1 hour for a merge, 15 minutes for a release or
-//     a delete, from decided_at.
+//     a delete, from decided_at. A decision dated up to ClockSkew (5
+//     minutes) ahead passes, so the longest window is 65 or 20 minutes.
 //  6. Nobody used the approval before. When it allows, the gate claims the
 //     approval on this machine (an O_EXCL file) and writes a record of the
 //     use to the channel, which the judge reads; an agent can delete the
@@ -33,10 +34,12 @@
 //   - shell.go, expand.go, classify.go: pure; a command line to the ops it
 //     runs.
 //   - gate.go: Check, the use case. It reads approvals through the
-//     Approvals port and marks them used through the Marker port.
-//   - marker.go: the file adapter of Marker and its fake; gitrepo.go: the
-//     file adapter of Repos.
-//   - pkg/plugin/gateevidence.go: the adapter of Approvals on a channel.
+//     Approvals port, marks them used on this machine through the Marker
+//     port, and records the use in the channel through the Recorder port.
+//   - marker.go: the file adapter of Marker, and the fakes of Marker,
+//     Approvals, Recorder and Repos; gitrepo.go: the file adapter of Repos.
+//   - pkg/plugin/gateevidence.go: the adapter of Approvals and Recorder on
+//     a channel.
 //   - cmd/parley/gate.go: `parley gate check` and `parley gate run`, and the
 //     hook replies of each agent CLI.
 package gate

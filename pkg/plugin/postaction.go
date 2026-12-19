@@ -76,7 +76,7 @@ func actionExample(kind gate.Kind) string {
 		return "--action repo=owner/name,tag=v1.2.3,head=<the full commit id>"
 	}
 
-	return "--action target=<what is deleted>[,repo=owner/name]"
+	return "--action repo=owner/name,target=<the branch, the tag, owner/name or the API path, as the command names it>"
 }
 
 // actionNote is content.action of a row as one cleaned word for a post line,

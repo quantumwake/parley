@@ -2,7 +2,7 @@
 
 Status: built, not released.
 
-**Problem.** Nothing enforced an approval. An agent could run `gh pr merge`
+**Problem.** Nothing checked an approval. An agent could run `gh pr merge`
 with no approval. An approval named no repo, PR or commit. It stayed good
 for 24 hours and could be used again. A free-text instruction from Slack
 could read as an approval, and nobody could revoke one.
@@ -58,6 +58,7 @@ sequenceDiagram
     H->>G: parley gate check --hook claude
     G->>C: read the rows
     G->>G: judge, match, window, mark used (O_EXCL)
+    G->>C: post status, content.used_approval
     G-->>H: allow (exit 0) or deny (exit 2, reason)
     H-->>A: the command runs, or the reason
 ```
@@ -76,8 +77,8 @@ A gated command passes only when all of these are true:
 | Kind | Only `post.ask_merge` approves a merge, `ask_release` a release, `ask_delete` a delete. `ask_approval` and an older `post.question` never pass. |
 | Session | The question was posted by the session that runs the command. |
 | Action | The question has a valid `content.action` of the command's kind. The decision carries the same action. |
-| Target | Merge: repo, PR and `--match-head-commit` equal the action. Release: repo, tag and the pinned commit. Delete: the target, and the repo when either names one. |
-| Window | From `decided_at`: 1 hour for a merge, 15 minutes for a release or a delete. `decided_at` must be the row's `ts_ms`, in the gateway's form. |
+| Target | Merge: repo, PR and `--match-head-commit` equal the action. Release: repo, tag and the pinned commit. Delete: the target, and the repo when either names one (see "The target of a delete"). |
+| Window | From `decided_at`: 1 hour for a merge, 15 minutes for a release or a delete. `decided_at` must be the row's `ts_ms`, in the gateway's form. The gate accepts a decision dated up to 5 minutes in the future (clock skew), so the longest window is 65 minutes for a merge and 20 minutes for a release or a delete. |
 | Once | When it allows, the gate claims `<data dir>/approvals-used/<question id>` with `O_EXCL` (two checks at once: one wins), then posts a status with `content.used_approval` to the channel. A record in the channel denies, so deleting the file does not make the approval new. |
 | Revoke | A `revoked` decision wins, whatever the order of the rows. |
 
@@ -90,20 +91,59 @@ answer, an error. An instruct post never approves: the judge reads only
 The gate reads every command of a line: the commands of `;`, `&&`, `|`,
 subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
 `find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
-others. A command of `gh`, `git`, `kubectl`, `helm` or `hub`, or `curl` and
-`wget` to GitHub, runs with no approval only when it is on the safe list.
+others. A command of `gh` or `git` runs with no approval only when it is on
+the safe list. `kubectl`, `helm` and `hub` never run. `curl`, `wget`,
+`http`, `https` and `xh` never run when a word names `github.com` or is not
+literal: use `gh`.
 
 | Tool | Safe with no approval |
 |---|---|
 | git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
 | gh | pr view, list, create, diff, checks, comment, edit, status, checkout; issue view, list, create, comment, status; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
-| kubectl, helm | nothing |
+| kubectl, helm, hub | nothing |
+| curl, wget, http, https, xh | a call with literal words only, none of which names `github.com` |
 
 | Kind | Commands a person can approve |
 |---|---|
 | merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
 | release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
 | delete | `gh repo delete`; `gh release delete`; `gh api -X DELETE repos/…`; `git push <remote> --delete <branch>` or `:<branch>` |
+
+Notes on the approvable commands:
+
+- `gh pr merge --auto` is approvable. The gate checks the command, not the
+  merge. GitHub can merge later, after the hour, when the checks pass.
+- `gh workflow run` reads the tag from `-f tag=`, else `-f version=`, and
+  the commit from `-f sha=`, else `-f head=`, else `-f commit=`. The
+  approval names the repo, the tag and the commit only. The workflow name
+  and `--ref` are not part of the approval: one release approval passes
+  any one workflow run of that repo with that tag and commit.
+
+### The target of a delete
+
+The gate compares the text of `target` with the text of the command,
+exactly, and the repo without letter case. Every gated delete has a repo,
+so the approval must name `repo=owner/name` too. Write the target as the
+command names it:
+
+| Command | `target` | Example |
+|---|---|---|
+| `git push <remote> --delete <branch>` or `<remote> :<branch>` | the name, without `refs/heads/` | `repo=acme/app,target=old-feature` |
+| `gh release delete <tag> -R O/N` | the tag | `repo=acme/app,target=v1.2.3` |
+| `gh repo delete O/N` | `owner/name` | `repo=acme/app,target=acme/app` |
+| `gh api -X DELETE <path>` | the path from `repos/`: no leading `/`, no `?query`, no trailing `/` | `repo=acme/app,target=repos/acme/app/git/refs/heads/old-feature` |
+
+The target is a name, not an object. One approval for `v1.2.3` in
+`acme/app` passes each delete of that name in that repo:
+`gh release delete v1.2.3` with or without `--cleanup-tag` (which deletes
+the tag too), `git push origin --delete v1.2.3` and `git push origin
+:v1.2.3`. In the same way, `target=acme/app` passes `gh repo delete
+acme/app` and a delete of a branch named `acme/app`. Slack shows the same
+text to the person.
+
+A delete outside GitHub, for example of a statefs namespace, is not a
+gated command: the gate does not see it. Ask first, and act only when
+`parley approve check` says `approved: `.
 
 Everything else of those tools is denied, with a reason that names the
 approval path. Also denied, always:
@@ -129,7 +169,7 @@ approval path. Also denied, always:
 A text in quotes is not a command: `echo "gh pr merge 1"` passes. A line
 that the gate cannot read is denied.
 
-## What each agent CLI enforces
+## How each agent CLI runs the check
 
 | CLI | Hook | On deny | When the gate fails or times out |
 |---|---|---|---|
@@ -195,8 +235,26 @@ statefs-slack SPEC-0010 is the source. In short:
 | C0 | An agent's merge, release or delete waits for a person's click, once. |
 | C1 | Agent CLI → hook → `parley gate` → the channel in statefs ← the Slack gateway. |
 | C2 | `cmd/parley` (wiring), `pkg/gatecli` (the command and the hook replies), `pkg/gate` (the use case), `pkg/plugin` (the judge and the channel adapter). |
-| C3 | `pkg/gate`: `shell.go` and `expand.go` read a line; `classify.go` names the op; `gate.go` is `Check`; ports `Approvals`, `Marker`, `Repos` with a file adapter and a fake each. |
-| C4 | `Check`: parse → classify → one approval → evidence → kind → session → action → window → target → mark used. |
+| C3 | `pkg/gate`: `shell.go` and `expand.go` read a line; `classify.go` names the op; `gate.go` is `Check`. Four ports, each with a fake in `marker.go`: `Approvals` (the evidence of a channel) and `Recorder` (the record of a use in the channel), both adapted by `pkg/plugin/gateevidence.go`; `Marker` (the O_EXCL file, `marker.go`); `Repos` (the repo of a git remote, `gitrepo.go`). |
+| C4 | `Check`: parse → classify → one approval → evidence → kind → session → action → window → target → used record → mark used → record the use. |
+
+C3, the ports of `pkg/gate`:
+
+```mermaid
+flowchart LR
+    CLI[pkg/gatecli: gate check, gate run] --> Check[gate.Check]
+    Check --> Classify[shell.go, expand.go, classify.go]
+    Check --> Approvals[[Approvals]]
+    Check --> Marker[[Marker]]
+    Check --> Recorder[[Recorder]]
+    Classify --> Repos[[Repos]]
+    Approvals --> GE[pkg/plugin gateevidence.go: read the channel]
+    Recorder --> GE2[pkg/plugin gateevidence.go: post content.used_approval]
+    Marker --> FM[marker.go FileMarker: O_EXCL file]
+    Repos --> GR[gitrepo.go GitFiles: .git/config]
+    GE --> CH[(channel in statefs)]
+    GE2 --> CH
+```
 
 ## The eval
 

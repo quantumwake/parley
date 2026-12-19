@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,10 +81,11 @@ func TestJudgeEvidence(t *testing.T) {
 	}
 }
 
-// The adapter reads a real channel (a file store): a question posted with
-// --action, a decision of the pinned gateway, and the gate allows the
-// merge once.
-func TestGateApprovalsReadsTheChannel(t *testing.T) {
+// approvedMerge is a real channel (a file store) with an ask_merge posted
+// with --action and an approval of the pinned gateway a minute old. It
+// answers the env of the session that asked, and the question id.
+func approvedMerge(t *testing.T) (Env, string) {
+	t.Helper()
 	ctx := context.Background()
 	t.Setenv("STATEFS_AI_STORE", "file:"+t.TempDir())
 	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
@@ -92,7 +94,7 @@ func TestGateApprovalsReadsTheChannel(t *testing.T) {
 	_ = identityfile.Write(filepath.Join(dir, "identity"), f)
 	env := Env{DataDir: dir, IdentityPath: filepath.Join(dir, "identity"), Session: "alice-session-0001"}
 	memberStamp = func(Env) string { return "alice" }
-	defer func() { memberStamp = nil }()
+	t.Cleanup(func() { memberStamp = nil })
 
 	var out bytes.Buffer
 	if err := CreateShared(ctx, env, "platform", "", nil, &out); err != nil {
@@ -122,8 +124,18 @@ func TestGateApprovalsReadsTheChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return env, q.ID
+}
+
+// The adapter reads a real channel (a file store): a question posted with
+// --action, a decision of the pinned gateway, and the gate allows the
+// merge once.
+func TestGateApprovalsReadsTheChannel(t *testing.T) {
+	ctx := context.Background()
+	env, qid := approvedMerge(t)
+	dir := env.DataDir
 	deps := gate.Deps{Approvals: GateApprovals{Env: env}, Marker: gate.FileMarker{Dir: filepath.Join(dir, "approvals-used"), Now: time.Now}, Recorder: GateApprovals{Env: env}, Repos: gate.FakeRepos{}}
-	line := "PARLEY_APPROVAL=" + q.ID + " PARLEY_CHANNEL=platform gh pr merge 42 -R acme/app --squash --match-head-commit " + testHead
+	line := "PARLEY_APPROVAL=" + qid + " PARLEY_CHANNEL=platform gh pr merge 42 -R acme/app --squash --match-head-commit " + testHead
 	req := gate.Request{Line: line, Session: env.Session, Now: time.Now()}
 	if r := gate.Check(ctx, req, deps); !r.Allow {
 		t.Fatalf("%+v", r)
@@ -143,14 +155,79 @@ func TestGateApprovalsReadsTheChannel(t *testing.T) {
 		t.Fatalf("after the file was deleted: %+v", r)
 	}
 
-	posts, _, _ = ReadPosts(ctx, env, "platform", 0, 80)
-	if last := posts[len(posts)-1]; last.Kind != "status" || !strings.Contains(last.Text, "used the approval of "+q.ID) {
+	posts, _, _ := ReadPosts(ctx, env, "platform", 0, 80)
+	if last := posts[len(posts)-1]; last.Kind != "status" || !strings.Contains(last.Text, "used the approval of "+qid) {
 		t.Fatalf("the record: %+v", last)
 	}
 
 	approvalStore = func(Env) (store.Store, error) { return nil, errors.New("no store") }
 	defer func() { approvalStore = StoreFromEnv }()
-	if _, err := (GateApprovals{Env: env}).Evidence(ctx, "platform", q.ID, gate.Merge); err == nil {
+	if _, err := (GateApprovals{Env: env}).Evidence(ctx, "platform", qid, gate.Merge); err == nil {
 		t.Fatal("a store that cannot open gave evidence")
+	}
+}
+
+// brokenStore is a store whose Head or Scan fails.
+type brokenStore struct {
+	store.Store
+	head, scan bool
+}
+
+func (b brokenStore) Head(ctx context.Context, ns string) (store.Position, error) {
+	if b.head {
+		return 0, errors.New("head broke")
+	}
+
+	return b.Store.Head(ctx, ns)
+}
+
+func (b brokenStore) Scan(ctx context.Context, ns string, from, to store.Position) iter.Seq2[event.Event, error] {
+	if !b.scan {
+		return b.Store.Scan(ctx, ns, from, to)
+	}
+
+	return func(yield func(event.Event, error) bool) {
+		yield(event.Event{}, errors.New("scan broke"))
+	}
+}
+
+// A channel whose head or rows cannot be read gives no evidence: the gate
+// denies with exit 2, and `parley approve check` is not a yes (review 4,
+// L5). With the store whole again, the same approval passes, so the deny
+// came from the error.
+func TestGateDeniesWhenTheChannelCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	env, qid := approvedMerge(t)
+	deps := gate.Deps{Approvals: GateApprovals{Env: env}, Marker: &gate.FakeMarker{}, Recorder: GateApprovals{Env: env}, Repos: gate.FakeRepos{}}
+	line := "PARLEY_APPROVAL=" + qid + " PARLEY_CHANNEL=platform gh pr merge 42 -R acme/app --squash --match-head-commit " + testHead
+	req := gate.Request{Line: line, Session: env.Session, Now: time.Now()}
+	defer func() { approvalStore = StoreFromEnv }()
+
+	for _, c := range []struct {
+		name       string
+		head, scan bool
+		want       string
+	}{
+		{"head", true, false, "head broke"},
+		{"scan", false, true, "scan broke"},
+	} {
+		approvalStore = func(e Env) (store.Store, error) {
+			st, err := StoreFromEnv(e)
+			return brokenStore{Store: st, head: c.head, scan: c.scan}, err
+		}
+
+		if r := gate.Check(ctx, req, deps); r.Allow || r.Exit != gate.ExitError || !strings.Contains(r.Reason, c.want) {
+			t.Fatalf("%s: %+v", c.name, r)
+		}
+
+		var w bytes.Buffer
+		if code, err := CheckApproval(ctx, env, "platform", qid, "merge", &w); code == ApproveYes || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("approve check, %s: %d %v %q", c.name, code, err, w.String())
+		}
+	}
+
+	approvalStore = StoreFromEnv
+	if r := gate.Check(ctx, req, deps); !r.Allow {
+		t.Fatalf("with the store whole: %+v", r)
 	}
 }

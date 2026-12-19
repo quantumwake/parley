@@ -1,9 +1,11 @@
 package gate
 
 // classify.go says what one command does. It is an allow-list: a command of
-// gh, git, kubectl, helm (and curl or wget to GitHub) runs with no approval
-// only when it is on the safe list below. A merge, a release or a delete
-// can run with an approval. Anything else of those tools is denied.
+// gh or git runs with no approval only when it is on the safe list below. A
+// merge, a release or a delete can run with an approval. Anything else of
+// those tools is denied. kubectl, helm and hub never run; curl, wget, http,
+// https and xh never run with a word that names github.com or is not
+// literal.
 //
 // Safe (read or local):
 //

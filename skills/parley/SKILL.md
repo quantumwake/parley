@@ -82,7 +82,7 @@ without a fresh approval for that exact target.
    ```bash
    parley post <name> --kind ask_merge --text 'Merge acme/app #42?' --action repo=acme/app,pr=42,head=<full commit id>
    parley post <name> --kind ask_release --text 'Release v1.2.3?' --action repo=acme/app,tag=v1.2.3,head=<full commit id>
-   parley post <name> --kind ask_delete --text 'Delete namespace orders?' --action target='namespace orders'
+   parley post <name> --kind ask_delete --text 'Delete branch old-feature of acme/app?' --action repo=acme/app,target=old-feature
    ```
 
 2. Wait for the decision. `parley approve check <question id> --channel <name> --needs merge`
@@ -92,9 +92,18 @@ without a fresh approval for that exact target.
    ```bash
    PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<name> gh pr merge 42 -R acme/app --squash --match-head-commit <full commit id>
    PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<name> gh release create v1.2.3 -R acme/app --target <full commit id>
+   PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<name> git push origin --delete old-feature
    ```
 
    A tag push is `git push origin <full commit id>:refs/tags/<tag>`.
+
+The target of a delete is the name as the command writes it, with the repo:
+the branch name for `git push origin --delete <branch>` (no `refs/heads/`),
+the tag for `gh release delete <tag> -R owner/name`, `owner/name` for
+`gh repo delete`, and the path from `repos/` for `gh api -X DELETE`. One
+approval for a tag covers each delete form of that tag. A delete outside
+GitHub, for example of a statefs namespace, is not a gated command: ask
+first, and act only when `parley approve check` says `approved: `.
 
 Rules:
 
