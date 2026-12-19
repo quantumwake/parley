@@ -3,6 +3,25 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+### Setup
+
+- `parley setup` with no arguments asks, on a terminal, which statefs to
+  use, how to sign in (a person's login, or a key for agents), and which
+  agent sessions parley is on for. It changes nothing until you confirm. The
+  installers now name it as the next step. `parley setup auto` and the other
+  targets work as before.
+- statefs.ai is shown as not available yet, and cannot be chosen.
+
+### Where parley is on
+
+- `parley scope on|off|clear --session`: a rule for one agent session. It
+  wins over the project and the machine. On starts at that moment: parley
+  does not record what happened in the session before.
+- `/parley-enable` now turns parley on for the session, also where it is off
+  for the project or the machine.
+
 ## 0.6.0 — a writing standard, and features per project
 
 ### Writing standard

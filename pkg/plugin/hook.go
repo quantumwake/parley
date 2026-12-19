@@ -246,10 +246,11 @@ func envFromProfile(p Profile) Env {
 	return e
 }
 
-// ScopeAt says whether parley is on in a directory (pkg/scope). Every hook
+// ScopeAt says whether parley is on for a session ("" for none) in a
+// directory (pkg/scope). Every hook
 // asks it first. Tests replace it, so the machine's own ~/.parley/scope
 // never decides a test.
-var ScopeAt = scope.At
+var ScopeAt = scope.For
 
 // Handle runs one hook invocation: read stdin, act, write stdout. It
 // never returns a non-nil error for a product problem (Claude Code would
@@ -264,13 +265,6 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	in, host, err := capture.DecodeHook(raw, env.HookEvent)
 	if err != nil {
 		return fmt.Errorf("plugin: hook input: %w", err)
-	}
-
-	// Parley is off for this directory (pkg/scope): answer the empty
-	// result the host expects and touch nothing else. No spool row, no
-	// daemon, no presence, no enrollment, no hook log, no network call.
-	if !ScopeAt(in.CWD).On {
-		return encodeHookOutput(host, env.HookEvent, in.HookEventName, Output{}, stdout)
 	}
 
 	// Cursor's payload carries conversation_id (DecodeHook copies it onto
@@ -290,6 +284,14 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 			in.SessionID = id
 		}
 	}
+
+	// Parley is off for this session or this directory (pkg/scope): answer
+	// the empty result the host expects and touch nothing else. No spool row,
+	// no daemon, no presence, no enrollment, no hook log, no network call.
+	if !ScopeAt(in.SessionID, in.CWD).On {
+		return encodeHookOutput(host, env.HookEvent, in.HookEventName, Output{}, stdout)
+	}
+
 	// The host named the session and the working directory on stdin. A
 	// profile pinned to either beats what this process resolved from its
 	// own environment, and everything this hook resolves later (config

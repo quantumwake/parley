@@ -52,7 +52,6 @@ if [ -n "$ENROLL_URL" ]; then
   "$DIR/parley" enroll "$ENROLL_URL"
   echo "done: new agent sessions on this machine are recorded (restart any that are open)"
 else
-  echo "next: sign in to statefs.io:  parley profile create statefs-io --auth oidc --use && parley login"
-  echo "      (or, with an enrollment URL from your organization's admin: parley enroll '<enrollment url>')"
+  echo "next: parley setup   (asks which statefs, how to sign in, and which agent sessions parley records)"
 fi
-echo "parley records every agent session on this machine. To record only chosen projects: parley scope off, then parley enable --project in each project"
+echo "once signed in, parley records every agent session on this machine, unless you choose otherwise in parley setup"

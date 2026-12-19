@@ -249,7 +249,7 @@ func TestStyledScopeAndStatusLine(t *testing.T) {
 		}
 	}
 
-	plugin.ScopeAt = scope.At
+	plugin.ScopeAt = scope.For
 	t.Cleanup(func() { plugin.ScopeAt = alwaysOn })
 	if line := stdoutOf(t, func() error { return cmdStatusLine(nil) }); line != "" {
 		t.Fatalf("status line where parley is off: %q", line)

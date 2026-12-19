@@ -42,7 +42,6 @@ if ($env:PARLEY_ENROLL_URL) {
   & (Join-Path $Dir "parley.exe") enroll $env:PARLEY_ENROLL_URL
   Write-Host "done: new agent sessions on this machine are recorded (restart any that are open)"
 } else {
-  Write-Host "next: sign in to statefs.io:  parley profile create statefs-io --auth oidc --use; parley login"
-  Write-Host "      (or, with an enrollment URL from your organization's admin: parley enroll '<enrollment url>')"
+  Write-Host "next: parley setup   (asks which statefs, how to sign in, and which agent sessions parley records)"
 }
-Write-Host "parley records every agent session on this machine. To record only chosen projects: parley scope off, then parley enable --project in each project"
+Write-Host "once signed in, parley records every agent session on this machine, unless you choose otherwise in parley setup"

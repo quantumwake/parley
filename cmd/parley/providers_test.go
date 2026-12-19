@@ -201,7 +201,9 @@ func TestProfileCreateWithoutAProviderList(t *testing.T) {
 }
 
 // alwaysOn is pkg/scope's answer when nothing is set.
-func alwaysOn(string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }
+func alwaysOn(string, string) scope.Answer {
+	return scope.Answer{On: true, Source: scope.SourceBuiltIn}
+}
 
 // With no --auth a profile signs in (oidc). A named directory that lists
 // a provider gives an oidc profile; one that lists none gives a keypair

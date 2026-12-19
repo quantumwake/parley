@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,8 @@ import (
 )
 
 func TestCmdSetupUnknownAndUsage(t *testing.T) {
-	if err := cmdSetup(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "usage: parley setup") {
+	// With no target it asks (guide.go). A test has no terminal to ask on.
+	if err := cmdSetup(t.Context(), nil); promptFromTerminal() == nil && !errors.Is(err, errSetupNeedsTerminal) {
 		t.Fatalf("empty args: %v", err)
 	}
 	if err := cmdSetup(t.Context(), []string{"notepad"}); err == nil || !strings.Contains(err.Error(), "unknown setup target: notepad") {

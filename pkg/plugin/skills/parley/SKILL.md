@@ -136,6 +136,18 @@ matters (a session pin, this session's handle, `arm`, `wait`), put
 command; the id is the last segment of the directory under
 `~/.grok/sessions/`, as the `arm` skill says.
 
+## Set up a machine
+
+`parley setup` asks a person which statefs to use, how to sign in, and
+which sessions parley is on for. It needs a terminal: do not run it
+yourself, and do not answer those questions for the user. Tell them to run
+it in their own terminal.
+
+`parley scope` says whether parley is on here, and why. When the user asks
+for parley in this session only, run `parley scope on --session` (`off`
+turns it off, `clear` removes the rule). Change the machine's or the
+project's rule only when the user asks for that.
+
 ## Channels you own
 
 ```bash
