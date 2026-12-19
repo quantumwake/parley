@@ -76,6 +76,13 @@ func rowsOf(events ...event.Event) []approvalRow {
 
 func goodAnswer() event.Event { return aRow(slackAnswer("approved", "merge", "0"), nil) }
 
+// testAction is the action of the merge that these tests ask for.
+const (
+	testHead       = "154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0"
+	testAction     = "repo=acme/app,pr=42,head=" + testHead
+	testActionJSON = `{"kind":"merge","repo":"acme/app","pr":42,"head":"` + testHead + `"}`
+)
+
 // testMe is the identity that writes the questions of these tests and runs the check.
 const testMe = "player-two"
 
@@ -349,7 +356,7 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 		func() error { return CreateShared(ctx, env, "platform", "", nil, &out) },
 		func() error { return Join(ctx, env, "platform", "full", "all", "lead", &out) },
 		func() error {
-			return Post(ctx, env, "platform", "ask_merge", "Merge acme/app #42 at 154bec2?", "", "", nil, &out)
+			return Post(ctx, env, "platform", "ask_merge", "Merge acme/app #42 at 154bec2?", "", "", nil, &out, WithAction(testAction))
 		},
 	} {
 		if err := step(); err != nil {
@@ -368,7 +375,7 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 	conv := conversation.Attach(st, cid)
 	write := func(by, decision string, position int64) {
 		t.Helper()
-		slack := fmt.Sprintf(`{"decision":%q,"question":%q,"question_kind":"post.ask_merge","position":%d,"member":"dana"}`, decision, q.ID, position)
+		slack := fmt.Sprintf(`{"decision":%q,"question":%q,"question_kind":"post.ask_merge","position":%d,"member":"dana","action":%s}`, decision, q.ID, position, testActionJSON)
 		e := event.Event{
 			ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceProduct, Kind: event.KindPostDecision,
 			Identity: by, By: by, To: q.Session, ReplyTo: q.ID, ParentID: q.ID, Thread: q.ID, Content: []byte(`{"text":"ok","slack":` + slack + `}`),
@@ -389,7 +396,8 @@ func TestCheckApprovalReadsTheChannel(t *testing.T) {
 	}
 
 	// The kind of the question names the permission; the content does not.
-	if q.Kind != "ask_merge" || strings.Contains(string(mustContent(t, ctx, conv, q.Pos)), "needs") {
+	// The content holds the action, in the fields of the gateway's spec.
+	if q.Kind != "ask_merge" || strings.Contains(string(mustContent(t, ctx, conv, q.Pos)), "needs") || !strings.Contains(string(mustContent(t, ctx, conv, q.Pos)), `"action":`+testActionJSON) {
 		t.Fatalf("%s: %s", q.Kind, mustContent(t, ctx, conv, q.Pos))
 	}
 

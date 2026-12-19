@@ -161,8 +161,9 @@ func TestPostTheKindsBetweenAnAgentAndAPerson(t *testing.T) {
 		t.Errorf("an ask with no session: %v", err)
 	}
 
+	actions := map[string]string{"ask_approval": "", "ask_merge": testAction, "post.ask_release": "repo=acme/app,tag=v1.2.3,head=" + testHead, "ask_delete": "target=namespace orders"}
 	for _, kind := range []string{"ask_approval", "ask_merge", "post.ask_release", "ask_delete"} {
-		if err := postErr(env, kind, "May I?", ""); err != nil {
+		if err := postErr(env, kind, "May I?", "", WithAction(actions[kind])); err != nil {
 			t.Errorf("%s: %v", kind, err)
 		}
 	}

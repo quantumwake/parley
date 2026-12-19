@@ -1095,6 +1095,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 	user := fs.String("user", "", "member username to grant")
 	access := fs.String("access", "read", "read | write | read,write")
 	as := fs.String("as", "", "join: the handle to speak under in this conversation (distinguishes sessions that share one identity)")
+	action := fs.String("action", "", "ask_merge: repo=owner/name,pr=N,head=<full commit id>; ask_release: repo=owner/name,tag=T,head=<full commit id>; ask_delete: target=<text>[,repo=owner/name]")
 	identity := fs.String("identity", "", "identity file to act as, or a name under ~/.statefs/identities (default: the session or project pin, else the configured identity)")
 	if err := fs.Parse(flags); err != nil {
 		return err
@@ -1148,7 +1149,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
 			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
-			plugin.WithRefused(*refusedWho, *refusedBy))
+			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action))
 	case "read":
 		if *wait == 0 && *waitSecs > 0 {
 			*wait = time.Duration(*waitSecs) * time.Second

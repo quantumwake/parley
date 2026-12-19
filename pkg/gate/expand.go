@@ -1,0 +1,323 @@
+package gate
+
+// expand.go turns the commands that shell.go found into the commands that
+// run: it takes off env prefixes (NAME=value), steps through wrappers (env,
+// sudo, xargs, timeout, ...), reads the script of `bash -c '...'`, of
+// `eval ...` and of a shell that reads a here-document, and follows `cd` for
+// the commands after it.
+
+import (
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// Simple is one command that the line runs.
+type Simple struct {
+	Env  map[string]Word // the env prefixes that apply to it, the outer ones too
+	Args []Word          // the program, then its arguments
+	Dir  string          // the directory it runs in; "" when the gate cannot know
+	// Unreadable says why the command cannot be read; "" when it can.
+	// The gate denies such a command when it could be a gated one.
+	Unreadable string
+}
+
+// Program is the base name of the program, or "" when it is not known.
+func (s Simple) Program() string {
+	if len(s.Args) == 0 || s.Args[0].Dynamic {
+		return ""
+	}
+
+	base := path.Base(strings.ReplaceAll(s.Args[0].Text, `\`, "/"))
+	return strings.TrimSuffix(strings.ToLower(base), ".exe")
+}
+
+// Parse reads a command line into the commands that it runs. dir is the
+// directory the line starts in ("" when not known). An error means the
+// gate cannot read the line.
+func Parse(line, dir string) ([]Simple, error) {
+	return parseIn(line, dir, nil, 0)
+}
+
+func parseIn(line, dir string, env map[string]Word, depth int) ([]Simple, error) {
+	segs, err := parseScript(line, depth)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []Simple
+	for _, seg := range segs {
+		cmds, next, err := expandSeg(seg, dir, env, depth)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, cmds...)
+		dir = next
+	}
+
+	return out, nil
+}
+
+// keywords stand in front of a command and change nothing about it.
+var keywords = map[string]bool{
+	"!": true, "{": true, "}": true, "then": true, "else": true, "elif": true,
+	"do": true, "if": true, "while": true, "until": true, "fi": true, "done": true, "esac": true,
+}
+
+// expandSeg answers the commands of one segment and the directory for the
+// next one.
+func expandSeg(seg *rawSeg, dir string, outer map[string]Word, depth int) ([]Simple, string, error) {
+	words := seg.Words
+	for len(words) > 0 && !words[0].Dynamic && keywords[words[0].Text] {
+		words = words[1:]
+	}
+
+	env := copyEnv(outer)
+	words = takeAssignments(words, env)
+	if len(words) == 0 {
+		return nil, dir, nil
+	}
+
+	return expandCmd(words, seg, dir, env, depth)
+}
+
+func copyEnv(env map[string]Word) map[string]Word {
+	out := make(map[string]Word, len(env))
+	for k, v := range env {
+		out[k] = v
+	}
+
+	return out
+}
+
+// takeAssignments moves the leading NAME=value words into env.
+func takeAssignments(words []Word, env map[string]Word) []Word {
+	for len(words) > 0 {
+		name, value, ok := assignment(words[0])
+		if !ok {
+			return words
+		}
+
+		env[name] = value
+		words = words[1:]
+	}
+
+	return words
+}
+
+// assignment reads NAME=value. The name must be plain text.
+func assignment(w Word) (string, Word, bool) {
+	eq := strings.IndexByte(w.Text, '=')
+	if eq <= 0 {
+		return "", Word{}, false
+	}
+
+	name := w.Text[:eq]
+	if !isName(name) {
+		return "", Word{}, false
+	}
+
+	return name, Word{Text: w.Text[eq+1:], Dynamic: w.Dynamic}, true
+}
+
+func isName(s string) bool {
+	if s == "" || !isNameStart(s[0]) {
+		return false
+	}
+
+	for i := 1; i < len(s); i++ {
+		if !isNameChar(s[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// wrappers are programs that run the command after their options. The value
+// is the options that take a value as the next word.
+var wrappers = map[string]string{
+	"command": "", "builtin": "", "exec": "-a", "nohup": "", "time": "",
+	"nice": "-n", "stdbuf": "-i -o -e", "caffeinate": "-t -w",
+	"sudo": "-u -g -C -h -p -D -U -r -t -T", "doas": "-u -C",
+	"timeout": "-s -k", "xargs": "-I -n -P -L -d -E -s -a -i -l",
+	"env": "-u -C -P -S", "watch": "-n -d",
+}
+
+// shells read a script after -c.
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "fish": true}
+
+func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth int) ([]Simple, string, error) {
+	cmd := Simple{Env: env, Args: words, Dir: dir}
+	prog := cmd.Program()
+	switch {
+	case prog == "cd" || prog == "pushd":
+		return nil, changeDir(dir, words[1:]), nil
+	case prog == "eval":
+		return evalCmd(words[1:], dir, env, depth)
+	case shells[prog]:
+		return shellCmd(cmd, seg, depth)
+	case prog == "command" && len(words) > 1 && (words[1].Text == "-v" || words[1].Text == "-V"):
+		return nil, dir, nil // a lookup; it runs nothing
+	}
+
+	opts, ok := wrappers[prog]
+	if !ok {
+		return []Simple{cmd}, dir, nil
+	}
+
+	rest, wdir, script := unwrap(prog, opts, words[1:], dir, env)
+	if script != nil {
+		out, err := parseIn(script.Text, wdir, env, depth+1)
+		return out, dir, err
+	}
+
+	if len(rest) == 0 {
+		return nil, dir, nil
+	}
+
+	// A wrapper's own directory (env -C) is for the command it runs only.
+	cmds, _, err := expandCmd(rest, seg, wdir, env, depth)
+	return cmds, dir, err
+}
+
+// unwrap steps over a wrapper's options. It answers the wrapped command,
+// its directory, and for `env -S`, the string that env splits into a command.
+func unwrap(prog, opts string, words []Word, dir string, env map[string]Word) (rest []Word, wdir string, script *Word) {
+	takesValue := map[string]bool{}
+	for _, o := range strings.Fields(opts) {
+		takesValue[o] = true
+	}
+
+	wdir = dir
+	for len(words) > 0 {
+		w := words[0]
+		if w.Text == "--" && !w.Dynamic {
+			words = words[1:]
+			break
+		}
+
+		if !strings.HasPrefix(w.Text, "-") || w.Dynamic || w.Text == "-" {
+			break
+		}
+
+		words = words[1:]
+		flag, value, inline := strings.Cut(w.Text, "=")
+		if !takesValue[flag] || inline || len(words) == 0 {
+			continue
+		}
+
+		value, words = words[0].Text, words[1:]
+		switch {
+		case prog == "env" && flag == "-S":
+			s := Word{Text: value}
+			return nil, wdir, &s
+		case prog == "env" && flag == "-C":
+			wdir = changeDir(wdir, []Word{{Text: value}})
+		}
+	}
+
+	if prog == "env" {
+		words = takeAssignments(words, env)
+	}
+
+	if prog == "timeout" && len(words) > 0 {
+		words = words[1:] // the duration
+	}
+
+	return words, wdir, nil
+}
+
+// changeDir is the directory after `cd args`.
+func changeDir(dir string, args []Word) string {
+	if len(args) == 0 || args[0].Dynamic {
+		return ""
+	}
+
+	to := args[0].Text
+	switch {
+	case to == "-" || strings.HasPrefix(to, "~"):
+		return ""
+	case filepath.IsAbs(to):
+		return filepath.Clean(to)
+	case dir == "":
+		return ""
+	}
+
+	return filepath.Join(dir, to)
+}
+
+// evalCmd reads the words of eval as a script. A dynamic word is the
+// output of a command, which the gate cannot see; the literal parts are
+// still read.
+func evalCmd(words []Word, dir string, env map[string]Word, depth int) ([]Simple, string, error) {
+	var parts []string
+	for _, w := range words {
+		if w.Dynamic {
+			continue
+		}
+
+		parts = append(parts, w.Text)
+	}
+
+	out, err := parseIn(strings.Join(parts, " "), dir, env, depth+1)
+	return out, dir, err
+}
+
+// shellCmd reads `sh -c 'script'`, or the here-documents and here-strings a
+// shell reads as its script. A shell that reads its script from a pipe is
+// not read: the gate cannot see the script.
+func shellCmd(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
+	args := cmd.Args[1:]
+	for i := 0; i < len(args); i++ {
+		t := args[i].Text
+		switch {
+		case t == "-o" || t == "+o":
+			i++ // the option's name
+			continue
+		case t == "--":
+			return nil, cmd.Dir, nil // a script file follows: the gate does not read files
+		case strings.HasPrefix(t, "--"):
+			continue
+		case !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "+"):
+			return nil, cmd.Dir, nil // a script file
+		case !strings.Contains(t, "c"):
+			continue
+		}
+
+		if i+1 >= len(args) {
+			return nil, cmd.Dir, unreadable("-c has no script")
+		}
+
+		script := args[i+1]
+		if script.Dynamic {
+			cmd.Unreadable = "the script of " + cmd.Program() + " -c is not literal"
+			return []Simple{cmd}, cmd.Dir, nil
+		}
+
+		out, err := parseIn(script.Text, cmd.Dir, cmd.Env, depth+1)
+		return out, cmd.Dir, err
+	}
+
+	if len(seg.Stdin) > 0 {
+		var out []Simple
+		for _, s := range seg.Stdin {
+			cmds, err := parseIn(s, cmd.Dir, cmd.Env, depth+1)
+			if err != nil {
+				return nil, cmd.Dir, err
+			}
+
+			out = append(out, cmds...)
+		}
+
+		return out, cmd.Dir, nil
+	}
+
+	if seg.Piped {
+		cmd.Unreadable = cmd.Program() + " reads its script from a pipe"
+		return []Simple{cmd}, cmd.Dir, nil
+	}
+
+	return nil, cmd.Dir, nil
+}

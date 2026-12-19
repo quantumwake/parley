@@ -1,0 +1,121 @@
+package gate
+
+// marker.go keeps the approvals that were used. An approval works once: the
+// gate creates <dir>/<question id> with O_EXCL when it allows, and only the
+// first create of a name can succeed, also across processes.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// qidRe is what a question id may look like as a file name.
+var qidRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// FileMarker is Marker on a directory, <datadir>/approvals-used.
+type FileMarker struct {
+	Dir string
+	Now func() time.Time
+}
+
+// Use creates the file of qid. A file that is there already means used.
+func (m FileMarker) Use(qid string) (bool, error) {
+	if !qidRe.MatchString(qid) {
+		return false, fmt.Errorf("%q is not a question id", qid)
+	}
+
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return false, err
+	}
+
+	f, err := os.OpenFile(filepath.Join(m.Dir, qid), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	_, err = fmt.Fprintln(f, m.Now().UTC().Format(time.RFC3339Nano))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+
+	return true, err
+}
+
+// FakeMarker is Marker in memory, for tests.
+type FakeMarker struct {
+	mu   sync.Mutex
+	used map[string]bool
+	Err  error // when set, Use fails with it
+}
+
+// Use marks qid used once.
+func (m *FakeMarker) Use(qid string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return false, m.Err
+	}
+
+	if m.used == nil {
+		m.used = map[string]bool{}
+	}
+
+	if m.used[qid] {
+		return false, nil
+	}
+
+	m.used[qid] = true
+	return true, nil
+}
+
+// FakeApprovals is Approvals from a map of question id to Evidence, for tests.
+type FakeApprovals struct {
+	Rows map[string]Evidence
+	Err  error
+	// Asked records each call: channel, question id, needs.
+	Asked []string
+}
+
+// Evidence answers the evidence of qid, or "no answer" when there is none.
+func (f *FakeApprovals) Evidence(_ context.Context, channel, qid string, needs Kind) (Evidence, error) {
+	f.Asked = append(f.Asked, channel+" "+qid+" "+string(needs))
+	if f.Err != nil {
+		return Evidence{}, f.Err
+	}
+
+	ev, ok := f.Rows[qid]
+	if !ok {
+		return Evidence{Line: "no proof, do not act: no row with this id in the channel"}, nil
+	}
+
+	return ev, nil
+}
+
+// FakeRepos is Repos from fixed values, for tests.
+type FakeRepos struct {
+	BranchName string            // "" = not known
+	Remotes    map[string]string // remote name or URL to owner/name
+}
+
+// Branch answers BranchName.
+func (r FakeRepos) Branch(string) (string, bool) { return r.BranchName, r.BranchName != "" }
+
+// RemoteRepo answers from Remotes; "" is origin.
+func (r FakeRepos) RemoteRepo(_ string, remote string) (string, bool) {
+	if remote == "" {
+		remote = "origin"
+	}
+
+	repo, ok := r.Remotes[remote]
+	return repo, ok
+}

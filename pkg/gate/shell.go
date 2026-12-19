@@ -1,0 +1,629 @@
+package gate
+
+// shell.go reads a shell command line into its simple commands. It is not a
+// shell: it knows enough of POSIX sh and bash to find every command that a
+// line can start, and it refuses (an error) what it cannot read. The gate
+// denies a line that it cannot read.
+//
+// What it finds:
+//   - the commands of a list: ;  &&  ||  &  |  |&  and new lines
+//   - the commands in ( ), { }, if/while/for bodies and in process
+//     substitution <( ) >( )
+//   - the commands in a command substitution $( ) or ` `, also inside
+//     double quotes and in a here-document that is not quoted
+//   - the here-documents and here-strings of a command, so that
+//     `bash <<EOF` can be read as a script (see expand.go)
+//
+// What a word is: the text after quote removal. A word that holds an
+// expansion ($x, ${x}, $(...), `...`, $((...))) is dynamic: its text is not
+// known before the shell runs it.
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// maxDepth is how deep substitutions and `bash -c` scripts may nest. A deeper
+// line is refused; nobody writes one by hand.
+const maxDepth = 16
+
+// errUnreadable is the root of every error of the reader.
+var errUnreadable = errors.New("the gate cannot read this command")
+
+func unreadable(why string) error {
+	return fmt.Errorf("%w: %s", errUnreadable, why)
+}
+
+// Word is one word of a command after quote removal.
+type Word struct {
+	Text    string
+	Dynamic bool // the text holds an expansion; the shell decides it
+}
+
+// rawSeg is one simple command as the reader found it, before env prefixes
+// and wrappers are taken off (expand.go).
+type rawSeg struct {
+	Words []Word
+	Stdin []string // here-document bodies and here-strings given to it
+	Piped bool     // it reads the output of the command before it (a |)
+}
+
+// lexer reads one source text. Substitutions read on in the same text, so
+// a ) inside quotes or a here-document never ends them early.
+type lexer struct {
+	src     string
+	i       int
+	depth   int
+	out     []*rawSeg
+	pending []heredoc // here-documents whose bodies start at the next new line
+}
+
+type heredoc struct {
+	delim  string
+	strip  bool    // <<- : leading tabs are removed
+	quoted bool    // the delimiter was quoted: no expansion in the body
+	seg    *rawSeg // the command that reads it; a later | or && does not lose the body
+}
+
+// wordState is the word being read.
+type wordState struct {
+	b       strings.Builder
+	started bool
+	dynamic bool
+}
+
+func (w *wordState) add(s string) {
+	w.b.WriteString(s)
+	w.started = true
+}
+
+// parseScript reads a command line into its simple commands, in the order the
+// reader finds them: a substitution comes before the command it is in.
+func parseScript(src string, depth int) ([]*rawSeg, error) {
+	if depth > maxDepth {
+		return nil, unreadable("it nests too deep")
+	}
+
+	lx := &lexer{src: src, depth: depth}
+	if err := lx.list(false); err != nil {
+		return nil, err
+	}
+
+	if len(lx.pending) > 0 {
+		return nil, unreadable("a here-document has no body")
+	}
+
+	return lx.out, nil
+}
+
+// list reads commands up to the end of the text or, in a substitution, up
+// to the ) that closes it.
+func (lx *lexer) list(inSubst bool) error {
+	seg := &rawSeg{}
+	var w wordState
+	redirect := false // the next word is the target of a redirection
+	parens := 0       // ( ) opened inside this list
+
+	endWord := func() {
+		if !w.started {
+			return
+		}
+
+		word := Word{Text: w.b.String(), Dynamic: w.dynamic}
+		w = wordState{}
+		if redirect {
+			redirect = false
+			return
+		}
+
+		seg.Words = append(seg.Words, word)
+	}
+
+	endSeg := func(piped bool) {
+		endWord()
+		redirect = false
+		if len(seg.Words) > 0 {
+			lx.out = append(lx.out, seg)
+		}
+
+		seg = &rawSeg{Piped: piped}
+	}
+
+	for lx.i < len(lx.src) {
+		c := lx.src[lx.i]
+		switch {
+		case c == ' ' || c == '\t':
+			endWord()
+			lx.i++
+		case c == '\n':
+			endWord()
+			lx.i++
+			if err := lx.bodies(); err != nil {
+				return err
+			}
+
+			endSeg(false)
+		case c == ';':
+			endSeg(false)
+			lx.i++
+		case c == '&' && lx.peek(1) == '>':
+			endWord()
+			lx.i++
+			lx.redirOp()
+			redirect = true
+		case c == '&':
+			endSeg(false)
+			lx.i++
+			if lx.peek(0) == '&' {
+				lx.i++
+			}
+		case c == '|':
+			lx.i++
+			piped := true
+			if lx.peek(0) == '|' {
+				lx.i++
+				piped = false
+			} else if lx.peek(0) == '&' {
+				lx.i++
+			}
+
+			endSeg(piped)
+		case c == '(':
+			endSeg(false)
+			parens++
+			lx.i++
+		case c == ')':
+			endSeg(false)
+			lx.i++
+			if parens == 0 && inSubst {
+				return nil
+			}
+
+			parens--
+		case c == '<' || c == '>':
+			if err := lx.redirect(&w, seg, &redirect); err != nil {
+				return err
+			}
+		case c == '#' && !w.started:
+			for lx.i < len(lx.src) && lx.src[lx.i] != '\n' {
+				lx.i++
+			}
+		default:
+			if err := lx.wordPart(&w); err != nil {
+				return err
+			}
+		}
+	}
+
+	if inSubst {
+		return unreadable("a $( has no )")
+	}
+
+	endSeg(false)
+	return nil
+}
+
+func (lx *lexer) peek(n int) byte {
+	if lx.i+n >= len(lx.src) {
+		return 0
+	}
+
+	return lx.src[lx.i+n]
+}
+
+// redirOp steps over the rest of a redirection operator: >, >>, >&, >|, <>,
+// <&, &>, &>>.
+func (lx *lexer) redirOp() {
+	for lx.i < len(lx.src) && strings.IndexByte("<>&|", lx.src[lx.i]) >= 0 {
+		lx.i++
+	}
+}
+
+// redirect reads a redirection at < or >. A word of digits right before it
+// is the file descriptor, not an argument. <( and >( are process
+// substitutions: the ( is read as a list of its own.
+func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
+	if w.started && !w.dynamic && isDigits(w.b.String()) {
+		*w = wordState{}
+	}
+
+	if w.started {
+		word := Word{Text: w.b.String(), Dynamic: w.dynamic}
+		*w = wordState{}
+		if *target {
+			*target = false
+		} else {
+			seg.Words = append(seg.Words, word)
+		}
+	}
+
+	if lx.peek(1) == '(' {
+		lx.i++ // the ( starts a list
+		return nil
+	}
+
+	if strings.HasPrefix(lx.src[lx.i:], "<<<") {
+		lx.i += 3
+		return lx.hereString(seg)
+	}
+
+	if strings.HasPrefix(lx.src[lx.i:], "<<") {
+		lx.i += 2
+		return lx.hereDoc(seg)
+	}
+
+	lx.i++
+	lx.redirOp()
+	*target = true
+	return nil
+}
+
+// hereString reads the word after <<< as text given to the command.
+func (lx *lexer) hereString(seg *rawSeg) error {
+	lx.blanks()
+	var w wordState
+	for lx.i < len(lx.src) && !isBreak(lx.src[lx.i]) {
+		if err := lx.wordPart(&w); err != nil {
+			return err
+		}
+	}
+
+	seg.Stdin = append(seg.Stdin, w.b.String())
+	return nil
+}
+
+// hereDoc reads the delimiter of a here-document. The body is read at the
+// next new line (bodies).
+func (lx *lexer) hereDoc(seg *rawSeg) error {
+	h := heredoc{seg: seg}
+	if lx.peek(0) == '-' {
+		h.strip = true
+		lx.i++
+	}
+
+	lx.blanks()
+	var w wordState
+	start := lx.i
+	for lx.i < len(lx.src) && !isBreak(lx.src[lx.i]) {
+		if err := lx.wordPart(&w); err != nil {
+			return err
+		}
+	}
+
+	raw := lx.src[start:lx.i]
+	if !w.started || w.dynamic {
+		return unreadable("a here-document has no plain delimiter")
+	}
+
+	h.delim = w.b.String()
+	h.quoted = strings.ContainsAny(raw, `'"\`)
+	lx.pending = append(lx.pending, h)
+	return nil
+}
+
+// bodies reads the bodies of the pending here-documents, which start at the
+// current position (just after a new line).
+func (lx *lexer) bodies() error {
+	docs := lx.pending
+	lx.pending = nil
+	for _, h := range docs {
+		var body []string
+		found := false
+		for lx.i < len(lx.src) {
+			end := strings.IndexByte(lx.src[lx.i:], '\n')
+			line := lx.src[lx.i:]
+			next := len(lx.src)
+			if end >= 0 {
+				line = lx.src[lx.i : lx.i+end]
+				next = lx.i + end + 1
+			}
+
+			lx.i = next
+			check := line
+			if h.strip {
+				check = strings.TrimLeft(line, "\t")
+			}
+
+			if check == h.delim {
+				found = true
+				break
+			}
+
+			body = append(body, line)
+		}
+
+		if !found {
+			return unreadable("a here-document does not end")
+		}
+
+		text := strings.Join(body, "\n")
+		if !h.quoted {
+			if err := lx.expandBody(text); err != nil {
+				return err
+			}
+		}
+
+		h.seg.Stdin = append(h.seg.Stdin, text)
+	}
+
+	return nil
+}
+
+// expandBody finds the command substitutions in the body of a here-document
+// that is not quoted: the shell runs them.
+func (lx *lexer) expandBody(text string) error {
+	sub := &lexer{src: text, depth: lx.depth}
+	var w wordState
+	for sub.i < len(sub.src) {
+		switch sub.src[sub.i] {
+		case '\\':
+			sub.i += 2
+		case '$':
+			if err := sub.dollar(&w, true); err != nil {
+				return err
+			}
+		case '`':
+			if err := sub.backtick(&w); err != nil {
+				return err
+			}
+		default:
+			sub.i++
+		}
+	}
+
+	lx.out = append(lx.out, sub.out...)
+	return nil
+}
+
+func (lx *lexer) blanks() {
+	for lx.i < len(lx.src) && (lx.src[lx.i] == ' ' || lx.src[lx.i] == '\t') {
+		lx.i++
+	}
+}
+
+// isBreak says whether c ends a word outside quotes.
+func isBreak(c byte) bool {
+	return strings.IndexByte(" \t\n;&|()<>", c) >= 0
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// wordPart reads one part of a word at the current position: a quoted
+// text, an escape, an expansion or one plain character.
+func (lx *lexer) wordPart(w *wordState) error {
+	c := lx.src[lx.i]
+	switch c {
+	case '\'':
+		end := strings.IndexByte(lx.src[lx.i+1:], '\'')
+		if end < 0 {
+			return unreadable("a ' has no end")
+		}
+
+		w.add(lx.src[lx.i+1 : lx.i+1+end])
+		lx.i += end + 2
+		return nil
+	case '"':
+		lx.i++
+		return lx.double(w)
+	case '\\':
+		switch lx.peek(1) {
+		case 0:
+			w.add(`\`)
+			lx.i++
+		case '\n':
+			lx.i += 2
+		default:
+			w.add(lx.src[lx.i+1 : lx.i+2])
+			lx.i += 2
+		}
+
+		return nil
+	case '$':
+		return lx.dollar(w, false)
+	case '`':
+		return lx.backtick(w)
+	}
+
+	w.add(lx.src[lx.i : lx.i+1])
+	lx.i++
+	return nil
+}
+
+// double reads the inside of a "...", the opening quote already read.
+func (lx *lexer) double(w *wordState) error {
+	w.started = true
+	for lx.i < len(lx.src) {
+		c := lx.src[lx.i]
+		switch c {
+		case '"':
+			lx.i++
+			return nil
+		case '\\':
+			next := lx.peek(1)
+			switch {
+			case next == '\n':
+				lx.i += 2
+			case next != 0 && strings.IndexByte("$`\"\\", next) >= 0:
+				w.add(string(next))
+				lx.i += 2
+			default:
+				w.add(`\`)
+				lx.i++
+			}
+		case '$':
+			if err := lx.dollar(w, true); err != nil {
+				return err
+			}
+		case '`':
+			if err := lx.backtick(w); err != nil {
+				return err
+			}
+		default:
+			w.add(string(c))
+			lx.i++
+		}
+	}
+
+	return unreadable(`a " has no end`)
+}
+
+// dollar reads an expansion at $.
+func (lx *lexer) dollar(w *wordState, quoted bool) error {
+	next := lx.peek(1)
+	switch {
+	case next == '(' && lx.peek(2) == '(':
+		return lx.arithmetic(w)
+	case next == '(':
+		lx.i += 2
+		w.started, w.dynamic = true, true
+		return lx.substitution()
+	case next == '{':
+		return lx.braced(w)
+	case next == '\'' && !quoted:
+		lx.i++
+		return lx.ansiC(w)
+	case next == '"' && !quoted:
+		lx.i += 2
+		return lx.double(w)
+	case isNameStart(next) || (next != 0 && strings.IndexByte("@*#?$!-0123456789", next) >= 0):
+		lx.i += 2
+		if isNameStart(next) {
+			for lx.i < len(lx.src) && isNameChar(lx.src[lx.i]) {
+				lx.i++
+			}
+		}
+
+		w.started, w.dynamic = true, true
+		return nil
+	}
+
+	w.add("$")
+	lx.i++
+	return nil
+}
+
+// substitution reads the list inside $( ), the $( already read, and keeps
+// its commands.
+func (lx *lexer) substitution() error {
+	if lx.depth+1 > maxDepth {
+		return unreadable("it nests too deep")
+	}
+
+	sub := &lexer{src: lx.src, i: lx.i, depth: lx.depth + 1}
+	if err := sub.list(true); err != nil {
+		return err
+	}
+
+	lx.i = sub.i
+	lx.out = append(lx.out, sub.out...)
+	return nil
+}
+
+// backtick reads `...`. Inside, \` \\ and \$ stand for the character.
+func (lx *lexer) backtick(w *wordState) error {
+	var inner strings.Builder
+	j := lx.i + 1
+	for ; j < len(lx.src) && lx.src[j] != '`'; j++ {
+		if lx.src[j] == '\\' && j+1 < len(lx.src) && strings.IndexByte("`\\$", lx.src[j+1]) >= 0 {
+			j++
+		}
+
+		inner.WriteByte(lx.src[j])
+	}
+
+	if j >= len(lx.src) {
+		return unreadable("a ` has no end")
+	}
+
+	segs, err := parseScript(inner.String(), lx.depth+1)
+	if err != nil {
+		return err
+	}
+
+	lx.out = append(lx.out, segs...)
+	lx.i = j + 1
+	w.started, w.dynamic = true, true
+	return nil
+}
+
+// arithmetic reads $(( )). A command inside one is refused.
+func (lx *lexer) arithmetic(w *wordState) error {
+	end := strings.Index(lx.src[lx.i:], "))")
+	if end < 0 {
+		return unreadable("a $(( has no ))")
+	}
+
+	inner := lx.src[lx.i+3 : lx.i+end]
+	if strings.ContainsAny(inner, "`") || strings.Contains(inner, "$(") {
+		return unreadable("a command inside $(( ))")
+	}
+
+	lx.i += end + 2
+	w.started, w.dynamic = true, true
+	return nil
+}
+
+// braced reads ${...}. A command inside one is refused.
+func (lx *lexer) braced(w *wordState) error {
+	end := strings.IndexByte(lx.src[lx.i:], '}')
+	if end < 0 {
+		return unreadable("a ${ has no }")
+	}
+
+	inner := lx.src[lx.i+2 : lx.i+end]
+	if strings.ContainsAny(inner, "`\"'") || strings.Contains(inner, "$(") || strings.Contains(inner, "${") {
+		return unreadable("an expansion inside ${ }")
+	}
+
+	lx.i += end + 1
+	w.started, w.dynamic = true, true
+	return nil
+}
+
+// ansiC reads $'...', the $ already read. The escapes are kept as written,
+// except \' and \\; the text is close enough to find a command name.
+func (lx *lexer) ansiC(w *wordState) error {
+	j := lx.i + 1
+	var b strings.Builder
+	for ; j < len(lx.src) && lx.src[j] != '\''; j++ {
+		if lx.src[j] == '\\' && j+1 < len(lx.src) {
+			j++
+			if lx.src[j] != '\'' && lx.src[j] != '\\' {
+				// Another escape can make any character: the text is not known.
+				w.dynamic = true
+				b.WriteByte('\\')
+			}
+		}
+
+		b.WriteByte(lx.src[j])
+	}
+
+	if j >= len(lx.src) {
+		return unreadable("a $' has no end")
+	}
+
+	w.add(b.String())
+	lx.i = j + 1
+	return nil
+}
+
+func isNameStart(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isNameChar(c byte) bool {
+	return isNameStart(c) || (c >= '0' && c <= '9')
+}

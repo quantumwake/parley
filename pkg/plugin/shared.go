@@ -457,7 +457,12 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		return fmt.Errorf("post %s: %w", strings.TrimPrefix(kind, "post."), err)
 	}
 
-	env, err := GuardWrite(ctx, env, WriteIntent{Action: "post", Channel: name, Kind: strings.TrimPrefix(kind, "post.")})
+	action, err := postAction(event.Kind("post."+strings.TrimPrefix(kind, "post.")), o.action)
+	if err != nil {
+		return fmt.Errorf("post %s: %w", strings.TrimPrefix(kind, "post."), err)
+	}
+
+	env, err = GuardWrite(ctx, env, WriteIntent{Action: "post", Channel: name, Kind: strings.TrimPrefix(kind, "post.")})
 	if err != nil {
 		return err
 	}
@@ -492,6 +497,10 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	}
 
 	content := map[string]any{"text": text}
+	if action != nil {
+		content["action"] = action
+	}
+
 	if k == event.KindPostClose {
 		content["outcome"] = o.outcome
 	}
@@ -1935,6 +1944,7 @@ type postOptions struct {
 	decide       string
 	partOf       string
 	labels       []string
+	action       string // --action key=value,... of an ask (postaction.go)
 }
 
 // WithLodestar fills objective / assessment fields (and a work post's

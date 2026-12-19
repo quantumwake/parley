@@ -32,6 +32,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/conversation"
 	"github.com/quantumwake/parley/pkg/event"
+	"github.com/quantumwake/parley/pkg/gate"
 	"github.com/quantumwake/parley/pkg/naming"
 	"github.com/quantumwake/parley/pkg/store"
 )
@@ -243,9 +244,18 @@ func shownWho(slack map[string]json.RawMessage) string {
 // and the answer says it is for this question. Any other row is ignored, so
 // a false answer that comes first changes nothing.
 func judgeApproval(rows []approvalRow, qid, needs string, c approvalWho) Approval {
-	v := judgeRows(rows, qid, needs, c)
+	v, _, _ := judgeApprovalRows(rows, qid, needs, c)
+	return v
+}
+
+// judgeApprovalRows is judgeApproval, with the question and the answer that
+// it judged (nil when it found none). The approval gate reads the action and
+// the time of the decision from them (gateevidence.go).
+func judgeApprovalRows(rows []approvalRow, qid, needs string, c approvalWho) (Approval, *approvalRow, *approvalRow) {
+	v, answer := judgeRows(rows, qid, needs, c)
+	question := firstRowWithID(rows, qid)
 	if v.Exit != ApproveYes {
-		return v
+		return v, question, answer
 	}
 
 	// A row that will not decode is counted in the positions and skipped.
@@ -254,16 +264,15 @@ func judgeApproval(rows []approvalRow, qid, needs string, c approvalWho) Approva
 	//     answer would not be the position of the question that parley found,
 	//     and the check would already be exit 2.
 	//   - After the question it could be a second answer of the gateway, a
-	//     refusal. A yes is not possible then. A new question stands after
-	//     the bad row, so asking again always helps.
-	question := firstRowWithID(rows, qid)
+	//     refusal or a revocation. A yes is not possible then. A new question
+	//     stands after the bad row, so asking again always helps.
 	for _, pos := range c.Unreadable {
 		if question != nil && pos > question.Pos {
-			return noProof(fmt.Sprintf("a row after the question cannot be read (position %d); ask again", pos))
+			return noProof(fmt.Sprintf("a row after the question cannot be read (position %d); ask again", pos)), question, answer
 		}
 	}
 
-	return v
+	return v, question, answer
 }
 
 // approvalWho is who asks, and what the check knows around the rows.
@@ -285,69 +294,36 @@ func sameSeat(by, me string) bool {
 	return by != "" && me != "" && by == me
 }
 
-func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
-	slug, gw, now := c.Slug, c.Gateway, c.Now
-	if needs != "" && !ValidNeeds(needs) {
-		return noProof("--needs is merge, release or delete")
-	}
-
-	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
-		return noProof("no Slack gateway is pinned; run `parley join` for this channel")
-	}
-
-	if gw.Changed {
-		return noProof("the Slack gateway member changed; ask your user to run `parley gateway confirm` in a terminal")
-	}
-
-	question := firstRowWithID(rows, qid)
+// judgeRows judges the rows, and answers the gateway's first answer that it
+// judged (nil when there is none).
+func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) (Approval, *approvalRow) {
+	question, qNeeds, v := judgeQuestion(rows, qid, needs, c)
 	if question == nil {
-		return noProof("no row with this id in the channel")
+		return v, nil
 	}
 
-	if question.E.Kind != event.KindPostQuestion && !question.E.Kind.IsAsk() {
-		return noProof("the first row with this id is not a question to a person")
-	}
-
-	if c.Me == "" {
-		return noProof("parley does not know which identity runs this check")
-	}
-
-	if !sameSeat(question.E.By, c.Me) {
-		return noProof("the question was written by " + cleanField(question.E.By) + " and this check runs as " + cleanField(c.Me))
-	}
-
-	if why := keyProblem(question.E.Content); why != "" {
-		return noProof("the question " + why)
-	}
-
-	qc := contentMap(question.E.Content)
-	if present(qc["choices"]) {
-		return noProof("the question has choices; parley does not check those yet")
-	}
-
-	qNeeds, ok := questionNeeds(question.E.Kind, qc)
-	if !ok {
-		return noProof("the question has a needs that parley does not know, or that does not agree with its kind")
-	}
-
-	if qNeeds != needs {
-		return noProof(needsReason(qNeeds, needs))
-	}
-
-	stamped, others := stampedAnswers(rows, question, qid, gw)
+	stamped, others := stampedAnswers(rows, question, qid, c.Gateway)
 	if len(stamped) == 0 {
-		return noProof(fmt.Sprintf("no answer with the gateway's stamp (%d without it ignored)", others))
+		return noProof(fmt.Sprintf("no answer with the gateway's stamp (%d without it ignored)", others)), nil
 	}
 
 	var verdicts []Approval
 	for _, a := range stamped {
-		verdicts = append(verdicts, judgeAnswer(a, *question, qNeeds, now))
+		verdicts = append(verdicts, judgeAnswer(a, *question, qNeeds, c.Now))
+	}
+
+	// A revocation wins, whatever the order of the rows (statefs-slack
+	// SPEC-0010 §4).
+	for i, v := range verdicts {
+		if v.Exit == ApproveNo && strings.HasPrefix(v.Line, "revoked:") {
+			return v, &stamped[i]
+		}
 	}
 
 	first := verdicts[0]
 	for _, v := range verdicts[1:] {
 		if v.Exit != first.Exit {
-			return noProof("the gateway's answers do not agree")
+			return noProof("the gateway's answers do not agree"), &stamped[0]
 		}
 	}
 
@@ -355,7 +331,61 @@ func judgeRows(rows []approvalRow, qid, needs string, c approvalWho) Approval {
 		first.Line += " Asked by another session: " + cleanField(shortSession(asked)) + "."
 	}
 
-	return first
+	return first, &stamped[0]
+}
+
+// judgeQuestion finds and checks the question. It answers nil and why not
+// when there is no question that an answer can approve.
+func judgeQuestion(rows []approvalRow, qid, needs string, c approvalWho) (*approvalRow, string, Approval) {
+	slug, gw := c.Slug, c.Gateway
+	if needs != "" && !ValidNeeds(needs) {
+		return nil, "", noProof("--needs is merge, release or delete")
+	}
+
+	if gw.Name == "" || !isGatewayCandidate(slug, gw.Name) {
+		return nil, "", noProof("no Slack gateway is pinned; run `parley join` for this channel")
+	}
+
+	if gw.Changed {
+		return nil, "", noProof("the Slack gateway member changed; ask your user to run `parley gateway confirm` in a terminal")
+	}
+
+	question := firstRowWithID(rows, qid)
+	if question == nil {
+		return nil, "", noProof("no row with this id in the channel")
+	}
+
+	if question.E.Kind != event.KindPostQuestion && !question.E.Kind.IsAsk() {
+		return nil, "", noProof("the first row with this id is not a question to a person")
+	}
+
+	if c.Me == "" {
+		return nil, "", noProof("parley does not know which identity runs this check")
+	}
+
+	if !sameSeat(question.E.By, c.Me) {
+		return nil, "", noProof("the question was written by " + cleanField(question.E.By) + " and this check runs as " + cleanField(c.Me))
+	}
+
+	if why := keyProblem(question.E.Content); why != "" {
+		return nil, "", noProof("the question " + why)
+	}
+
+	qc := contentMap(question.E.Content)
+	if present(qc["choices"]) {
+		return nil, "", noProof("the question has choices; parley does not check those yet")
+	}
+
+	qNeeds, ok := questionNeeds(question.E.Kind, qc)
+	if !ok {
+		return nil, "", noProof("the question has a needs that parley does not know, or that does not agree with its kind")
+	}
+
+	if qNeeds != needs {
+		return nil, "", noProof(needsReason(qNeeds, needs))
+	}
+
+	return question, qNeeds, Approval{}
 }
 
 // questionNeeds is the permission that a question needs: the word in its kind
@@ -464,11 +494,19 @@ func judgeAnswer(a, question approvalRow, qNeeds string, now time.Time) Approval
 
 	who := shownWho(slack)
 	label := cleanField(question.E.ID)
+	if decision == "revoked" {
+		return Approval{Exit: ApproveNo, Line: "revoked: " + who + " revoked the approval of " + label + needsSuffix(qNeeds) + ". Do not act."}
+	}
+
 	switch decision {
 	case "approved":
+		if why := answerAction(contentMap(question.E.Content), slack); why != "" {
+			return noProof(why)
+		}
+
 		return Approval{Exit: ApproveYes, Line: "approved: " + who + " approved " + label + needsSuffix(qNeeds) + "."}
 	case "refused":
-		return Approval{Exit: ApproveNo, Line: "refused: " + who + " refused " + label + needsSuffix(qNeeds) + ". Do not act."}
+		return Approval{Exit: ApproveNo, Line: "refused: " + who + " refused " + label + needsSuffix(qNeeds) + reasonSuffix(slack) + ". Do not act."}
 	}
 
 	return noProof("the answer is not approved or refused")
@@ -499,6 +537,38 @@ func answerNeeds(answer, question event.Kind, qNeeds string, slack map[string]js
 	}
 
 	return ""
+}
+
+// answerAction says why a decision is not for the action of the question,
+// or "". A question with an action is approved only by a decision that
+// carries the same action (statefs-slack SPEC-0010 §3).
+func answerAction(question, slack map[string]json.RawMessage) string {
+	raw, has := question["action"]
+	if !has {
+		return ""
+	}
+
+	asked, err := gate.ParseAction(raw)
+	if err != nil {
+		return "the question's action cannot be read: " + err.Error()
+	}
+
+	decided, err := gate.ParseAction(slack["action"])
+	if err != nil || !decided.Equal(asked) {
+		return "the decision does not carry the action of the question"
+	}
+
+	return ""
+}
+
+// reasonSuffix is the reason of a refusal, cleaned, or "".
+func reasonSuffix(slack map[string]json.RawMessage) string {
+	reason, _ := textOf(slack["reason"])
+	if reason = cleanMax(reason, 300); reason == "" {
+		return ""
+	}
+
+	return " (reason: " + reason + ")"
 }
 
 func needsSuffix(needs string) string {
@@ -588,14 +658,25 @@ var approvalStore = StoreFromEnv
 // exit code of `parley approve check`: 0 only when the rows prove a yes. An
 // error is for a channel that cannot be read; the exit is never 0 then.
 func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w io.Writer) (int, error) {
-	st, err := approvalStore(env)
+	v, _, _, err := readApproval(ctx, env, channel, qid, needs)
 	if err != nil {
 		return ApproveNoProof, err
 	}
 
+	return say(w, v)
+}
+
+// readApproval reads the rows of a channel and judges question qid. It
+// answers the verdict, and the question and the answer it judged.
+func readApproval(ctx context.Context, env Env, channel, qid, needs string) (Approval, *approvalRow, *approvalRow, error) {
+	st, err := approvalStore(env)
+	if err != nil {
+		return Approval{}, nil, nil, err
+	}
+
 	id, same, err := channelNamed(ctx, env, st, channel)
 	if err != nil {
-		return ApproveNoProof, err
+		return Approval{}, nil, nil, err
 	}
 
 	if len(same) > 0 {
@@ -604,7 +685,7 @@ func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w i
 			ids[i] = cleanField(s)
 		}
 
-		return say(w, Approval{Exit: ApproveNoProof, Line: "no proof, do not act: " + fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"})
+		return noProof(fmt.Sprint(len(ids)) + " channels have this name (" + strings.Join(ids, ", ") + "); use the id of one with --channel"), nil, nil, nil
 	}
 
 	// The head is read first. The statefs client ends a scan with no error
@@ -613,20 +694,21 @@ func CheckApproval(ctx context.Context, env Env, channel, qid, needs string, w i
 	// is no proof.
 	head, err := st.Head(ctx, id)
 	if err != nil {
-		return ApproveNoProof, err
+		return Approval{}, nil, nil, err
 	}
 
 	rows, bad, err := collectApprovalRows(conversation.Attach(st, id).Scan(ctx, store.Position(0), 0))
 	if err != nil {
-		return ApproveNoProof, err
+		return Approval{}, nil, nil, err
 	}
 
 	if got := int64(len(rows) + len(bad)); got < int64(head) {
-		return say(w, Approval{Exit: ApproveNoProof, Line: fmt.Sprintf("no proof, do not act: parley read %d rows, the channel has %d; read again", got, int64(head))})
+		return noProof(fmt.Sprintf("parley read %d rows, the channel has %d; read again", got, int64(head))), nil, nil, nil
 	}
 
 	slug, gw := pinnedGateway(env)
-	return say(w, judgeApproval(rows, qid, needs, approvalWho{Slug: slug, Gateway: gw, Me: authorOf(env), Session: env.Session, Now: judgeNow(), Unreadable: bad}))
+	v, q, a := judgeApprovalRows(rows, qid, needs, approvalWho{Slug: slug, Gateway: gw, Me: authorOf(env), Session: env.Session, Now: judgeNow(), Unreadable: bad})
+	return v, q, a, nil
 }
 
 // say prints the line of a verdict, and answers its exit. A line that cannot
