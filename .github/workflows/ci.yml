@@ -25,8 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: commit addresses
+      - name: commit authors are organization members
         env:
+          GH_TOKEN: ${{ github.token }}
+          ORG_MEMBERS_TOKEN: ${{ secrets.ORG_MEMBERS_TOKEN }}
+          REPO: ${{ github.repository }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: scripts/check-commit-emails.sh "$BASE..$HEAD"
