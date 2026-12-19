@@ -4,8 +4,10 @@
 // installed. Some people want the reverse: parley off for every session,
 // and on only in one or a few project directories.
 //
-// Decision: two switches, each a small file that says "on" or "off".
+// Decision: three switches, each a small file that says "on" or "off".
 //
+//   - A session rule lives in ~/.parley/sessions/<session id>/scope
+//     (session.go). It is for one agent session, wherever it runs.
 //   - The machine default lives in ~/.parley/scope (PARLEY_HOME/scope). No
 //     file means on, which is how parley behaved before this switch.
 //   - A project rule lives in .parley-scope in a project directory. It is
@@ -16,7 +18,8 @@
 //     subdirectory and every worktree. Outside a repository only the
 //     directory itself is read.
 //
-// The nearest project rule wins over the machine default. A rule file that
+// The session rule wins over the project rule, and the nearest project rule
+// wins over the machine default. A rule file that
 // exists but does not say "on" or "off" counts as off: parley records what
 // people type, so a rule it cannot read must not switch recording on.
 //
@@ -54,6 +57,7 @@ type Source string
 
 // The switches, most specific first.
 const (
+	SourceSession Source = "session rule"
 	SourceProject Source = "project rule"
 	SourceMachine Source = "machine default"
 	SourceBuiltIn Source = "built-in default"
@@ -97,8 +101,9 @@ func (a Answer) Why() string {
 // MachinePath is ~/.parley/scope, or PARLEY_HOME/scope.
 func MachinePath() string { return filepath.Join(profile.Home(), MachineFile) }
 
-// At is the answer for dir. An empty dir is the process's working
-// directory; with neither, only the machine default is read.
+// At is the answer for dir, for a session with no rule of its own (see
+// For). An empty dir is the process's working directory; with neither,
+// only the machine default is read.
 func At(dir string) Answer {
 	if dir == "" {
 		dir, _ = os.Getwd()
@@ -178,17 +183,21 @@ func SetMachine(on bool) (changed bool, err error) {
 // (profile.ProjectRoot). It answers the file written and whether it
 // changed.
 func SetProject(dir string, on bool) (path string, changed bool, err error) {
-	path = filepath.Join(profile.ProjectRoot(dir), ProjectFile)
+	return setRule(filepath.Join(profile.ProjectRoot(dir), ProjectFile), on, 0o644)
+}
+
+// setRule writes on or off to a rule file, unless it already says so.
+func setRule(file string, on bool, mode os.FileMode) (path string, changed bool, err error) {
 	word := Off
 	if on {
 		word = On
 	}
 
-	if got, err := readWord(path); err == nil && got == word {
-		return path, false, nil
+	if got, err := readWord(file); err == nil && got == word {
+		return file, false, nil
 	}
 
-	return path, true, writeWord(path, word, 0o644)
+	return file, true, writeWord(file, word, mode)
 }
 
 // ClearProject removes the project rule that applies to dir, so the

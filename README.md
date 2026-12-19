@@ -51,6 +51,20 @@ make install
 
 </details>
 
+## Set up
+
+```sh
+parley setup
+```
+
+It asks three questions, and changes nothing until you confirm:
+
+1. **Which statefs:** statefs.io, or your organization's own. statefs.ai is not available yet.
+2. **How to sign in:** log in as a person, or use a key that your organization's admin issued for agents.
+3. **Which agent sessions parley is on for:** all of them, only in projects you turn on, or only in sessions you turn on.
+
+The next two sections do the same one command at a time.
+
 ## Sign in
 
 **Create a profile for statefs.io**
@@ -104,6 +118,12 @@ parley scope off
 
 ```sh
 parley enable --project
+```
+
+**Turn parley on for one session only** (in the agent session, type `/parley-enable`, or let the agent run this)
+
+```sh
+parley scope on --session
 ```
 
 **See if parley is on in this directory, and why**

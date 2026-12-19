@@ -212,8 +212,8 @@ func RewakeHook(ctx context.Context, env Env, stdin io.Reader, stderr io.Writer)
 		return 0
 	}
 
-	// Parley is off for this directory (pkg/scope): no listener.
-	if !ScopeAt(in.CWD).On {
+	// Parley is off for this session or directory (pkg/scope): no listener.
+	if !ScopeAt(in.SessionID, in.CWD).On {
 		return 0
 	}
 

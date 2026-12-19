@@ -24,9 +24,9 @@ func realScope(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PARLEY_HOME", filepath.Join(home, ".parley"))
 	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(home, "config.json"))
-	ScopeAt = scope.At
+	ScopeAt = scope.For
 	t.Cleanup(func() {
-		ScopeAt = func(string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }
+		ScopeAt = func(string, string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }
 	})
 }
 
@@ -47,8 +47,17 @@ func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 // disk, nothing on the network, and no enrollment even with an enrollment
 // URL waiting.
 func TestHooksDoNothingWhereParleyIsOff(t *testing.T) {
+	for name, turnOff := range map[string]func() error{
+		"off for the machine": func() error { _, err := scope.SetMachine(false); return err },
+		"off for the session": func() error { _, _, err := scope.SetSession("s-off", false); return err },
+	} {
+		t.Run(name, func(t *testing.T) { hooksDoNothing(t, turnOff) })
+	}
+}
+
+func hooksDoNothing(t *testing.T, turnOff func() error) {
 	realScope(t)
-	if _, err := scope.SetMachine(false); err != nil {
+	if err := turnOff(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,17 +112,26 @@ func TestHooksDoNothingWhereParleyIsOff(t *testing.T) {
 	}
 }
 
-// The same machine, with the project turned on: the session start enrolls
+// The same machine, with the project or the session turned on: the start enrolls
 // as it always did. This is what proves the test above is not passing
 // because the hook was never going to do anything.
-func TestHooksRunWhereAProjectTurnsParleyOn(t *testing.T) {
+func TestHooksRunWhereParleyIsTurnedOn(t *testing.T) {
+	for name, turnOn := range map[string]func(project string) error{
+		"on for the project": func(p string) error { _, _, err := scope.SetProject(p, true); return err },
+		"on for the session": func(string) error { _, _, err := scope.SetSession("s-on", true); return err },
+	} {
+		t.Run(name, func(t *testing.T) { hooksRun(t, turnOn) })
+	}
+}
+
+func hooksRun(t *testing.T, turnOn func(project string) error) {
 	realScope(t)
 	if _, err := scope.SetMachine(false); err != nil {
 		t.Fatal(err)
 	}
 
 	project := t.TempDir()
-	if _, _, err := scope.SetProject(project, true); err != nil {
+	if err := turnOn(project); err != nil {
 		t.Fatal(err)
 	}
 

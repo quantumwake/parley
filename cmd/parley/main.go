@@ -261,7 +261,9 @@ organization, which the profile's tenant remembers)
                                 due); never signs in: with no usable sign-in it exits 3
 
 SETUP
-  parley setup [auto|claude|antigravity|grok|codex|cursor]
+  parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
+                                  person's login or a key), and which sessions parley is on for
+  parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
                                   auto detects whichever of those is present
                                   each host gets its hooks and the parley skill, which teaches the
@@ -299,6 +301,9 @@ SETUP
   parley scope on|off --project parley on (or off) for this project: the git root, or this
                                   directory outside git (.parley-scope); the nearest rule wins
   parley scope clear --project  remove this project's rule; the machine default decides again
+  parley scope on|off --session  parley on (or off) for this agent session only; it wins over the
+                                  project and the machine. On starts now: nothing earlier is recorded
+  parley scope clear --session  remove this session's rule
   parley enable --project       the same as parley scope on --project
   parley disable --project      the same as parley scope off --project
   parley statusline             one line for a CLI status line: this session's handle and identity
@@ -1579,13 +1584,22 @@ func printProfileLines(w io.Writer, env plugin.Env) {
 // per-conversation counts it used to. Local files only, so it is cheap
 // enough to be redrawn constantly.
 func cmdStatusLine(args []string) error {
-	// Where parley is off (pkg/scope) the status line is empty: a session
-	// parley does not record has nothing of parley's to show.
-	if cwd, _ := os.Getwd(); !plugin.ScopeAt(cwd).On {
-		return nil
+	env := plugin.EnvFromProcess()
+
+	// Claude Code names the session on stdin, not in the environment: a
+	// derived session is this statusline process's own, not Claude's.
+	if plugin.HostSessionFromEnv() == "" {
+		if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
+			env = plugin.ForSession(env, plugin.SessionFromStatusInput(os.Stdin, 300*time.Millisecond))
+		}
 	}
 
-	env := plugin.EnvFromProcess()
+	// Where parley is off (pkg/scope) the status line is empty: a session
+	// parley does not record has nothing of parley's to show.
+	cwd, _ := os.Getwd()
+	if !plugin.ScopeAt(env.Session, cwd).On {
+		return nil
+	}
 
 	for _, a := range args {
 		switch a {
@@ -1596,17 +1610,8 @@ func cmdStatusLine(args []string) error {
 		}
 	}
 
-	// Claude Code names the session on stdin, not in the environment: a
-	// derived session is this statusline process's own, not Claude's.
-	if plugin.HostSessionFromEnv() == "" {
-		if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
-			env = plugin.ForSession(env, plugin.SessionFromStatusInput(os.Stdin, 300*time.Millisecond))
-		}
-	}
-
 	// The identity the line names is the one this session posts as: its
 	// pins, read for the session the line is drawn for (local files only).
-	cwd, _ := os.Getwd()
 	return plugin.StatusLineWho(env.ResolveActing(env.Session, cwd), os.Stdout)
 }
 
@@ -1614,7 +1619,7 @@ func cmdStatusLine(args []string) error {
 func statusFacts(ctx context.Context, env plugin.Env, w io.Writer) {
 	acting, pinnedBy := plugin.ActingEnvBy(env)
 	printProfileLines(w, env)
-	fmt.Fprintf(w, "parley:     %s\n", scopeStatusLine(mustGetwd()))
+	fmt.Fprintf(w, "parley:     %s\n", scopeStatusLine(env.Session, mustGetwd()))
 	fmt.Fprintf(w, "config:     %s\n", plugin.ConfigPath())
 	fmt.Fprintf(w, "directory:  %s\n", orNone(acting.Directory))
 	fmt.Fprintf(w, "statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))

@@ -1,11 +1,11 @@
 ---
 name: parley-enable
 description: >
-  Start recording this session with parley again. Use when the user runs
-  /parley-enable, or asks to record this session again after
+  Turn parley on for this session. Use when the user runs /parley-enable,
+  asks to record this session, or asks to record it again after
   /parley-disable.
 metadata:
-  short-description: Record this session again
+  short-description: Turn parley on for this session
 ---
 
 # parley-enable
@@ -13,8 +13,12 @@ metadata:
 Run:
 
 ```bash
-parley record on
+parley scope on --session
 ```
 
-Recording resumes from now. What happened while it was off stays
-unrecorded, even when the session is resumed later.
+Parley is then on for this session only, also when it is off for the
+project or the machine. Recording starts now. What happened while it was
+off stays unrecorded, even when the session is resumed later.
+
+`parley scope clear --session` removes the rule, so the project or the
+machine decides again.

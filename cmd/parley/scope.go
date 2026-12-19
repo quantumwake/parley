@@ -9,6 +9,9 @@ package main
 //	parley scope on --project         on for this project (the git root, or this directory)
 //	parley scope off --project        off for this project
 //	parley scope clear --project      remove this project's rule
+//	parley scope on --session         on for this agent session, from now on
+//	parley scope off --session        off for this agent session
+//	parley scope clear --session      remove this session's rule
 //	parley enable --project           the same as parley scope on --project
 //	parley disable --project          the same as parley scope off --project
 //
@@ -21,14 +24,25 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/scope"
 )
 
-// cmdScope is `parley scope [on|off|clear] [--project]`.
+// scopeOver is what a `parley scope` verb applies to.
+type scopeOver string
+
+const (
+	overMachine scopeOver = ""
+	overProject scopeOver = "--project"
+	overSession scopeOver = "--session"
+)
+
+// cmdScope is `parley scope [on|off|clear] [--project|--session]`.
 func cmdScope(args []string, w io.Writer) error {
-	verb, project, err := scopeArgs(args)
+	verb, over, err := scopeArgs(args)
 	if err != nil {
 		return err
 	}
@@ -40,41 +54,82 @@ func cmdScope(args []string, w io.Writer) error {
 
 	switch {
 	case verb == "":
-		printScope(newPrinter(w), cwd)
+		printScope(newPrinter(w), plugin.EnvFromProcess().Session, cwd)
 		return nil
-	case verb == "clear" && project:
+	case over == overSession:
+		return sessionScope(w, plugin.EnvFromProcess(), cwd, verb)
+	case verb == "clear" && over == overProject:
 		return clearProjectScope(w, cwd)
 	case verb == "clear":
-		return errors.New("parley scope clear needs --project (`parley scope on` puts the machine back to the built-in default)")
-	case project:
+		return errors.New("parley scope clear needs --project or --session (`parley scope on` puts the machine back to the built-in default)")
+	case over == overProject:
 		return setProjectScope(w, cwd, verb == scope.On)
 	}
 
 	return setMachineScope(w, cwd, verb == scope.On)
 }
 
-// scopeArgs reads on|off|clear and --project, in any order.
-func scopeArgs(args []string) (verb string, project bool, err error) {
+// scopeArgs reads on|off|clear and --project or --session, in any order.
+func scopeArgs(args []string) (verb string, over scopeOver, err error) {
 	for _, a := range args {
 		switch a {
-		case "--project", "-project":
-			project = true
+		case "--project", "-project", "--session", "-session":
+			named := scopeOver("--" + strings.TrimLeft(a, "-"))
+			if over != overMachine && over != named {
+				return "", "", errors.New("parley scope: one of --project or --session")
+			}
+
+			over = named
 		case scope.On, scope.Off, "clear":
 			if verb != "" {
-				return "", false, errors.New("parley scope: one of on, off or clear")
+				return "", "", errors.New("parley scope: one of on, off or clear")
 			}
 
 			verb = a
 		default:
-			return "", false, fmt.Errorf("parley scope: unexpected %q (on, off, clear, --project)", a)
+			return "", "", fmt.Errorf("parley scope: unexpected %q (on, off, clear, --project, --session)", a)
 		}
 	}
 
-	if project && verb == "" {
-		return "", false, errors.New("parley scope --project needs on, off or clear")
+	if over != overMachine && verb == "" {
+		return "", "", fmt.Errorf("parley scope %s needs on, off or clear", over)
 	}
 
-	return verb, project, nil
+	return verb, over, nil
+}
+
+// sessionScope is `parley scope on|off|clear --session`, in an agent session.
+func sessionScope(w io.Writer, env plugin.Env, dir, verb string) error {
+	var changed bool
+	var err error
+	if verb == "clear" {
+		changed, err = plugin.ClearSessionScope(env, dir, time.Now())
+	} else {
+		changed, err = plugin.SetSessionScope(env, dir, verb == scope.On, time.Now())
+	}
+
+	if err != nil {
+		return fmt.Errorf("parley scope %s --session: %w", verb, err)
+	}
+
+	here := scope.For(env.Session, dir)
+	msg := "parley is off for this session: its hooks record nothing and send nothing"
+	if here.On {
+		msg = "parley is on for this session from now on; what happened while it was off stays unrecorded"
+	}
+
+	if !changed {
+		msg = "no change: parley is " + here.Word() + " for this session"
+	}
+
+	if p := newPrinter(w); p.Styled() {
+		p.Success("%s", msg)
+		p.Fields(termui.F("decided by", here.Why()))
+		return nil
+	}
+
+	fmt.Fprintf(w, "%s\ndecided by: %s\n", msg, here.Why())
+	return nil
 }
 
 // projectFlag takes --project out of enable/disable's arguments.
@@ -91,9 +146,10 @@ func projectFlag(args []string) (rest []string, project bool) {
 	return rest, project
 }
 
-// printScope is `parley scope` with no verb: the answer for dir, and why.
-func printScope(p *termui.Printer, dir string) {
-	here, machine := scope.At(dir), scope.Machine()
+// printScope is `parley scope` with no verb: the answer for session in dir,
+// and why.
+func printScope(p *termui.Printer, session, dir string) {
+	here, machine := scope.For(session, dir), scope.Machine()
 	if !p.Styled() {
 		p.Line("parley: %s", here.Word())
 		p.Line("directory: %s", dir)
@@ -262,7 +318,7 @@ func onWord(on bool) string {
 
 // scopeStatusLine is the one line `parley status` prints about where
 // parley is on.
-func scopeStatusLine(dir string) string {
-	a := scope.At(dir)
+func scopeStatusLine(session, dir string) string {
+	a := scope.For(session, dir)
 	return a.Word() + " here (" + strings.TrimSpace(a.Why()) + ")"
 }

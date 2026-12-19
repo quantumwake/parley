@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	presenceSpawn = func(Env, string, string) error { return nil }
 	// No test reads this machine's ~/.parley/scope: parley is on for every
 	// test that does not ask otherwise (scope_test.go asks).
-	ScopeAt = func(string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }
+	ScopeAt = func(string, string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }
 	// No test asks GitHub for releases or starts the detached check; the
 	// upgrade tests point ReleaseAPI at their own fake release server.
 	ReleaseAPI = "http://127.0.0.1:1/repos/quantumwake/parley/releases/latest"

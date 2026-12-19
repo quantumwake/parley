@@ -274,13 +274,17 @@ func DefaultPinPath() string { return filepath.Join(Home(), "default") }
 
 // SessionPinPath is ~/.parley/sessions/<sid>/profile, or "" for a session
 // id that could not be a directory name.
-func SessionPinPath(session string) string {
+func SessionPinPath(session string) string { return SessionFile(session, "profile") }
+
+// SessionFile is ~/.parley/sessions/<sid>/<name>, or "" for a session id
+// that could not be a directory name.
+func SessionFile(session, name string) string {
 	session = strings.TrimSpace(session)
 	if session == "" || strings.ContainsAny(session, `/\`) || session == "." || session == ".." {
 		return ""
 	}
 
-	return filepath.Join(Home(), "sessions", session, "profile")
+	return filepath.Join(Home(), "sessions", session, name)
 }
 
 // checkUsable refuses to pin a profile that is not there: a pin to nothing

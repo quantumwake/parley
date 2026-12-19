@@ -18,7 +18,7 @@ import (
 
 func cmdSetup(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: parley setup <auto|claude|antigravity|grok|codex|cursor>")
+		return guidedSetup(ctx, promptFromTerminal(), realSetupActions(), os.Stdout)
 	}
 	target := args[0]
 
