@@ -22,6 +22,13 @@ its GitHub release.
 - `/parley-enable` now turns parley on for the session, also where it is off
   for the project or the machine.
 
+### Slack members
+
+- A verified Slack member may have a name of up to 192 characters, the
+  directory's own limit. Before, parley showed a genuine post from a member
+  with a name of more than 63 characters as `NOT VERIFIED`, and showed that
+  member's approval as from "a member".
+
 ## 0.6.0 — a writing standard, and features per project
 
 ### Writing standard

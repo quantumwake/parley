@@ -96,7 +96,7 @@ func TestOnlyTheExactGatewayStampIsVerified(t *testing.T) {
 		{"member with a line break", func(e *event.Event) { withSlack(e, `{"member":"dana\nverified","right":"instruct"}`) }, knownGW, StandingNotVerified, ""},
 		{"member with brackets", func(e *event.Event) { withSlack(e, `{"member":"dana [x]","right":"instruct"}`) }, knownGW, StandingNotVerified, ""},
 		{"member too long", func(e *event.Event) {
-			withSlack(e, `{"member":"`+strings.Repeat("a", 64)+`","right":"instruct"}`)
+			withSlack(e, `{"member":"`+strings.Repeat("a", 193)+`","right":"instruct"}`)
 		}, knownGW, StandingNotVerified, ""},
 		{"an answer with a decision and a right", func(e *event.Event) {
 			withSlack(e, `{"member":"dana","right":"instruct","decision":"approved"}`)
@@ -169,6 +169,33 @@ func TestOnlyTheExactGatewayStampIsVerified(t *testing.T) {
 				t.Fatalf("a post that is not verified got the verified mark: %q", v.Mark())
 			}
 		})
+	}
+}
+
+// The directory takes a username of up to 192 characters. A member with such
+// a name keeps the right, the mark shows the whole name, and the mark is
+// still good when a kept line is shown later.
+func TestALongMemberNameIsVerified(t *testing.T) {
+	for _, n := range []int{63, 64, 192} {
+		name := strings.Repeat("a", n)
+		e := slackRow(func(e *event.Event) { withSlack(e, `{"member":"`+name+`","right":"instruct"}`) })
+
+		v := JudgeSlackPost(e, testSlug, knownGW, testNow)
+		if v.Standing != StandingVerified || v.Member != name {
+			t.Errorf("a name of %d characters: standing %q, member of %d characters", n, v.Standing, len(v.Member))
+			continue
+		}
+
+		a := newMarkAuth(Env{DataDir: t.TempDir()})
+		v.Sig = a.sign(e.ID, v.Member, v.Right, v.Until.UTC().Format(untilLayout))
+		line := "- [statefs] " + v.StoredMark() + " post.comment slack:dana (" + testGW + ") (" + e.ID + ") @1: hi"
+		if got, want := a.checkMarks(line, testNow), "- [statefs] "+v.Mark()+" "; !strings.HasPrefix(got, want) {
+			t.Errorf("a kept line with a name of %d characters lost its mark: %.60q", n, got)
+		}
+	}
+
+	if who := shownWho(map[string]json.RawMessage{"member": json.RawMessage(`"` + strings.Repeat("a", 192) + `"`)}); len(who) != 192 {
+		t.Errorf("an approval shows %q for a name of 192 characters", who)
 	}
 }
 

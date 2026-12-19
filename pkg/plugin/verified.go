@@ -19,6 +19,7 @@ package plugin
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -135,9 +136,14 @@ func isGatewayCandidate(slug, name string) bool {
 	return name == c[0] || name == c[1]
 }
 
+// maxMemberLen is the longest member name. It is the directory's own limit
+// for a username (statefs, maxUsernameLen): in an organization that an
+// account made, a username is the organization's slug, a dot and a name.
+const maxMemberLen = 192
+
 // shownMemberRe is what a member name may look like on screen. It is the
 // directory's own rule for a member name, so a gateway row never fails it.
-var shownMemberRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.@-]{0,62}$`)
+var shownMemberRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.@-]{0,` + strconv.Itoa(maxMemberLen-1) + `}$`)
 
 // slackClaim is what a post says about Slack.
 type slackClaim struct {
