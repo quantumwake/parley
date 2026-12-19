@@ -61,15 +61,15 @@ func main() {
 		os.Exit(2)
 	}
 
-	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
-		usage()
+	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
+		cmdHelp(os.Args[min(2, len(os.Args)):], os.Stderr)
 		os.Exit(0)
 	}
 
 	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
 	// through the help path, which ends in 0. Its help is a usage line, exit 2.
 	if help, ok := commandHelp(os.Args[1:]); ok && os.Args[1] != "approve" {
-		fmt.Print(help)
+		fmt.Print(styleHelp(newPrinter(os.Stdout), help))
 		os.Exit(0)
 	}
 
@@ -183,7 +183,8 @@ func main() {
 	case "upgrade-check":
 		err = cmdUpgradeCheck(ctx)
 	default:
-		usage()
+		unknownCommand(os.Stderr, os.Args[1])
+		cmdHelp(nil, os.Stderr)
 		os.Exit(2)
 	}
 
@@ -205,10 +206,6 @@ func main() {
 
 		os.Exit(4)
 	}
-}
-
-func usage() {
-	fmt.Fprint(os.Stderr, usageText())
 }
 
 // usageText is the whole help text.
@@ -234,6 +231,8 @@ PROFILES (one installation each: directory, identities, data, network)
                                   that lists no sign-in provider gets a keypair profile (enroll)
   parley profile use <name>     act for this profile   --session  --project (.parley-profile)
                                   (neither: machine default; "legacy" is the pre-profile layout)
+  parley profile remove <name>  put a profile aside: its files move to ~/.parley/removed, keys included.
+                                  Nothing is deleted   --yes  do not ask
   parley --profile <name> ...   this command only (or PARLEY_PROFILE=<name>)
 
 SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of enrolling a key)
@@ -279,6 +278,7 @@ SETUP
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
+                                  with no URL it takes PARLEY_ENROLL_URL, which other processes cannot list
                                   --passphrase-file F  for a protected link ("-" = stdin); without it a
                                   terminal prompts (hidden) and a piped stdin is read. Never on argv
                                   (own: title, describe, share and delete what this identity creates)
@@ -344,11 +344,14 @@ SETUP
 
 VIEW
   parley tui                    terminal UI (k9s-style), this terminal, no browser.
-                                Conversations list, enter for the stream.
-                                4 IDENTITIES: the profiles and identities on this machine; enter
-                                on an identity shows its channels (this TUI only, no default changes),
-                                on another profile runs that profile's TUI
-                                j/k  enter  esc  / filter  r refresh  q quit
+                                With no profile yet it asks a few questions and makes one.
+                                3 CHANNELS: the channels; enter opens one.
+                                4 PROFILES: n makes one, l signs in, u and p choose it for the
+                                machine or the project, x puts it aside; enter on a key shows its
+                                channels (this TUI only), on another profile runs that profile's TUI
+                                :  searches, completes and runs any command
+                                ctrl+g  Galactic mode: every command and every detail
+                                j/k  enter  esc  / filter  r refresh  ? keys  q quit
 
 YOUR RECORDED SESSIONS
   parley sessions [--limit N]   this identity's recorded sessions, newest first, each with the
@@ -528,6 +531,19 @@ func enrollFlagName(a string) (string, bool) {
 	return name, name != ""
 }
 
+// enrollURLEnv can hold the enrollment URL in place of the argument. The URL
+// is a secret, and every process on the machine can read an argument.
+const enrollURLEnv = "PARLEY_ENROLL_URL"
+
+// enrollArgs is the URL given, else the one in the environment.
+func enrollArgs(positional []string) []string {
+	if u := os.Getenv(enrollURLEnv); len(positional) == 0 && u != "" {
+		return []string{u}
+	}
+
+	return positional
+}
+
 func cmdEnroll(ctx context.Context, args []string) error {
 	env := plugin.EnvFromProcess()
 	if plugin.UsesOIDC(env) {
@@ -548,7 +564,7 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if len(positional) != 1 {
+	if positional = enrollArgs(positional); len(positional) != 1 {
 		return errors.New("enroll needs exactly one URL or token")
 	}
 
@@ -1326,7 +1342,7 @@ func stderrReindex() plugin.ReindexReporter {
 }
 
 func cmdTUI() error {
-	return tui.Run(actingEnv(), tuiAccount(plugin.EnvFromProcess))
+	return tui.Run(actingEnv(), tuiAccount(plugin.EnvFromProcess), tuiSetup())
 }
 
 // errConsoleGone answers `parley console`, which served a local browser

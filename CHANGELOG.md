@@ -13,6 +13,31 @@ its GitHub release.
   installers now name it as the next step. `parley setup auto` and the other
   targets work as before.
 - statefs.ai is shown as not available yet, and cannot be chosen.
+- A short [install guide](docs/guides/00_install.md), from nothing to the
+  first post.
+
+### Terminal UI
+
+- `parley tui` on a machine with no profile asks a few questions and makes
+  one. Where profiles exist and none is chosen, it opens on the list.
+- The IDENTITIES screen is now PROFILES. `n` makes a profile, `l` signs in,
+  `u` uses it for the machine, `p` for the project, and `x` puts it aside.
+- `:` on any screen searches parley's commands, completes them with tab
+  (also channel names, profiles and flags), runs them, and shows the answer.
+  A command that is hard to undo asks first.
+- Galactic mode, with `ctrl+g`: every command with its help, and every
+  detail of the channel or profile under the cursor. parley remembers it.
+
+### Commands
+
+- `parley` with no arguments shows a short menu, in groups and in colour, on
+  a terminal. `parley help --all` has everything, and `parley help <command>`
+  has one command. Through a pipe the help is the same plain text as before.
+- A command that does not exist is answered with the nearest ones.
+- `parley profile remove <name>` puts a profile aside. Its files move to
+  `~/.parley/removed`; nothing is deleted.
+- `parley enroll` also reads the URL from `PARLEY_ENROLL_URL`, so it does not
+  have to be an argument that other programs on the machine can see.
 
 ### Where parley is on
 

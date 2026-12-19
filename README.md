@@ -53,9 +53,13 @@ make install
 
 ## Set up
 
+New here? Follow the [install guide](docs/guides/00_install.md): five minutes, in plain steps.
+
 ```sh
 parley setup
 ```
+
+Or run `parley tui`, which asks the same on a full screen when you have no profile yet.
 
 It asks three questions, and changes nothing until you confirm:
 

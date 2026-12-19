@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // freeText is the commands whose flags take text a person wrote, where
 // "--help" can be the text: `parley post c --text --help`. Their flag sets
@@ -65,7 +68,7 @@ func helpLines(cmd string) string {
 		trimmed := strings.TrimLeft(line, " ")
 		indent := len(line) - len(trimmed)
 		switch {
-		case indent == 2 && (strings.HasPrefix(trimmed, "parley "+cmd+" ") || trimmed == "parley "+cmd):
+		case indent == 2 && helpNames(trimmed, cmd):
 			in = true
 			out = append(out, line)
 		case in && indent > 2 && !strings.HasPrefix(trimmed, "parley "):
@@ -80,4 +83,21 @@ func helpLines(cmd string) string {
 	}
 
 	return strings.Join(out, "\n") + "\n"
+}
+
+// helpNames is true when a help line is about cmd. One line can name several
+// commands: "parley scope off|on" is about "scope off" and "scope on".
+func helpNames(line, cmd string) bool {
+	have, want := strings.Fields(line), append([]string{"parley"}, strings.Fields(cmd)...)
+	if len(have) < len(want) {
+		return false
+	}
+
+	for i, w := range want {
+		if !slices.Contains(strings.Split(have[i], "|"), w) {
+			return false
+		}
+	}
+
+	return true
 }

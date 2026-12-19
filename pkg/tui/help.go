@@ -19,6 +19,8 @@ type helpSection struct {
 var (
 	helpGlobal = helpSection{"everywhere", [][2]string{
 		{"tab · 1-5", "next screen · go to a screen"},
+		{":", "search and run any parley command; tab completes it"},
+		{"ctrl+g", "Galactic mode: every command and every detail, or back"},
 		{"j/k · ↓/↑", "move"},
 		{"r", "refresh"},
 		{"?", "this help (any key closes it)"},
@@ -31,8 +33,14 @@ var (
 		{"/", "filter by name or description (enter or esc ends)"},
 		{"+ · -", "join · leave the conversation under the cursor"},
 	}}
-	helpIdentities = helpSection{"4 IDENTITIES", [][2]string{{"enter", "browse the channels as that identity (this TUI only), or open another profile's TUI"}}}
-	helpAccount    = helpSection{"5 ACCOUNT", [][2]string{
+	helpIdentities = helpSection{"4 PROFILES", [][2]string{
+		{"n", "make a new profile, step by step"},
+		{"enter", "open a profile, or see the channels a key sees (in this TUI only)"},
+		{"l", "sign in to the profile: a browser, or an enrollment URL"},
+		{"u · p", "use it for this machine · for this project"},
+		{"x", "put it aside (asks first; its files are kept)"},
+	}}
+	helpAccount = helpSection{"5 ACCOUNT", [][2]string{
 		{"l", "sign in (oidc): the address and code to approve; esc cancels"},
 		{"x", "sign out (asks first)"},
 		{"o", "organizations; enter uses one, esc closes"},

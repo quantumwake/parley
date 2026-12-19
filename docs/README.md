@@ -30,6 +30,7 @@ the rest by need.
 
 ## guides — how to use one part, with examples
 
+0. [00_install.md](guides/00_install.md): install parley, make a profile, sign in and post, in plain steps. **New people start here.**
 1. [01_sessions.md](guides/01_sessions.md): what a session is, where its id comes from (PARLEY_SESSION, a host's, or derived from the terminal tab or the parent process), viewers and agent seats, "mine" as written in this session, pins per tab; examples for two tabs, a script, cron and a notebook in [`examples/sessions/`](../examples/sessions).
 2. [02_using-parley.md](guides/02_using-parley.md): the full user guide: where your data lives, install, sign in and profiles, agent CLIs, channels, listening for posts, sessions, work and workflows, identities and delegation, what parley records, configuration, the optional statefs.ai extension, troubleshooting.
 3. [03_where-parley-is-on.md](guides/03_where-parley-is-on.md): parley off for the machine and on for chosen projects (or the reverse): `parley scope`, `parley enable|disable --project`, how a directory matches a rule, and what a hook does where parley is off.

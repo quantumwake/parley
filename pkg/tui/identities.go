@@ -1,7 +1,7 @@
 package tui
 
-// identities.go — the IDENTITIES screen: who this machine can act as, and
-// the channels each one sees.
+// identities.go — the PROFILES screen: the profiles on this machine, the
+// keys in the one in use, and the channels each key sees.
 //
 // Decision, 2026-12-04: the TUI shows this machine's identities and
 // browses each identity's channels.
@@ -20,7 +20,8 @@ package tui
 // `parley --profile <name> tui` in this terminal and comes back here when
 // it quits, so that profile is resolved by its own process (its fence,
 // its files) rather than half-loaded into this one. Making a choice stick
-// is the CLI's job, and the screen says which command does it.
+// is a key of its own (u for the machine, p for the project), and it runs
+// the CLI's command for it (run.go).
 //
 // Everything here is read from local files, like the rest of the command
 // center: opening the screen never waits on the network.
@@ -29,15 +30,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-// idRow is one line of the IDENTITIES screen: a profile, or one identity
+// idRow is one line of the PROFILES screen: a profile, or one identity
 // (or the sign-in) inside the profile this TUI runs in.
 type idRow struct {
 	Profile   string // the profile's label
@@ -46,6 +49,7 @@ type idRow struct {
 	Name      string // the identity's name; "" on a profile row
 	Username  string // the statefs username it proves, when known locally
 	Here      bool   // a row of the profile this TUI runs in
+	Default   bool   // the profile this machine uses when nothing else chooses
 	Acting    bool   // the identity this session acts as
 	Viewing   bool   // the identity the CHANNELS screen shows now
 
@@ -57,17 +61,28 @@ type idRow struct {
 // the one the CHANNELS screen browses as.
 func identityRows(base, viewer plugin.Env) []idRow {
 	here := base.Profile.Label()
-	names := append([]string{profile.Legacy}, profile.List()...)
+	names := profile.List()
+	// The layout from before profiles means nothing to a person who never
+	// had it: it is listed only when a key is in it, or when it is in use.
+	if here == profile.Legacy || hasKey(identityfile.DefaultPath()) {
+		names = append([]string{profile.Legacy}, names...)
+	}
+
+	def := defaultProfile()
 	var rows []idRow
 	found := false
 	for _, name := range names {
 		if name != here {
-			rows = append(rows, otherProfileRow(name))
+			row := otherProfileRow(name)
+			row.Default = name == def
+			rows = append(rows, row)
 			continue
 		}
 
 		found = true
-		rows = append(rows, hereRows(base, viewer)...)
+		mine := hereRows(base, viewer)
+		mine[0].Default = name == def
+		rows = append(rows, mine...)
 	}
 
 	// A profile that could not be resolved is in no list, but it is still
@@ -128,7 +143,7 @@ func signInRow(base plugin.Env) idRow {
 	case err != nil:
 		row.Username = "unreadable"
 	case !st.SignedIn:
-		row.Username = "not signed in: " + plugin.LoginHint(base)
+		row.Username = "not signed in (l)"
 	case st.Username != "":
 		row.Username = st.Username
 	default:
@@ -138,12 +153,22 @@ func signInRow(base plugin.Env) idRow {
 	return row
 }
 
-// identitiesPanel draws the IDENTITIES screen.
+// defaultProfile is the machine's default, "" when there is none.
+func defaultProfile() string {
+	b, err := os.ReadFile(profile.DefaultPinPath())
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(b))
+}
+
+// identitiesPanel draws the PROFILES screen.
 func identitiesPanel(rows []idRow, cursor int, width int) string {
 	var b strings.Builder
-	b.WriteString(bright.Render("IDENTITIES ON THIS MACHINE") + dim.Render("  * this session acts as · › the channels screen shows") + "\n")
+	b.WriteString(bright.Render("PROFILES ON THIS MACHINE") + dim.Render("  a profile is one statefs, and how you sign in to it") + "\n")
 	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 110)))) + "\n")
-	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE / IDENTITY", 24)+cellPlain("AUTH", 9)+cellPlain("USERNAME", 26)+"DIRECTORY") + "\n")
+	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE", 26)+cellPlain("SIGN-IN", 9)+cellPlain("WHO", 26)+"DIRECTORY") + "\n")
 
 	for i, r := range rows {
 		marker := "  "
@@ -154,22 +179,39 @@ func identitiesPanel(rows []idRow, cursor int, width int) string {
 		b.WriteString(marker + "  " + cell(amber, marks(r), 3) + identityCells(r) + "\n")
 	}
 
-	b.WriteString("\n" + dim.Render("  enter on an identity: its channels, in this TUI only (no pin or default is written)") + "\n")
-	b.WriteString(dim.Render("  enter on another profile: its own TUI here; q there comes back") + "\n")
-	b.WriteString(dim.Render("  to keep a choice: parley identity use <name> --session|--project · parley profile use <name>") + "\n")
+	b.WriteString("\n" + amber.Render("  n") + "  make a new profile" + dim.Render("   ·   ") + amber.Render("enter") + "  open the one under the cursor\n")
+	b.WriteString(amber.Render("  l") + "  sign in to it" + dim.Render("        ·   ") + amber.Render("u") + "  use it for everything on this machine\n")
+	b.WriteString(amber.Render("  p") + "  use it in this project" + dim.Render(" · ") + amber.Render("x") + "  put it aside\n")
+	b.WriteString("\n" + dim.Render("  * this session acts as it · › the channels screen shows it · a key opens in this TUI only") + "\n")
 	return b.String()
 }
 
+// authWord is a profile's way to sign in, in a person's words.
+func authWord(auth string) string {
+	switch auth {
+	case profile.AuthOIDC:
+		return "login"
+	case profile.AuthKeypair:
+		return "key"
+	}
+
+	return auth
+}
+
 // identityCells is a row's columns after the marks: a profile row names
-// the profile, an identity row is indented under it.
+// the profile, a key's row is indented under it.
 func identityCells(r idRow) string {
 	if r.Name == "" {
-		style := bright
-		if !r.Here {
-			style = dim
+		style, tag := dim, ""
+		if r.Here {
+			style, tag = bright, "in use"
 		}
 
-		return cell(style, r.Profile, 24) + cell(dim, r.Auth, 9) + cell(dim, "", 26) + dim.Render(r.Directory)
+		if r.Default {
+			tag = strings.TrimPrefix(tag+", default", ", ")
+		}
+
+		return cell(style, r.Profile, 26) + cell(dim, authWord(r.Auth), 9) + cell(green, tag, 26) + dim.Render(r.Directory)
 	}
 
 	style := bright
@@ -177,7 +219,68 @@ func identityCells(r idRow) string {
 		style = amber
 	}
 
-	return cell(style, "  "+r.Name, 24) + cell(dim, "", 9) + cell(style, r.Username, 26) + dim.Render(r.Directory)
+	return cell(style, "  "+r.Name, 26) + cell(dim, "", 9) + cell(style, r.Username, 26) + dim.Render(r.Directory)
+}
+
+const profilesID = "profiles"
+
+// profileKey is a key of the PROFILES screen; ok is false for a key that the
+// screen leaves to the global ones.
+func (m model) profileKey(key string) (tea.Model, tea.Cmd, bool) {
+	if key == "n" {
+		return m.newProfile(false), nil, true
+	}
+
+	if !slices.Contains([]string{"l", "u", "p", "x"}, key) || m.cursor >= len(m.ids) {
+		return m, nil, false
+	}
+
+	r := m.ids[m.cursor]
+	m.flash, m.err = "", ""
+	switch key {
+	case "l":
+		next, cmd := m.signInTo(r)
+		return next, cmd, true
+	case "x":
+		m.aside = r.Profile
+		return m, nil, true
+	}
+
+	args := []string{"profile", "use", r.Profile}
+	if key == "p" {
+		args = append(args, "--project")
+	}
+
+	return m, m.runner()(profilesID, args, nil, false), true
+}
+
+// asideKey answers "put this profile aside?".
+func (m model) asideKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	name := m.aside
+	m.aside = ""
+	if msg.String() != "y" {
+		m.flash = "nothing changed"
+		return m, nil
+	}
+
+	return m, m.runner()(profilesID, m.asProfile([]string{"profile", "remove", name, "--yes"}), nil, false)
+}
+
+// profileRan says what a command of this screen answered.
+func (m model) profileRan(msg ranMsg) (tea.Model, tea.Cmd) {
+	m.ids = identityRows(m.env, m.channelEnv())
+	m.cursor = max(min(m.cursor, len(m.ids)-1), 0)
+	if msg.err != nil {
+		m.err = oneLine(msg.out)
+		if m.err == "" {
+			m.err = msg.err.Error()
+		}
+
+		return m, nil
+	}
+
+	m.flash = firstLine(msg.out)
+	return m, nil
 }
 
 // marks is "*" for the identity this session acts as and "›" for the one
@@ -207,7 +310,7 @@ func profileTUI(self, name string) *exec.Cmd {
 	return exec.Command(self, "--profile", name, "tui")
 }
 
-// identityEnter acts on the row under the cursor on the IDENTITIES screen.
+// identityEnter acts on the row under the cursor on the PROFILES screen.
 func (m model) identityEnter() (tea.Model, tea.Cmd) {
 	if m.cursor < 0 || m.cursor >= len(m.ids) {
 		return m, nil
@@ -263,7 +366,7 @@ func (m model) openProfile(name string) (tea.Model, tea.Cmd) {
 }
 
 // channelEnv is the env the CHANNELS and stream screens read as: the
-// identity chosen on the IDENTITIES screen, else the session's own.
+// identity chosen on the PROFILES screen, else the session's own.
 func (m model) channelEnv() plugin.Env {
 	if m.viewer != nil {
 		return *m.viewer

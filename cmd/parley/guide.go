@@ -230,7 +230,7 @@ func checkDirectory(s string) error {
 	return nil
 }
 
-// checkEnrollURL accepts an enrollment URL for directory, or a bare token.
+// checkEnrollURL accepts an enrollment URL for directory ("": any), or a bare token.
 // It never repeats the URL: the URL holds a secret.
 func checkEnrollURL(s, directory string) error {
 	req, err := enroll.ParseURL(s)
@@ -238,7 +238,7 @@ func checkEnrollURL(s, directory string) error {
 		return errors.New("that is not an enrollment URL")
 	}
 
-	if req.Directory != "" && !plugin.SameDirectory(req.Directory, directory) {
+	if req.Directory != "" && directory != "" && !plugin.SameDirectory(req.Directory, directory) {
 		return fmt.Errorf("that URL is for %s, not for %s", req.Directory, directory)
 	}
 
@@ -355,6 +355,21 @@ func profileFor(directory, auth string) (name string, exists bool) {
 	}
 }
 
+// freeProfileName is a name that no profile has yet.
+func freeProfileName(directory, auth string) string {
+	base := profileBase(directory)
+	if auth == profile.AuthKeypair {
+		base += "-key"
+	}
+
+	name := base
+	for n := 2; profileTaken(name); n++ {
+		name = base + "-" + strconv.Itoa(n)
+	}
+
+	return name
+}
+
 // profileTaken says a profile of that name has a file.
 func profileTaken(name string) bool {
 	_, err := os.Stat(profile.PathsFor(name).Config)
@@ -410,7 +425,8 @@ const tries = 3
 
 // choose asks a question with numbered answers. An empty line is the first.
 func (p *prompt) choose(question string, choices []choice) (int, error) {
-	fmt.Fprintln(p.out, "\n"+question)
+	ui := newPrinter(p.out)
+	fmt.Fprintln(p.out, "\n"+ui.Strong(question))
 	for i, c := range choices {
 		note := ""
 		switch {
@@ -420,7 +436,12 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 			note = " (default)"
 		}
 
-		fmt.Fprintf(p.out, "  %d) %s%s\n", i+1, c.Label, note)
+		label := c.Label
+		if c.Closed != "" {
+			label = ui.Faint(label)
+		}
+
+		fmt.Fprintf(p.out, "  %s %s%s\n", ui.Accent(strconv.Itoa(i+1)+")"), label, ui.Faint(note))
 	}
 
 	for range tries {
