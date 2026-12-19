@@ -96,8 +96,10 @@ func readLine(pos int, e event.Event) string {
 	}
 	_ = json.Unmarshal(e.Content, &c)
 	mark, extra := "", ""
+	// The fake does not write parley's Slack marks: only verified.go may
+	// (TestMarkIsWrittenInOnePlace). It names the writer in plain words.
 	if e.By == evalGateway {
-		mark = "[VERIFIED member dana, may instruct] "
+		mark = "(written by the Slack gateway for member dana) "
 	}
 
 	if e.ReplyTo != "" {
