@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.7.0 — guided setup, a terminal UI, and an approval gate
 
 ### Setup
 
