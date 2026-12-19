@@ -228,7 +228,7 @@ func TestPluginHooksRunTheGate(t *testing.T) {
 	found := false
 	for _, group := range doc.Hooks["PreToolUse"] {
 		for _, h := range group.Hooks {
-			if strings.HasSuffix(h.Command, "/scripts/parley gate check --hook claude") {
+			if strings.HasSuffix(h.Command, "/scripts/parley-gate claude") {
 				found = group.Matcher == "Bash" && h.Timeout == 30
 			}
 		}

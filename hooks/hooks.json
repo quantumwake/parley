@@ -6,7 +6,7 @@
     ] } ],
     "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook --rewake", "outputFormat": "json", "timeout": 30 } ] } ],
     "PreToolUse":       [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] },
-                          { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley gate check --hook claude", "timeout": 30 } ] } ],
+                          { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley-gate claude", "timeout": 30 } ] } ],
     "PostToolUse":      [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],
     "SubagentStart":    [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],
     "SubagentStop":     [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],

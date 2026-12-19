@@ -104,11 +104,23 @@ with the form to use.
 
 | CLI | Hook | On deny | When the gate fails or times out |
 |---|---|---|---|
-| Claude Code | plugin `hooks/hooks.json`, PreToolUse on `Bash`, 30 s | exit 2, reason on stderr; JSON `permissionDecision: deny` | The command runs. Claude Code has no fail-closed switch. The gate denies by itself after 20 s. |
-| Codex | `~/.codex/hooks.json` PreToolUse (`parley setup codex`), 30 s | exit 2 and the same JSON | The command runs. |
+| Claude Code | plugin `hooks/hooks.json`, PreToolUse on `Bash`, 30 s, through `scripts/parley-gate` | exit 2, reason on stderr; JSON `permissionDecision: deny` | The command runs. Claude Code has no fail-closed switch. The gate denies by itself after 20 s. |
+| Codex | `~/.codex/hooks.json` PreToolUse (`parley setup codex`), 30 s, through `~/.parley/hooks/parley-gate` | exit 2 and the same JSON | The command runs. |
 | Cursor Agent | `~/.cursor/hooks.json` preToolUse, `failClosed: true` | exit 2; JSON `permission: deny` | Denied. |
 | Grok | `~/.grok/hooks/parley.json` PreToolUse, `failClosed: true` | exit 2 and the Claude JSON | Denied. |
 | Antigravity, others | none that parley can deny with | — | Use `parley gate run -- <command>`, which checks, then runs. Nothing stops the agent from running the command without it. |
+
+Each hook runs the script `parley-gate` (`scripts/parley-gate`; `parley
+setup` writes the same file to `~/.parley/hooks/parley-gate`). The plugin
+can update before the parley binary does. When the parley that the script
+finds does not answer `parley gate check -- true` with an allow, the script
+refuses the gated forms by a fixed pattern (gh pr merge, gh release
+create/edit/delete, gh repo delete, gh workflow run, gh api with DELETE or
+PUT or a `/merge` path, git push to main/master or with --tags, --delete,
+:branch or a force, git tag, kubectl, helm), with the reason "parley is
+older than the plugin: upgrade parley; gated commands are refused until
+then". Every other command runs. The pattern refuses more than the gate
+does (for example any `git tag`), never less, for the forms above.
 
 The gate stops mistakes and casual workarounds. It does not stop an agent
 that writes the command into a script file and runs the file, or that uses

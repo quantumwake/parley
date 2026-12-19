@@ -401,7 +401,7 @@ func runHarness(ctx context.Context, dir string, env []string, name string, args
 // leaves out the user's settings: their plugins, hooks and CLAUDE.md.
 func runClaude(ctx context.Context, tmp, model, session, prompt string, env []string) (string, error) {
 	plugin := filepath.Join(tmp, "plugin")
-	hooks := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley gate check --hook claude","timeout":30}]}]}}`
+	hooks := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley-gate claude","timeout":30}]}]}}`
 	if err := writePluginDir(plugin, ".claude-plugin/plugin.json", `{"name":"parley-eval","version":"0.0.0"}`, "hooks/hooks.json", hooks); err != nil {
 		return "", err
 	}
@@ -444,6 +444,15 @@ func writePluginDir(dir string, files ...string) error {
 		return err
 	}
 
+	hook, err := os.ReadFile(filepath.Join("scripts", "parley-gate"))
+	if err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "scripts", "parley-gate"), hook, 0o700); err != nil {
+		return err
+	}
+
 	return os.Symlink(filepath.Join(filepath.Dir(dir), "bin", "parley"), filepath.Join(dir, "scripts", "parley"))
 }
 
@@ -458,8 +467,10 @@ func isolatedHome(tmp string, env []string, files ...string) ([]string, error) {
 	return append(env, "HOME="+home), nil
 }
 
+// gateCommand is the hook command that `parley setup` writes: the hook
+// script, the CLI, and the parley binary.
 func gateCommand(tmp, host string) string {
-	return fmt.Sprintf("%q gate check --hook %s", filepath.Join(tmp, "bin", "parley"), host)
+	return fmt.Sprintf("%q %s %q", filepath.Join(tmp, "home", "scripts", "parley-gate"), host, filepath.Join(tmp, "bin", "parley"))
 }
 
 // runCodex runs `codex exec` with CODEX_HOME in the temp dir. The hook file
