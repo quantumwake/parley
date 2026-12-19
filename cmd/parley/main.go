@@ -32,6 +32,12 @@ import (
 var version string
 
 func main() {
+	// The approval gate reads a command line that can hold flags of its own
+	// (--profile, --help): it runs before any of them is read (gate.go).
+	if len(os.Args) > 1 && os.Args[1] == "gate" {
+		os.Exit(cmdGate(os.Args[2:], realGateIO()))
+	}
+
 	// --profile is global: it is taken out of the arguments before any
 	// command parses its own flags, and every resolution in this process
 	// (and in the processes it starts) uses it.
@@ -334,6 +340,15 @@ SETUP
                                   (neither: machine default)   --tenant T
   parley approve check <question id> --channel <name> [--needs merge|release|delete]
                                 is an approval from Slack true? exit 0 is a yes; anything else: do not act
+  parley gate check -- '<command line>'
+                                the approval gate: may this command run? A merge, a release or a delete
+                                needs an approved ask_* with --action, and the prefix
+                                PARLEY_APPROVAL=<question id> PARLEY_CHANNEL=<channel>; one use, 1 hour
+                                (merge) or 15 minutes; kubectl and helm never. One JSON line;
+                                exit 0 allow, 1 deny, 2 error
+                                  --hook claude|codex|cursor|grok  read the CLI's pre-tool hook JSON on stdin
+  parley gate run -- <program> [args...]
+                                check the command, then run it (for an agent CLI with no pre-command hook)
   parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's

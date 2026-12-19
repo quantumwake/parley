@@ -5,7 +5,8 @@
       { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook rewake", "asyncRewake": true, "timeout": 2147483, "rewakeMessage": "parley: new posts in conversations this session follows.", "rewakeSummary": "parley: new posts" }
     ] } ],
     "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook --rewake", "outputFormat": "json", "timeout": 30 } ] } ],
-    "PreToolUse":       [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],
+    "PreToolUse":       [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] },
+                          { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley gate check --hook claude", "timeout": 30 } ] } ],
     "PostToolUse":      [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],
     "SubagentStart":    [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],
     "SubagentStop":     [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/parley hook", "timeout": 5 } ] } ],

@@ -77,6 +77,7 @@ func TestParseFindsEveryCommand(t *testing.T) {
 		{`gh pr merge 1 2> err`, []string{"gh pr merge 1"}},
 		{`gh pr merge 1 &>> log`, []string{"gh pr merge 1"}},
 		{`echo a>b c`, []string{"echo a c"}},
+		{`echo "">b c`, []string{"echo  c"}},
 		{`echo a 2>b>c d`, []string{"echo a d"}},
 		{`cat <<< "$(gh pr merge 1)"`, []string{"gh pr merge 1", "cat"}},
 		{"git commit -m \"$(cat <<'EOF'\nIt's done (really)\nEOF\n)\"", []string{"cat", "git commit -m <>"}},
@@ -190,6 +191,10 @@ func TestParseRefusesWhatItCannotRead(t *testing.T) {
 	for _, line := range []string{
 		`echo 'a`,
 		`echo "a`,
+		`echo "$(a"`,
+		"echo \"`a\"",
+		"cat <<EOF\n`x\nEOF",
+		strings.Repeat("eval ", maxDepth+2) + "echo",
 		"echo `a",
 		`echo $(a`,
 		`echo $((1+`,

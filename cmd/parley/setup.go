@@ -322,6 +322,7 @@ func writeGrokHooks(home, exe string) error {
 	for _, event := range grokHookEvents {
 		hooks[event.name] = mergeNestedHook(hooks[event.name], exe, event.name, event.timeout)
 	}
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), gateNestedHook(exe, "grok"))
 	return writeJSON(path, data)
 }
 
@@ -341,6 +342,21 @@ var grokHookEvents = []struct {
 	{"SubagentStop", 10},
 	{"Stop", 30},
 	{"SessionEnd", 3},
+}
+
+// gateNestedHook is the approval gate on a pre-tool hook of the nested form
+// (Grok, Codex): `parley gate check --hook <host>`. It gets 30 seconds and
+// denies by itself after 20 (cmd/parley/gate.go). failClosed makes Grok deny
+// a call when the gate crashes or times out; Codex reads the same field
+// name only in its own form, so on Codex a gate that crashes lets the call
+// run (docs/design/12_approval-gate.md).
+func gateNestedHook(exe, host string) map[string]any {
+	h := map[string]any{"type": "command", "command": strconv.Quote(exe) + " gate check --hook " + host, "timeout": 30}
+	if host == "grok" {
+		h["failClosed"] = true
+	}
+
+	return map[string]any{"hooks": []any{h}}
 }
 
 func mergeNestedHook(existing any, exe, event string, timeout int) []any {
@@ -430,6 +446,10 @@ func writeCursorHooks(home, exe string) error {
 	for _, event := range cursorHookEvents {
 		hooks[event.name] = mergeCursorEvent(hooks[event.name], cmd, event.timeout)
 	}
+	// The approval gate. Cursor lets a call run when a hook fails, unless
+	// the hook says failClosed (cursor-agent's hook runner).
+	gate := map[string]any{"command": strconv.Quote(exe) + " gate check --hook cursor", "timeout": 30, "failClosed": true}
+	hooks["preToolUse"] = append(hooks["preToolUse"].([]any), gate)
 	return writeJSON(path, data)
 }
 
@@ -591,6 +611,7 @@ func upsertCodexHooks(path, exe string) error {
 	for _, event := range events {
 		hooks[event] = mergeCodexEvent(hooks[event], exe, event)
 	}
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), gateNestedHook(exe, "codex"))
 	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err

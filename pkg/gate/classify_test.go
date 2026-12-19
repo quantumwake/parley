@@ -168,3 +168,23 @@ func TestClassifyPushOfTheCheckedOutBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyMoreForms(t *testing.T) {
+	for _, c := range []struct{ line, deny string }{
+		{"gh pr merge 3 -R a/b --match-head-commit " + head + " -x$X", "the repo or the head is not literal"},
+		{"gh release create v1 -R a/b -R c/d --target " + head, "name the repo once"},
+		{"gh release create v1 -R abc --target " + head, "-R must be owner/name"},
+	} {
+		if op := opOf(t, c.line, testRepos); op.Deny != c.deny {
+			t.Errorf("%q: %+v, want %q", c.line, op, c.deny)
+		}
+	}
+
+	if op := opOf(t, "gh api -X PUT", testRepos); op != (Op{}) {
+		t.Errorf("gh api with no path: %+v", op)
+	}
+
+	if op := opOf(t, "A-B=1 gh pr merge 1", testRepos); op.Kind != "" {
+		t.Errorf("A-B=1 is the program, not an env prefix: %+v", op)
+	}
+}

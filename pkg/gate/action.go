@@ -41,8 +41,8 @@ type Action struct {
 var (
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	headRe   = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
-	tagRe    = regexp.MustCompile(`^[^\s\x00-\x1f\x7f]{1,100}$`)
-	targetRe = regexp.MustCompile("^[^\\x00-\\x1f\\x7f\\x{80}-\\x{9f}\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{206f}\\x{feff}`]{1,200}$")
+	tagRe    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./+-]{0,99}$`)
+	targetRe = regexp.MustCompile("^[!-_a-~]([ -_a-~]{0,198}[!-_a-~])?$") // printable ASCII, no backtick, no space at an end
 )
 
 // actionKeys are the keys an action may have. Keys are read exactly: a
@@ -210,12 +210,12 @@ func (a Action) Validate() error {
 		need(a.Tag == "" && a.Target == "", "no tag and no target")
 	case Release:
 		need(repoRe.MatchString(a.Repo), "repo as owner/name")
-		need(tagRe.MatchString(a.Tag), "tag of at most 100 characters, no spaces")
+		need(tagRe.MatchString(a.Tag), "tag of at most 100 characters of A-Z a-z 0-9 _ . / + -, not starting with . / + -")
 		need(headRe.MatchString(a.Head), "head as the full commit id (40 or 64 hex)")
 		need(a.PR == 0 && a.Target == "", "no pr and no target")
 	case Delete:
 		need(a.Repo == "" || repoRe.MatchString(a.Repo), "repo as owner/name")
-		need(targetRe.MatchString(a.Target) && strings.TrimSpace(a.Target) == a.Target, "target of at most 200 characters on one line, no backtick")
+		need(targetRe.MatchString(a.Target), "target of at most 200 printable ASCII characters, no backtick, no space at an end")
 		need(a.PR == 0 && a.Head == "" && a.Tag == "", "no pr, head or tag")
 	default:
 		return fmt.Errorf("the action's kind is %q, not merge, release or delete", a.Kind)

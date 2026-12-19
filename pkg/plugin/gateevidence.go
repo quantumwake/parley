@@ -53,6 +53,7 @@ func JudgeEvidence(rows []event.Event, qid string, needs gate.Kind, w GateWho) g
 func evidenceOf(v Approval, q, a *approvalRow) gate.Evidence {
 	ev := gate.Evidence{Approved: v.Exit == ApproveYes, Line: v.Line}
 	if q != nil {
+		ev.QuestionKind = string(q.E.Kind)
 		ev.QuestionSession = q.E.SessionID
 		ev.QuestionAction = contentMap(q.E.Content)["action"]
 	}

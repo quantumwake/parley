@@ -80,6 +80,7 @@ func (m *FakeMarker) Use(qid string) (bool, error) {
 
 // FakeApprovals is Approvals from a map of question id to Evidence, for tests.
 type FakeApprovals struct {
+	mu   sync.Mutex
 	Rows map[string]Evidence
 	Err  error
 	// Asked records each call: channel, question id, needs.
@@ -88,6 +89,8 @@ type FakeApprovals struct {
 
 // Evidence answers the evidence of qid, or "no answer" when there is none.
 func (f *FakeApprovals) Evidence(_ context.Context, channel, qid string, needs Kind) (Evidence, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.Asked = append(f.Asked, channel+" "+qid+" "+string(needs))
 	if f.Err != nil {
 		return Evidence{}, f.Err

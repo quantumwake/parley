@@ -549,11 +549,9 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 		return Op{Kind: Release, What: "git push --tags", Deny: "push one tag as <the full commit id>:refs/tags/<tag>"}
 	}
 
+	// A dynamic remote or refspec set dynName above.
 	force := p.has("-f") || p.has("--force") || p.has("--force-with-lease") || p.has("--force-if-includes")
 	del := p.has("-d") || p.has("--delete")
-	if len(p.pos) > 0 && p.pos[0].Dynamic {
-		return deny(what, "the remote is not literal")
-	}
 
 	remote := ""
 	specs := []Word{}
@@ -580,10 +578,6 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 
 // refspecOp is what pushing one refspec does.
 func refspecOp(s Word, force, del bool, dir, remote string, repos Repos) Op {
-	if s.Dynamic {
-		return Op{What: "git push", Deny: "a refspec is not literal"}
-	}
-
 	spec := s.Text
 	if strings.HasPrefix(spec, "+") {
 		force, spec = true, spec[1:]

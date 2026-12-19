@@ -68,6 +68,7 @@ const (
 type Evidence struct {
 	Approved        bool   // the gateway approved it (approve check's exit 0)
 	Line            string // approve check's line: why, in one line
+	QuestionKind    string // the kind of the question row: post.ask_merge, ...
 	QuestionSession string // the session that posted the question
 	QuestionAction  json.RawMessage
 	DecisionAction  json.RawMessage // content.slack.action of the decision
@@ -158,10 +159,10 @@ func oneApproval(found []gated) (Kind, string, string, string) {
 		switch {
 		case g.op.Kind != first.op.Kind:
 			return "", "", "", "one command line may do one kind of gated step; run the " + string(g.op.Kind) + " apart"
-		case g.approval.Text == "" || g.channel.Text == "":
-			return "", "", "", needsApproval(g.op)
 		case g.approval.Dynamic || g.channel.Dynamic:
 			return "", "", "", "write " + EnvApproval + " and " + EnvChannel + " as plain text"
+		case g.approval.Text == "" || g.channel.Text == "":
+			return "", "", "", needsApproval(g.op)
 		case g.approval != first.approval || g.channel != first.channel:
 			return "", "", "", "every gated command of the line must name the same approval"
 		}
@@ -182,6 +183,12 @@ func checkApproval(ctx context.Context, req Request, d Deps, found []gated, kind
 
 	if !ev.Approved {
 		return refuse("not approved: " + oneLine(ev.Line))
+	}
+
+	// Only the ask of the kind approves it: an ask_approval, or an older
+	// post.question with needs, never passes a gated command.
+	if ev.QuestionKind != "post.ask_"+string(kind) {
+		return refuse(fmt.Sprintf("only a post.ask_%s approves a %s; ask again with --kind ask_%s", kind, kind, kind))
 	}
 
 	if req.Session == "" || ev.QuestionSession != req.Session {
