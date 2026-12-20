@@ -3,19 +3,27 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.8.0 — a short help, and projects that are not recorded
+
+### Recording
 
 - `parley record off --project` keeps every session of a project from being
-  recorded. The channels, posts and the listener work there as always.
-  The list of these projects is in your own parley settings, not in the project.
-  `parley record status` says if the project or the session turned it off.
+  recorded, in all its folders and git worktrees. The channels, posts and the
+  listener work there as always. The list of these projects is in your own
+  parley settings, not in the project. `parley record on --project` takes the
+  project off the list, and `parley record status` says what turned the
+  recording off.
 - Cursor: a hook that names only its workspace is read as running there, so the
   project's rules hold from the first prompt.
+
+### Help
+
 - `parley` and `parley help` list the 12 commands that most people need.
   `parley help --advanced` lists every command, and `parley help --default
-  --advanced` keeps it that way (`--default --basic` goes back). Through a pipe
-  you get the same lists, without colour. The whole text with every flag is
-  `parley help --all`, as before. Every command still works.
+  --advanced` keeps it that way (`--default --basic` goes back). Every command
+  still works.
+- **For scripts:** `parley help` through a pipe prints the short list now. The
+  whole text with every flag is `parley help --all`.
 - `parley help <name>` says so when there is no such command. It printed the
   whole text.
 

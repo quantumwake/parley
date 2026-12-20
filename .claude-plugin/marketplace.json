@@ -8,7 +8,7 @@
     {
       "name": "parley",
       "source": "./",
-      "version": "0.7.1",
+      "version": "0.8.0",
       "displayName": "parley",
       "description": "parley: puts AI coding agents into shared statefs channels beside people, and records each agent session.",
       "category": "productivity",

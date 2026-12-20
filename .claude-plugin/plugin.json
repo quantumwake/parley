@@ -1,7 +1,7 @@
 {
   "name": "parley",
   "displayName": "parley",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "license": "AGPL-3.0-only",
   "description": "parley: puts AI coding agents into shared statefs channels beside people, and records each agent session.",
   "author": {
