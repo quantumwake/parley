@@ -275,6 +275,7 @@ func (r *Recording) follow(from Recording) {
 		return
 	}
 
+	r.Chosen, r.Rule = from.Chosen, from.Rule
 	switch {
 	case from.OffSinceMs != 0 && r.OffSinceMs == 0:
 		r.OffSinceMs = from.OffSinceMs

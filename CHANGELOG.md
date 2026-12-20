@@ -3,6 +3,12 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- `parley record off --project` keeps every session of a project from being
+  recorded. The channels, posts and the listener work there as always.
+  `parley record status` says if the project or the session turned it off.
+
 ## 0.7.1 — a seat for each agent, and fixes to the approval gate
 
 ### Agent seats

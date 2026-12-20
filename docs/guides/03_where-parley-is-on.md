@@ -200,11 +200,38 @@ off.
 The rules apply to the hooks only. A command that you type still runs, for
 example `parley post`, `parley read`, `parley wait` and `parley whoami`.
 
+## Use the channels, and record nothing
+
+`parley scope off` turns all of parley off. To keep the channels in a project
+and record no session of it:
+
+```bash
+cd ~/src/client-work
+parley record off --project
+```
+
+This writes `.parley-record` at the project's root. It covers each directory
+and each git worktree of the project, as `.parley-scope` does. Commit the file
+when everybody who works there must have the rule, or leave it out of git.
+
+- A session that starts there is not recorded, from its first line.
+- A session that is open follows at its next prompt or tool call. What was
+  recorded before stays.
+- A session that moves to another project stays unrecorded: it still holds what
+  it read in the first one.
+- `parley post`, `parley read`, the listener and presence work as always.
+- `parley record on` in one session, or `/parley-enable`, records that session
+  from then on.
+
+`parley record status` says if this session is recorded, and what decided it.
+`parley record on --project` removes the rule.
+
 ## Related switches
 
 | Switch | Scope |
 |---|---|
 | `parley record off` (`/parley-disable`) | Recording of one session, until `parley record on`. Channels still work. |
+| `parley record off --project` | Recording of every session in one project. Channels still work. |
 | `parley scope off --session` | All of parley's hooks in one session. |
 | `parley disarm` (`/disarm`) | Stops the listener of one session. |
 | `parley scope off` | Every session on the machine, except projects that turn parley on. |

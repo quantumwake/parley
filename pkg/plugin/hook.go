@@ -351,7 +351,11 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	// A session whose recording is switched off spools nothing and starts
 	// no daemon (recording.go); everything else a hook does goes on.
-	recording := in.SessionID == "" || (moveErr == nil && readRecording(recordingPath(env)).Recording())
+	recording := scope.RecordRule(in.CWD) == ""
+	if in.SessionID != "" {
+		recording = moveErr == nil && followProjectRecording(env, in.CWD, time.Now()) == nil && readRecording(recordingPath(env)).Recording()
+	}
+
 	// The row is spooled before the daemon check below: a daemon that is
 	// handing off looks for exactly this row after releasing its lock.
 	if e, ok := capture.FromHook(in, author, time.Now()); ok && recording {
@@ -853,7 +857,12 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 			switchIdentity = fmt.Sprintf(" This profile acts as its one sign-in (`%s`); there are no other identities to switch to.", LoginHint(env))
 		}
 
-		line := fmt.Sprintf("parley: this session is enrolled as %q; it is being recorded. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, cmd, switchIdentity, idleLine(env, claude))
+		recorded := "it is being recorded"
+		if r := readRecording(recordingPath(env)); env.Session != "" && !r.Recording() {
+			recorded = "it is not being recorded (" + r.WhyOff() + "), and the channels work as always"
+		}
+
+		line := fmt.Sprintf("parley: this session is enrolled as %q; %s. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, recorded, cmd, switchIdentity, idleLine(env, claude))
 		if n > 0 {
 			line += fmt.Sprintf(" Inherited %d conversation(s) this identity already follows.", n)
 		}

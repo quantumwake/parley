@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/event"
+	"github.com/quantumwake/parley/pkg/scope"
 )
 
 // Recording is switched per session: `parley record off`
@@ -21,6 +22,11 @@ import (
 // hook rows, transcript blocks and subagent transcripts, and a resumed
 // session whose daemon re-reads its transcript from the start still skips
 // what happened while it was off.
+//
+// A project can keep its sessions from being recorded (`parley record off
+// --project`, pkg/scope record.go). Each hook puts that rule into the
+// session's switch, so the same rule of time covers it. What the user says in
+// the session itself wins.
 
 // Recording is one session's switch as stored.
 type Recording struct {
@@ -28,6 +34,10 @@ type Recording struct {
 	OffSinceMs int64 `json:"off_since_ms,omitempty"`
 	// Off are the periods it was off and was turned back on, [from, to).
 	Off [][2]int64 `json:"off,omitempty"`
+	// Chosen says the user set the switch in this session, so a project's rule
+	// does not move it. Rule is the project's rule file that turned it off.
+	Chosen bool   `json:"chosen,omitempty"`
+	Rule   string `json:"rule,omitempty"`
 
 	// The session can act for another profile for a time (recordmove.go).
 	// These are not the user's switch. Here says this profile holds the
@@ -96,18 +106,119 @@ func SetRecording(env Env, on bool, now time.Time) (changed bool, err error) {
 	defer unlock()
 	path := recordingPath(env)
 	r := readRecording(path)
-	ms := now.UnixMilli()
-	switch {
-	case on && r.OffSinceMs != 0:
-		r.Off = append(r.Off, [2]int64{r.OffSinceMs, ms})
-		r.OffSinceMs = 0
-	case !on && r.OffSinceMs == 0:
-		r.OffSinceMs = ms
-	default:
+	changed = r.turn(on, now.UnixMilli())
+	if !changed && r.Chosen {
 		return false, nil
 	}
 
-	return true, writeJSONFile(path, r)
+	r.Chosen, r.Rule = true, ""
+	return changed, writeJSONFile(path, r)
+}
+
+// turn moves the switch at ms. It answers false when it already was there.
+func (r *Recording) turn(on bool, ms int64) bool {
+	if on == r.Recording() {
+		return false
+	}
+
+	if on {
+		r.Off = append(r.Off, [2]int64{r.OffSinceMs, ms})
+		r.OffSinceMs = 0
+		return true
+	}
+
+	r.OffSinceMs = ms
+	return true
+}
+
+// rule is the project's rule that keeps this session from being recorded when
+// its hook runs in dir, or "". A rule that turned the recording off holds
+// while its file says so, also when the session moves to another project: it
+// still holds what it read in the first one.
+func (r Recording) rule(dir string) string {
+	switch {
+	case r.Chosen || (r.OffSinceMs != 0 && r.Rule == ""):
+		return "" // the user's own word
+	case r.Rule != "" && !scope.RecordRuleOn(r.Rule):
+		return r.Rule
+	}
+
+	return scope.RecordRule(dir)
+}
+
+// followProjectRecording puts the project's rule for dir into the session's
+// switch. An error means that nobody knows if the session may be recorded.
+func followProjectRecording(env Env, dir string, now time.Time) error {
+	path := recordingPath(env)
+	r, err := loadRecording(path)
+	if err != nil || r.rule(dir) == r.Rule {
+		return err
+	}
+
+	unlock, err := lockRecordMove()
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+	if r, err = loadRecording(path); err != nil {
+		return err
+	}
+
+	return r.putRule(env, dir, now)
+}
+
+// putRule writes the project's rule for dir into the switch r, which was read
+// under the lock (lockRecordMove).
+func (r Recording) putRule(env Env, dir string, now time.Time) error {
+	rule, ms := r.rule(dir), now.UnixMilli()
+	if rule == r.Rule {
+		return nil // a hook beside this one did it
+	}
+
+	// Nothing of the session was recorded here yet: leave out all of it, also
+	// the lines that its transcript got just before this first hook.
+	if rule != "" && firstRowMs(env) == 0 && len(r.Off) == 0 {
+		ms = 1
+	}
+
+	r.turn(rule == "", ms)
+	r.Rule = rule
+	return writeJSONFile(recordingPath(env), r)
+}
+
+// RecordingIn is the session's switch as its next hook in dir finds it.
+func RecordingIn(env Env, dir string) (Recording, error) {
+	r, err := SessionRecording(env)
+	if err != nil {
+		return r, err
+	}
+
+	if rule := r.rule(dir); rule != r.Rule {
+		r.turn(rule == "", time.Now().UnixMilli())
+		r.Rule = rule
+	}
+
+	return r, nil
+}
+
+// WhyOff says in a few words what turned the recording off.
+func (r Recording) WhyOff() string {
+	if r.Rule != "" {
+		return "the project's rule " + r.Rule
+	}
+
+	return "`parley record off` in this session"
+}
+
+// FollowProjectRecording is the project's rule for the session at once, not at
+// its next hook.
+func FollowProjectRecording(env Env, dir string) error {
+	if err := requireSession(env); err != nil {
+		return err
+	}
+
+	return followProjectRecording(env, dir, time.Now())
 }
 
 // recordingWatch answers offAt for a long-lived process (the daemon),

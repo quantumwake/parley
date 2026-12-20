@@ -184,7 +184,7 @@ func main() {
 	case "disarm":
 		err = cmdDisarm()
 	case "record":
-		err = cmdRecord(os.Args[2:])
+		err = cmdRecord(os.Args[2:], os.Stdout)
 	case "presence":
 		err = cmdPresence(ctx, os.Args[2:])
 	case "work":
@@ -454,6 +454,8 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                 wait, so the next session start asks for it again.   --status
   parley disarm                 stop this session's wait and do not ask again on the next start
   parley record off|on|status   stop or resume recording this session (the listener is unchanged)
+                                  off --project  no session of this project is recorded (.parley-record);
+                                  channels, posts and the listener work there as always
   parley grant <name> --user U  share a conversation you own   --access read|write|read,write
                                 (needs the own capability; a tenant admin with manage can share any)
                                 --identity PATH   act as another local identity for this call
@@ -1203,50 +1205,6 @@ func cmdConversation(ctx context.Context, args []string) error {
 	}
 
 	return fmt.Errorf("unknown conversation subcommand %q", sub)
-}
-
-// cmdRecord: parley record off|on|status. Switches recording for this
-// session only; the listener and presence are untouched.
-func cmdRecord(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: parley record off|on|status")
-	}
-
-	env := plugin.EnvFromProcess()
-	switch args[0] {
-	case "status":
-		r, err := plugin.SessionRecording(env)
-		if err != nil {
-			return err
-		}
-
-		if r.Recording() {
-			fmt.Println("recording on")
-			return nil
-		}
-
-		fmt.Printf("recording off since %s\n", time.UnixMilli(r.OffSinceMs).Format(time.RFC3339))
-		return nil
-	case "off", "on":
-		on := args[0] == "on"
-		changed, err := plugin.SetRecording(env, on, time.Now())
-		if err != nil {
-			return err
-		}
-
-		switch {
-		case !changed:
-			fmt.Printf("recording was already %s for this session\n", args[0])
-		case on:
-			fmt.Println("recording on for this session. What happened while it was off stays unrecorded.")
-		default:
-			fmt.Println("recording off for this session: nothing it does is recorded until `parley record on`. What was recorded before stays. The listener is unchanged (`parley disarm` stops it).")
-		}
-
-		return nil
-	default:
-		return fmt.Errorf("parley record: %q is not off, on or status", args[0])
-	}
 }
 
 func cmdArm(args []string) error {
