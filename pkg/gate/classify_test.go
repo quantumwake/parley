@@ -80,7 +80,19 @@ EOF
 		`git push -u origin HEAD:refs/heads/feature/x`, `git push --set-upstream origin HEAD:refs/heads/feature`,
 		`git push origin abc123:refs/heads/fix-1`,
 		`gh`, `gh --version`, `gh pr view 31`, `gh pr list -R acme/app`, `gh pr create --title t --body "$(cat b.md)"`,
-		`gh pr diff 1`, `gh pr checks 1`, `gh pr comment 1 -b hi`, `gh pr edit 1 --add-label x`, `gh issue view 2`,
+		`gh pr diff 1`, `gh pr checks 1`, `gh pr comment 1 -b hi`, `gh issue view 2`,
+		`gh pr edit 1 --add-label x`, `gh pr edit 1 --add-label x --remove-label "a b"`, `gh pr edit 1 -R acme/app -t "New title"`,
+		`gh pr edit 1 --title "a = b" --body "$(cat b.md)"`, `gh pr edit 1 --body="$(cat b.md)"`, `gh pr -R acme/app edit 1 -F b.md`,
+		`gh pr edit 1 --body-file - <<'X'
+--base main
+X`, `gh pr edit 1 --title "--base main"`, `gh pr edit 1 --add-reviewer ana --remove-milestone`,
+		`gh issue edit 2 --title t --body-file b.md`, `gh issue edit 2 3 --add-label x`, `gh issue edit 2 --add-assignee @me`,
+		`gh pr create --title "$T" --body "${B}"`, `gh pr comment 1 --body "$(cat <<'X'
+$@ and {a,b}
+X
+)"`,
+		`gh pr edit 1 -h`, `gh issue edit --help`, `gh pr list --json number --jq '.[0].number'`,
+		`gh pr edit 1 --title "${X}[bot]" --body "${X:0:7} ${X:-none} ${X#v} ${X%.md} ${X/a/b} ${#X} ${a[0]} ${a[*]} $* $1 ${1} costs $5 $"`,
 		`gh issue create -t t -b b`, `gh run view 9`, `gh run list`, `gh run watch 9`, `gh release view v1`,
 		`gh release list`, `gh repo view acme/app`, `gh auth status`, `gh workflow list`,
 		`gh api repos/acme/app/pulls/1`, `gh api -X GET repos/acme/app/pulls -f state=open`, `gh api '/repos/acme/app/commits?per_page=5'`, `export A=1 B`,
@@ -88,6 +100,87 @@ EOF
 	} {
 		if op := opOf(t, line, testRepos); op != (Op{}) {
 			t.Errorf("%q: %+v, want allowed", line, op)
+		}
+	}
+}
+
+// An edit changes words and labels. It never moves a pull request, and the
+// shell never adds a flag or names one.
+func TestClassifyRefusesAnEditThatMoves(t *testing.T) {
+	for line, why := range map[string]string{
+		`gh pr edit 1 --base main`:                            "a new base",
+		`gh pr edit 1 --base=main`:                            "a new base",
+		`gh pr edit 1 -B main`:                                "a new base",
+		`gh pr edit 1 -Bmain`:                                 "a new base",
+		`gh pr edit 1 -B=main --title t`:                      "a new base",
+		`gh pr edit 1 --title t --base "$B"`:                  "a new base",
+		`gh pr -R acme/app edit --base main 1`:                "a new base",
+		`gh pr edit 1 --add-label x --base main`:              "a new base",
+		`gh pr edit 1 --other x`:                              "not one that the gate knows",
+		`gh issue edit 1 --state closed`:                      "not one that the gate knows",
+		`gh pr edit 1 -R acme/app -R other/x -t t`:            "name the repo once",
+		`gh pr edit 1 --hostname ghe.example -t t`:            "another host",
+		`gh pr edit 1 --"$X"=main`:                            "the name of a flag is not literal",
+		`gh pr edit 1 --b"$X"=main`:                           "not literal",
+		`gh pr edit 1 --{title,base}=main`:                    "not literal",
+		`gh pr edit 1 --title $X`:                             "in double quotes",
+		`gh pr edit 1 --title=$X`:                             "in double quotes",
+		`gh pr edit 1 --title $(cat t)`:                       "in double quotes",
+		"gh pr edit 1 --title `cat t`":                        "in double quotes",
+		`gh pr edit 1 --title ${X}`:                           "in double quotes",
+		`gh pr edit 1 --title "$@"`:                           "in double quotes",
+		`gh pr edit 1 --title "${X[@]}"`:                      "in double quotes",
+		`gh pr edit 1 --title "$a[@]"`:                        "in double quotes",
+		`gh pr edit 1 --title "$argv[@]"`:                     "in double quotes",
+		`gh pr edit 1 --title "$*[@]"`:                        "in double quotes",
+		`gh pr edit 1 --title "${=X}"`:                        "in double quotes",
+		`gh pr edit 1 --title "$=X"`:                          "in double quotes",
+		`gh pr edit 1 --title "$^a"`:                          "in double quotes",
+		`gh pr edit 1 --title "$~X"`:                          "in double quotes",
+		`gh pr edit 1 --title "${(f)X}"`:                      "in double quotes",
+		`gh pr edit 1 --title "${(s: :)X}"`:                   "in double quotes",
+		`gh pr edit 1 --title "${(z)X}"`:                      "in double quotes",
+		`gh pr edit 1 --title "${!X}"`:                        "in double quotes",
+		`gh pr edit 1 --title "${X:-$=Y}"`:                    "in double quotes",
+		`gh pr edit 1 --title "${X-$=Y}"`:                     "in double quotes",
+		`gh pr edit 1 --title "${a[$i]}"`:                     "in double quotes",
+		`gh pr edit 1 --title "${a:^b}"`:                      "in double quotes",
+		`gh pr edit 1 --title "${a:|b}"`:                      "in double quotes",
+		`gh pr edit 1 "$=X"`:                                  "not literal",
+		`gh pr edit 1 $=X`:                                    "not literal",
+		`gh pr list --json number --jq .[0].number`:           "--jq '.[0].x'",
+		`gh pr edit 1 --title {a,--base=main}`:                "in double quotes",
+		`gh api -X PATCH repos/acme/app/pulls/1 -f title=x`:   "safe list",
+		`gh api -X PATCH repos/acme/app/pulls/1 -f base=main`: "safe list",
+	} {
+		op := opOf(t, line, testRepos)
+		if !strings.Contains(op.Deny, why) {
+			t.Errorf("%q: %q, want %q", line, op.Deny, why)
+		}
+	}
+}
+
+// An approval names one commit, so no word may bring another one that the gate
+// does not see.
+func TestClassifyRefusesAHiddenFlagWithAnApproval(t *testing.T) {
+	for _, line := range []string{
+		"gh release create v1 -R acme/app --target " + head + ` --"$X"=` + head2,
+		"gh release create v1 -R acme/app --target " + head + ` --notes $X`,
+		"gh release create v1 -R acme/app --target " + head + ` --notes "$@"`,
+		"gh release create v1 -R acme/app --target " + head + ` --notes "$a[@]"`,
+		"gh release create v1 -R acme/app --target " + head + ` "$=X"`,
+		"gh pr merge 31 -R acme/app --match-head-commit " + head + ` --body "${(f)X}"`,
+		"gh pr merge 31 -R acme/app --match-head-commit " + head + ` --body "${=X}"`,
+		"gh workflow run r.yml -R acme/app -f sha=" + head + ` -f "tag=$a[@]"`,
+		"git tag v1 " + head + ` "$=X"`,
+		"gh pr merge 31 -R acme/app --match-head-commit " + head + ` --"$X"=other/repo`,
+		"gh pr merge 31 -R acme/app --match-head-commit " + head + ` -b $X`,
+		"gh workflow run r.yml -R acme/app -f tag=v1 -f sha=" + head + ` --"$X"=sha=` + head2,
+		"gh release delete v1 -R acme/app --" + `"$X"=other/repo`,
+		"git tag v1 " + head + ` --"$X"=x`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny == "" {
+			t.Errorf("%q is allowed: %+v", line, op)
 		}
 	}
 }
@@ -234,7 +327,8 @@ func TestClassifyReasons(t *testing.T) {
 		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production"},
 		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
 		{"gh pr -R acme/app -R other/x view 1", "name the repo once"},
-		{"gh pr view 1 -x$X", "the repo is not literal"},
+		{"gh pr view 1 -x$X", "an argument or the name of a flag is not literal: write it out"},
+		{"gh pr view 1 -R $R", "the repo is not literal"},
 		{"gh release create v1 --target " + H, "name the repo with -R owner/name"},
 		{"gh release delete v1", "name the repo with -R owner/name"},
 		{"gh repo delete a/b --hostname x", "--hostname sends gh to another host"},

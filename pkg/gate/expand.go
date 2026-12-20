@@ -122,7 +122,7 @@ func assignment(w Word) (string, Word, bool) {
 		return "", Word{}, false
 	}
 
-	return name, Word{Text: w.Text[eq+1:], Dynamic: w.Dynamic}, true
+	return name, Word{Text: w.Text[eq+1:], Dynamic: w.Dynamic, Splits: w.Splits}, true
 }
 
 func isName(s string) bool {

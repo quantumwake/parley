@@ -99,7 +99,7 @@ literal: use `gh`.
 | Tool | Safe with no approval |
 |---|---|
 | git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
-| gh | pr view, list, create, diff, checks, comment, edit, status, checkout; issue view, list, create, comment, status; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
+| gh | pr view, list, create, diff, checks, comment, status, checkout; issue view, list, create, comment, status; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
 | kubectl, helm, hub | nothing |
 | curl, wget, http, https, xh | a call with literal words only, none of which names `github.com` |
 
@@ -162,6 +162,10 @@ approval path. Also denied, always:
 - gh with `GH_HOST`, `GH_REPO` or a token in the env, `--hostname`, a PR URL
   of another host, a repo named twice, or short switches written together
   (`-yR…`, which can hide a `-R`);
+- gh with a flag whose name the shell decides (`--"$X"=…`), or with a value
+  that the shell can make several words of: `$X` or `$(…)` with no double
+  quotes, `"$@"`, a brace or a glob, and in zsh also `"$a[@]"`, `"$=X"` and
+  `"${(f)X}"`. Write `--body "$(cat b.md)"`, `"${X}"` and `--jq '.[0].x'`;
 - `gh api` with a path that is not clean (`//`, `/./`, `repositories/<id>`),
   a URL of another host, or `graphql`;
 - a shell that reads its script from a pipe or a process substitution.
