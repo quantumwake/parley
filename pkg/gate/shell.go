@@ -48,7 +48,7 @@ type Word struct {
 	Dynamic bool // the text holds an expansion; the shell decides it
 	DynName bool // an expansion stands before the first =, so it can make a flag's name
 	Splits  bool // the shell can make several words of it: an expansion with no quotes, "$@", "$a[@]" in zsh, a brace
-	Quoted  bool // a part of it was quoted, so it is no keyword
+	Quoted  bool // a part of it was quoted or is an expansion, so it is no keyword
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -58,6 +58,12 @@ type rawSeg struct {
 	Stdin   []string // here-document bodies and here-strings given to it
 	Piped   bool     // it reads the output of the command before it (a |)
 	ProcSub bool     // it has an argument <( ), >( ) or =( ): a file the gate cannot read
+	opening opening
+}
+
+func (seg *rawSeg) add(w Word) {
+	seg.Words = append(seg.Words, w)
+	seg.opening.add(w)
 }
 
 // lexer reads one source text. Substitutions read on in the same text, so
@@ -93,7 +99,7 @@ type wordState struct {
 func (w *wordState) word() Word {
 	text := w.b.String()
 	glob := w.glob && text != "[" && text != "[[" && text != "]" && text != "]]" && text != "{" && text != "}"
-	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted}
+	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic}
 }
 
 // expand notes an expansion at this place of the word.
@@ -155,7 +161,7 @@ func (lx *lexer) list(inSubst bool) error {
 			return
 		}
 
-		seg.Words = append(seg.Words, word)
+		seg.add(word)
 	}
 
 	endSeg := func(piped bool) {
@@ -163,7 +169,7 @@ func (lx *lexer) list(inSubst bool) error {
 		redirect = false
 		if len(seg.Words) > 0 {
 			lx.out = append(lx.out, seg)
-			if opensCase(seg.Words) {
+			if seg.opening.opensCase {
 				cases++
 			} else if !seg.Piped && cases > outer() && endsCase(seg.Words) {
 				cases--
@@ -213,7 +219,12 @@ func (lx *lexer) list(inSubst bool) error {
 
 			endSeg(piped)
 		case c == '(':
-			starts, err := lx.startsList(seg.Words, w)
+			before := seg.opening
+			if w.started {
+				before.add(w.word())
+			}
+
+			starts, err := lx.startsList(before, w)
 			if err != nil {
 				return err
 			}
@@ -226,7 +237,7 @@ func (lx *lexer) list(inSubst bool) error {
 				continue
 			}
 
-			arith, err := lx.arithCommand(seg.Words)
+			arith, err := lx.arithCommand(before)
 			if err != nil {
 				return err
 			}
@@ -280,20 +291,39 @@ var leads = map[string]bool{
 	"time": true, "coproc": true, "function": true, "repeat": true, "always": true, "[[": true, "{": true, "}": true,
 }
 
-// opensCase says whether a case starts in these words. It can say yes when none
-// does, never the other way: then the gate refuses a line that it could read.
-func opensCase(words []Word) bool {
-	next, lead := true, false
-	for _, w := range words {
-		if w.Text == "case" && !w.Quoted && (next || lead) {
-			return true
-		}
+// opening is what the words of a command, read so far, say about a ( after them.
+// It is kept word by word, so a long line is read once.
+type opening struct {
+	n             int // the words after the keywords in front
+	first, second Word
+	lead          bool // one of leads is among the words
+	opensCase     bool // a case starts in these words. It can be true when none does, never the other way
+}
 
-		next = next && !w.Quoted && keywords[w.Text]
-		lead = lead || !w.Quoted && leads[w.Text]
+func (o *opening) add(w Word) {
+	o.opensCase = o.opensCase || w.Text == "case" && !w.Quoted && (o.n == 0 || o.lead)
+	o.lead = o.lead || !w.Quoted && leads[w.Text]
+	if o.n == 0 && !w.Quoted && keywords[w.Text] {
+		return
 	}
 
-	return false
+	o.n++
+	switch o.n {
+	case 1:
+		o.first = w
+	case 2:
+		o.second = w
+	}
+}
+
+// prefix says whether the words only stand in front of a ( ): time, time -p,
+// coproc.
+func (o *opening) prefix() bool {
+	if o.first.Quoted || o.first.Text != "time" && o.first.Text != "coproc" {
+		return false
+	}
+
+	return o.n == 1 || o.n == 2 && o.first.Text == "time" && o.second.Text == "-p"
 }
 
 // endsCase says whether the words are an esac, with only keywords before it.
@@ -311,34 +341,11 @@ func endsCase(words []Word) bool {
 	return false
 }
 
-// isLead says whether the words only stand in front of a ( ): time, time -p,
-// coproc.
-func isLead(words []Word) bool {
-	if words[0].Quoted || words[0].Text != "time" && words[0].Text != "coproc" {
-		return false
-	}
-
-	return len(words) == 1 || len(words) == 2 && words[0].Text == "time" && words[1].Text == "-p"
-}
-
 // startsList says whether the ( at this place opens a list of its own, so that
 // what comes after the ) is another command: a subshell, the () of a function,
 // a pattern of case, the words of for. Anywhere else it is part of a word.
-func (lx *lexer) startsList(before []Word, w wordState) (bool, error) {
-	words := append([]Word(nil), before...)
-	if w.started {
-		words = append(words, w.word())
-	}
-
-	for len(words) > 0 && keywords[words[0].Text] {
-		words = words[1:]
-	}
-
-	if len(words) == 0 {
-		return true, nil
-	}
-
-	if isLead(words) || opensCase(words) {
+func (lx *lexer) startsList(before opening, w wordState) (bool, error) {
+	if before.n == 0 || before.prefix() || before.opensCase {
 		return true, nil
 	}
 
@@ -346,10 +353,10 @@ func (lx *lexer) startsList(before []Word, w wordState) (bool, error) {
 		return false, nil // an array, also an empty one
 	}
 
-	first := words[0].Text
+	first := before.first.Text
 	if strings.HasPrefix(strings.TrimLeft(lx.src[lx.i+1:], " \t"), ")") {
 		// zsh makes a function of each word in front: what follows is a body.
-		if len(words) > 1 && first != "function" {
+		if before.n > 1 && first != "function" {
 			return false, unreadable("a () after more than one word")
 		}
 
@@ -406,7 +413,7 @@ func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
 		if *target {
 			*target = false
 		} else {
-			seg.Words = append(seg.Words, word)
+			seg.add(word)
 		}
 	}
 
@@ -755,8 +762,8 @@ func (lx *lexer) arithmetic(w *wordState) error {
 
 // arithCommand reads a (( )) that stands as a command or after for. It answers
 // false, and reads nothing, when the (( opens two lists.
-func (lx *lexer) arithCommand(before []Word) (bool, error) {
-	if lx.peek(1) != '(' || opensCase(before) {
+func (lx *lexer) arithCommand(before opening) (bool, error) {
+	if lx.peek(1) != '(' || before.opensCase {
 		return false, nil
 	}
 
@@ -851,6 +858,7 @@ func (lx *lexer) braced(w *wordState, quoted bool) error {
 // ansiC reads $'...', the $ already read. The escapes are kept as written,
 // except \' and \\; the text is close enough to find a command name.
 func (lx *lexer) ansiC(w *wordState) error {
+	w.quoted = true
 	j := lx.i + 1
 	var b strings.Builder
 	for ; j < len(lx.src) && lx.src[j] != '\''; j++ {
