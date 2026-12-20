@@ -26,7 +26,10 @@ its GitHub release.
   gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`,
   and a jq path in single quotes: `--jq '.[0].x'`.
 - The gate reads every word of a command that has a `( )` in it, such as
-  `<(...)`, and refuses a `case` inside `$( )`.
+  `<(...)`. It matches the `( )` of `$(( ))` and `(( ))`, and reads a command
+  inside them. A `case` inside `$( )` needs its patterns as `(pattern)`; the
+  refusal says so.
+- The gate reads `arr=()` after another word, and `time ( ... )`.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

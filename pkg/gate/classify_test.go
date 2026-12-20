@@ -357,6 +357,13 @@ func TestClassifyReadsTheWordsAfterAParenthesis(t *testing.T) {
 		`git push origin x:refs/heads/x <(true) main`, `git fetch <(true) --upload-pack=x`, `git <(true) push origin main`,
 		`bash <(echo gh pr merge 1)`, `bash -- <(echo gh pr merge 1)`, `GIT_SSH_COMMAND=x A=(1) git fetch origin`,
 		`export A=(1) GIT_SSH_COMMAND=x`, `echo "$(case x in x) gh pr merge 1;; esac)"`,
+		`gh api repos/acme/app/pulls/1/merge > >( (case x in x) ;; esac) ; true) -X PUT`, `gh api repos/acme/app/pulls/1/merge > >(time case x in x);; esac) -X PUT`,
+		`gh api repos/acme/app/pulls/1/merge > >('esac'; case x in x);; esac) -X PUT`, `gh api repos/acme/app/pulls/1/merge > >(function f { case x in x) ;; esac; }; true) -X PUT`,
+		`gh api repos/acme/app/pulls/1/merge > $( (case x in x) ;; esac); echo o) -X PUT`, `gh api repos/acme/app/pulls/1/merge > "$( (case x in x) ;; esac); echo o; : ";" )" -X PUT`,
+		`git fetch $( (case x in x) ;; esac); echo origin) --upload-pack=x`, `gh api repos/acme/app/pulls/1/merge >o$(((1))) -X PUT`,
+		`gh api repos/acme/app/pulls/1/merge >o$(( 2*(1+(2)) )) -X PUT`, `git fetch origin 2>o$(((1))) --upload-pack=x`, `echo $((gh pr merge 1) ; (true))`,
+		"(( x = 1<<2 ))\ngh pr merge 1\n2", "for ((i=1<<2; i<9; i++)); do :; done\ngh pr merge 1\n2", `time case x in (x) gh pr merge 1;; esac`, `(( $(gh pr merge 1) ))`,
+		`GIT_SSH_COMMAND=x A=() git fetch origin`,
 	} {
 		cmds, err := Parse(line, "/work")
 		denied := err != nil
@@ -379,6 +386,8 @@ func TestClassifyReadsTheWordsAfterAParenthesis(t *testing.T) {
 		`diff <(git show HEAD:a) <(git show HEAD~1:a)`, `comm -12 <(git branch) <(sort x)`, `while read x; do echo "$x"; done < <(gh pr list)`,
 		`ls *(N) x`, `A=(1 2); A+=(3); echo "${A[0]}"`, `f() { git status; }; f`, `[[ $x =~ ^(a|b)$ ]] && git status`,
 		`case "$x" in (a) git status;; b) git log;; esac`, `(cd x && git status) && (git log)`, `go test ./... > >(tee log) 2>&1`,
+		`declare -a arr=()`, `f() { local out=(); git status; }; f`, `time (git status)`, `if (( $(ls | wc -l) > 3 )); then git status; fi`, `x=$(case "$b" in (a) echo 1;; esac); echo $x`,
+		`echo $(( (1+2)*3 )) $(( $(wc -l < f) + 1 ))`,
 	} {
 		if op := opOf(t, line, testRepos); op.Deny != "" || op.Kind != "" {
 			t.Errorf("%q: %+v", line, op)
