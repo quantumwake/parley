@@ -19,6 +19,11 @@ its GitHub release.
   not used for some time, parley says so, and what to do.
 - The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
   again on each command. For a moment there was no `parley` at that path.
+- The approval gate lets an agent edit an issue (`gh issue edit`), as it does a
+  pull request. It no longer lets one change the base of a pull request
+  (`gh pr edit --base`).
+- The gate refuses a `gh` command when the shell can add words to it that the
+  gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

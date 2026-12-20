@@ -39,6 +39,8 @@ func unreadable(why string) error {
 type Word struct {
 	Text    string
 	Dynamic bool // the text holds an expansion; the shell decides it
+	DynName bool // an expansion stands before the first =, so it can make a flag's name
+	Splits  bool // the shell can make several words of it: an expansion with no quotes, "$@", a brace
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -72,6 +74,8 @@ type wordState struct {
 	b       strings.Builder
 	started bool
 	dynamic bool
+	dynName bool
+	splits  bool
 	glob    bool // an unquoted * ? [ ] { } or a leading = (zsh): the shell can expand it
 }
 
@@ -80,7 +84,14 @@ type wordState struct {
 func (w *wordState) word() Word {
 	text := w.b.String()
 	glob := w.glob && text != "[" && text != "[[" && text != "]" && text != "]]" && text != "{" && text != "}"
-	return Word{Text: text, Dynamic: w.dynamic || glob}
+	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob}
+}
+
+// expand notes an expansion at this place of the word.
+func (w *wordState) expand(splits bool) {
+	w.started, w.dynamic = true, true
+	w.splits = w.splits || splits
+	w.dynName = w.dynName || !strings.Contains(w.b.String(), "=")
 }
 
 func (w *wordState) add(s string) {
@@ -375,7 +386,7 @@ func (lx *lexer) expandBody(text string) error {
 				return err
 			}
 		case '`':
-			if err := sub.backtick(&w); err != nil {
+			if err := sub.backtick(&w, true); err != nil {
 				return err
 			}
 		default:
@@ -445,11 +456,12 @@ func (lx *lexer) wordPart(w *wordState) error {
 	case '$':
 		return lx.dollar(w, false)
 	case '`':
-		return lx.backtick(w)
+		return lx.backtick(w, false)
 	}
 
 	if strings.IndexByte("*?[]{}", c) >= 0 || (c == '=' && !w.started) {
 		w.glob = true
+		w.dynName = w.dynName || !strings.Contains(w.b.String(), "=")
 	}
 
 	w.add(lx.src[lx.i : lx.i+1])
@@ -483,7 +495,7 @@ func (lx *lexer) double(w *wordState) error {
 				return err
 			}
 		case '`':
-			if err := lx.backtick(w); err != nil {
+			if err := lx.backtick(w, true); err != nil {
 				return err
 			}
 		default:
@@ -503,10 +515,10 @@ func (lx *lexer) dollar(w *wordState, quoted bool) error {
 		return lx.arithmetic(w)
 	case next == '(':
 		lx.i += 2
-		w.started, w.dynamic = true, true
+		w.expand(!quoted)
 		return lx.substitution()
 	case next == '{':
-		return lx.braced(w)
+		return lx.braced(w, quoted)
 	case next == '\'' && !quoted:
 		lx.i++
 		return lx.ansiC(w)
@@ -521,7 +533,7 @@ func (lx *lexer) dollar(w *wordState, quoted bool) error {
 			}
 		}
 
-		w.started, w.dynamic = true, true
+		w.expand(!quoted || next == '@')
 		return nil
 	}
 
@@ -548,7 +560,7 @@ func (lx *lexer) substitution() error {
 }
 
 // backtick reads `...`. Inside, \` \\ and \$ stand for the character.
-func (lx *lexer) backtick(w *wordState) error {
+func (lx *lexer) backtick(w *wordState, quoted bool) error {
 	var inner strings.Builder
 	j := lx.i + 1
 	for ; j < len(lx.src) && lx.src[j] != '`'; j++ {
@@ -570,7 +582,7 @@ func (lx *lexer) backtick(w *wordState) error {
 
 	lx.out = append(lx.out, segs...)
 	lx.i = j + 1
-	w.started, w.dynamic = true, true
+	w.expand(!quoted)
 	return nil
 }
 
@@ -587,12 +599,12 @@ func (lx *lexer) arithmetic(w *wordState) error {
 	}
 
 	lx.i += end + 2
-	w.started, w.dynamic = true, true
+	w.expand(false)
 	return nil
 }
 
 // braced reads ${...}. A command inside one is refused.
-func (lx *lexer) braced(w *wordState) error {
+func (lx *lexer) braced(w *wordState, quoted bool) error {
 	end := strings.IndexByte(lx.src[lx.i:], '}')
 	if end < 0 {
 		return unreadable("a ${ has no }")
@@ -604,7 +616,7 @@ func (lx *lexer) braced(w *wordState) error {
 	}
 
 	lx.i += end + 1
-	w.started, w.dynamic = true, true
+	w.expand(!quoted || strings.Contains(inner, "@"))
 	return nil
 }
 
@@ -618,7 +630,7 @@ func (lx *lexer) ansiC(w *wordState) error {
 			j++
 			if lx.src[j] != '\'' && lx.src[j] != '\\' {
 				// Another escape can make any character: the text is not known.
-				w.dynamic = true
+				w.expand(false)
 				b.WriteByte('\\')
 			}
 		}

@@ -248,7 +248,7 @@ func (f flagSet) parse(args []Word) parsed {
 
 		name, value, inline := strings.Cut(w.Text, "=")
 		dyn := w.Dynamic
-		if w.Dynamic && !inline {
+		if w.DynName || (w.Dynamic && !inline) {
 			p.dynName = true
 		}
 
@@ -308,7 +308,7 @@ func (p parsed) fields() map[string]string {
 // ghSafe are the gh commands that run with no approval.
 var ghSafe = map[string]bool{
 	"pr view": true, "pr list": true, "pr create": true, "pr diff": true, "pr checks": true, "pr comment": true,
-	"pr edit": true, "pr status": true, "pr checkout": true,
+	"pr status": true, "pr checkout": true,
 	"issue view": true, "issue list": true, "issue create": true, "issue comment": true, "issue status": true,
 	"run view": true, "run list": true, "run watch": true,
 	"release view": true, "release list": true, "repo view": true,
@@ -321,6 +321,7 @@ var (
 	ghRepoDel = newFlags("-R --repo")
 	ghAPI     = newFlags("-X --method -f -F --field --raw-field -H --header --input -q --jq -t --template --hostname -p --preview --cache")
 	ghWFRun   = newFlags("-R --repo -r --ref -f -F --raw-field --field")
+	ghEdit    = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -m --milestone --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer --add-project --remove-project")
 	ghOther   = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -H --head -a --assignee -l --label -m --milestone -L --limit -s --state -S --search -q --jq -T --template --json -A --author -i --interval")
 
 	prURLRe   = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)/?$`)
@@ -330,9 +331,36 @@ var (
 	pathSeg   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
-// classifyGH reads gh [group] [-R repo] [sub] [args]. gh takes -R between
-// the group and the subcommand too.
+// ghEditFlags are the flags of gh pr edit and gh issue edit that run with no
+// approval: they change words and labels. --base is not one: it can point an
+// approved pull request at main.
+var ghEditFlags = map[string]bool{
+	"-R": true, "--repo": true, "-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--title": true,
+	"--add-label": true, "--remove-label": true, "--add-assignee": true, "--remove-assignee": true,
+	"--add-reviewer": true, "--remove-reviewer": true, "-m": true, "--milestone": true, "--remove-milestone": true,
+	"--add-project": true, "--remove-project": true, "--help": true,
+}
+
+// classifyGH reads gh, and refuses what it would allow or ask about when the
+// shell can add words to it that the gate cannot see.
 func classifyGH(args []Word) Op {
+	op := ghWords(args)
+	if op.Deny != "" {
+		return op
+	}
+
+	for _, a := range args {
+		if a.Splits {
+			return deny(Op{Kind: op.Kind, What: "gh"}, "the shell can make more words of a value with no quotes; put it in double quotes")
+		}
+	}
+
+	return op
+}
+
+// ghWords reads gh [group] [-R repo] [sub] [args]. gh takes -R between
+// the group and the subcommand too.
+func ghWords(args []Word) Op {
 	if len(args) == 0 {
 		return Op{}
 	}
@@ -395,6 +423,8 @@ func ghCommand(group, sub string, rest []Word) Op {
 		return ghRepoDelete(ghRepoDel.parse(rest))
 	case "gh workflow run":
 		return ghWorkflow(ghWFRun.parse(rest))
+	case "gh pr edit", "gh issue edit":
+		return ghEditWords(what, ghEdit.parse(rest))
 	}
 
 	if !ghSafe[group+" "+sub] {
@@ -407,6 +437,31 @@ func ghCommand(group, sub string, rest []Word) Op {
 	}
 
 	return ghNoHost(Op{What: what}, p)
+}
+
+// ghEditWords is an edit of the words or the labels of a pull request or an
+// issue.
+func ghEditWords(what string, p parsed) Op {
+	op := ghNoHost(Op{What: what}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	if _, why := repoFlag(p, false); why != "" {
+		return deny(op, why)
+	}
+
+	if p.has("-B", "--base") {
+		return deny(op, "a new base can point the pull request at main; ask your user to change it")
+	}
+
+	for name := range p.flags {
+		if !ghEditFlags[name] {
+			return deny(op, "the flag "+name+" is not one that the gate knows for an edit")
+		}
+	}
+
+	return op
 }
 
 // ghNoHost denies --hostname and a cluster of short switches, which can
