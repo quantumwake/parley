@@ -147,6 +147,24 @@ func TestHelpForOneCommand(t *testing.T) {
 	}
 }
 
+// A name that is no command is an error, not the whole text.
+func TestHelpForNoCommand(t *testing.T) {
+	var b bytes.Buffer
+	if err := cmdHelp([]string{"nosuchcmd"}, &b); err == nil || !strings.Contains(err.Error(), `no command "nosuchcmd"`) || b.Len() > 0 {
+		t.Errorf("parley help nosuchcmd: %v\n%s", err, b.String())
+	}
+
+	if help(t, "profiles", "create") != help(t, "profile", "create") {
+		t.Error("parley help profiles create is not the help for profile create")
+	}
+
+	for _, c := range catalog.Commands {
+		if help(t, strings.Fields(c.Name)...) == usageText() {
+			t.Errorf("parley help %s is the whole text", c.Name)
+		}
+	}
+}
+
 func TestTheMenusOnATerminal(t *testing.T) {
 	isolatedProfiles(t)
 	styled(t)

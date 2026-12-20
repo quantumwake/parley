@@ -10,6 +10,8 @@ its GitHub release.
   --advanced` keeps it that way (`--default --basic` goes back). Through a pipe
   you get the same lists, without colour. The whole text with every flag is
   `parley help --all`, as before. Every command still works.
+- `parley help <name>` says so when there is no such command. It printed the
+  whole text.
 
 ## 0.7.1 — a seat for each agent, and fixes to the approval gate
 

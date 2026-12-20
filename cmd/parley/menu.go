@@ -55,6 +55,14 @@ func cmdHelp(args []string, w io.Writer) error {
 			which = listing(a)
 		case isHelpFlag(a):
 		case i == 0:
+			if ownHelp(a) == "" {
+				if one := strings.TrimSuffix(a, "s"); ownHelp(one) != "" {
+					args = append([]string{one}, args[1:]...) // "profiles" is "profile"
+				} else {
+					return fmt.Errorf("there is no command %q in the help%s. See all of them: parley help --advanced", a, didYouMean(a))
+				}
+			}
+
 			fmt.Fprint(w, styleHelp(p, helpFor(args)))
 			return nil
 		default:
@@ -199,7 +207,11 @@ func styleHelp(p *termui.Printer, text string) string {
 
 // unknownCommand says which command was not found, and the nearest ones.
 func unknownCommand(w io.Writer, name string) {
-	fmt.Fprintf(w, "parley: there is no command %q", name)
+	fmt.Fprintf(w, "parley: there is no command %q%s\n", name, didYouMean(name))
+}
+
+// didYouMean is the nearest commands, or "".
+func didYouMean(name string) string {
 	var near []string
 	for _, c := range catalog.Search(name) {
 		if len(near) < 3 {
@@ -207,9 +219,9 @@ func unknownCommand(w io.Writer, name string) {
 		}
 	}
 
-	if len(near) > 0 {
-		fmt.Fprintf(w, ". Did you mean: %s", strings.Join(near, ", "))
+	if len(near) == 0 {
+		return ""
 	}
 
-	fmt.Fprintln(w)
+	return ". Did you mean: " + strings.Join(near, ", ")
 }
