@@ -25,20 +25,21 @@ import (
 // mint an agent's invitation, and enrolls for real (the proof is checked).
 type agentDirectory struct {
 	*fakeAccounts
-	enrolls *enroll.FakeDirectory
-	refuse  func(w http.ResponseWriter) // the answer to a mint, instead of an invitation
-	dead    bool                        // the invitation cannot be redeemed
-	lost    bool                        // the enrollment's answer does not arrive
-	blind   bool                        // the members cannot be listed
-	owns    bool                        // the seats own channels
-	seats   []map[string]any
-	minted  []map[string]any
-	bearers []string
-	tokens  []string
-	ended   []string         // what was deleted
-	keyCaps []string         // what the keys of an agent may do
-	keyFor  []map[string]any // the enrollment tokens asked for
-	revoked []string         // the enrollment tokens that were ended
+	enrolls     *enroll.FakeDirectory
+	refuse      func(w http.ResponseWriter) // the answer to a mint, instead of an invitation
+	dead        bool                        // the invitation cannot be redeemed
+	revokedKeys bool                        // no key signs in
+	lost        bool                        // the enrollment's answer does not arrive
+	blind       bool                        // the members cannot be listed
+	owns        bool                        // the seats own channels
+	seats       []map[string]any
+	minted      []map[string]any
+	bearers     []string
+	tokens      []string
+	ended       []string         // what was deleted
+	keys        []map[string]any // the keys of every agent
+	keyFor      []map[string]any // the enrollment tokens asked for
+	revoked     []string         // the enrollment tokens that were ended
 }
 
 func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +69,7 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "members/") && d.owns:
 		writeCode(w, http.StatusConflict, "seat_owns_namespaces", "this seat still owns 2 namespace(s)")
 	case path == "authenticators":
-		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": []map[string]any{{"id": "key-1", "caps": d.keyCaps}, {"id": "key-2"}}})
+		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": append([]map[string]any{}, d.keys...)})
 	case r.Method == http.MethodDelete:
 		d.ended = append(d.ended, path+strings.TrimSuffix("?"+r.URL.RawQuery, "?"))
 		writeJSONAnswer(w, http.StatusOK, map[string]any{})
@@ -78,6 +79,11 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var buf bytes.Buffer
 		_, _ = buf.ReadFrom(r.Body)
 		r.Body = readCloser{bytes.NewReader(buf.Bytes())}
+		if bytes.Contains(buf.Bytes(), []byte(`"assertion"`)) && d.revokedKeys {
+			writeCode(w, http.StatusUnauthorized, "", "invalid credentials")
+			return
+		}
+
 		if bytes.Contains(buf.Bytes(), []byte(`"assertion"`)) {
 			d.enrolls.Server.Config.Handler.ServeHTTP(w, r)
 			return
@@ -140,6 +146,10 @@ func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 		d.seats = append(d.seats, seat(out.Authenticator.Username, "agent", "acct-ana-1", fmt.Sprintf("inv-%d", len(d.minted))))
 	}
 
+	if rec.Code == http.StatusOK {
+		d.keys = append(d.keys, map[string]any{"id": fmt.Sprintf("new-%d", len(d.keys)+1), "caps": []string{"read"}})
+	}
+
 	if d.lost {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -148,6 +158,8 @@ func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(rec.Code)
 	_, _ = w.Write(rec.Body.Bytes())
 }
+
+func key(id string, caps ...string) map[string]any { return map[string]any{"id": id, "caps": caps} }
 
 func seat(name, kind, sponsor, invitedBy string) map[string]any {
 	return map[string]any{"username": name, "kind": kind, "sponsor": sponsor, "invited_by": invitedBy, "created_at": "2026-12-19T10:00:00Z"}
@@ -165,7 +177,8 @@ func agentWorld(t *testing.T) (plugin.Env, *agentDirectory) {
 		t.Setenv(k, "")
 	}
 
-	d := &agentDirectory{fakeAccounts: &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme", IsAdmin: true}}}, enrolls: enroll.NewFakeDirectory()}
+	d := &agentDirectory{fakeAccounts: &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme", IsAdmin: true}}}, enrolls: enroll.NewFakeDirectory(),
+		keys: []map[string]any{key("key-1"), key("key-2")}}
 	t.Cleanup(d.enrolls.Close)
 	t.Cleanup(func() { plugin.SetProfileFlag(""); plugin.SetActAs(plugin.ActAs{}) })
 	old := hasTerminal
@@ -582,7 +595,7 @@ func TestAgentListAndRemove(t *testing.T) {
 	}
 
 	// A seat that owns channels stays, and cannot sign in again.
-	d.ended, d.owns = nil, true
+	d.ended, d.owns, d.keys = nil, true, d.keys[:2]
 	out, err = remove(nil, "bens-bot", "--yes")
 	if want := []string{"authenticators/key-1?username=bens-bot", "authenticators/key-2?username=bens-bot"}; err != nil || !slices.Equal(d.ended, want) || !strings.Contains(out, "owns channels") || !strings.Contains(out, "(made by acct-ben)") || !strings.Contains(out, "gives its channels another owner; then run this command again") || strings.Contains(out, "cannot sign in again") || strings.Contains(out, "is removed") {
 		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)

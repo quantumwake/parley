@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -262,7 +263,7 @@ func checkAgentName(name string) error {
 	}
 
 	if name == profile.Legacy || profileTaken(name) {
-		return fmt.Errorf("this machine already has a profile %s", name)
+		return fmt.Errorf("this machine already has a profile %s (%s)", name, filepath.Dir(profile.PathsFor(name).Config))
 	}
 
 	return nil
@@ -472,10 +473,13 @@ func freeProfileName(directory, auth string) string {
 	return name
 }
 
-// profileTaken says a profile of that name has a file.
+// profileTaken says a profile of that name has a file, or a key that was left
+// behind: a new profile would act with it.
 func profileTaken(name string) bool {
-	_, err := os.Stat(profile.PathsFor(name).Config)
-	return err == nil
+	paths := profile.PathsFor(name)
+	_, err := os.Stat(paths.Config)
+	_, kerr := os.Stat(paths.IdentityPath(profile.File{}))
+	return err == nil || kerr == nil
 }
 
 // profileBase is a profile name for a directory: statefs-io, or the host

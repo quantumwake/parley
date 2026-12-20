@@ -449,6 +449,9 @@ func (m model) wizardBack(w wizard) model {
 		m.flash = "profile " + w.name + " is not signed in; l on it tries again"
 		if w.person != "" {
 			m.flash = "the agent for " + w.name + " is not ready; n tries again"
+			if w.setDefault && !w.havePerson {
+				m.flash = "the agent for " + w.name + " is not ready, so agents here use your account (" + w.person + "); n tries again"
+			}
 		}
 	}
 

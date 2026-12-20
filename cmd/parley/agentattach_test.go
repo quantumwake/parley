@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // somebody else, and one seat that is tied to nobody.
 func attachWorld(t *testing.T) (plugin.Env, *agentDirectory) {
 	env, d := agentWorld(t)
-	d.keyCaps = []string{"read", "write", "own"}
+	d.keys = []map[string]any{key("key-1", "read", "write", "own"), key("key-2", "read", "write", "own")}
 	d.seats = []map[string]any{seat("bot-1", "agent", "acct-ana-1", "inv-9"), seat("bot-2", "agent", "acct-ana-1", "inv-8"),
 		seat("ci-9", "agent", "acct-bo-1", "inv-7"), seat("new-seat", "agent", "", "")}
 	return env, d
@@ -32,7 +33,7 @@ func attach(t *testing.T, env plugin.Env, p *prompt, args ...string) (said strin
 
 func TestAgentAttach(t *testing.T) {
 	env, d := attachWorld(t)
-	d.keyCaps = []string{"write", "read"}
+	d.keys[1] = key("key-2", "write", "read") // the narrowest counts
 	said, err := attach(t, env, nil, "bot-1", "--use")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +111,7 @@ func TestAgentAttachRefusesFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env, d := attachWorld(t)
 			if c.caps != nil {
-				d.keyCaps = c.caps
+				d.keys[0] = key("key-1", c.caps...)
 			}
 
 			if c.mut != nil {
@@ -132,9 +133,10 @@ func TestAgentAttachRefusesFirst(t *testing.T) {
 // A seat that nobody has a key of gets the rights of a new agent.
 func TestAgentAttachTakesANewSeat(t *testing.T) {
 	env, d := attachWorld(t)
-	d.keyCaps = nil
-	if _, err := attach(t, env, nil, "new-seat"); err != nil || len(d.keyFor[0]["caps"].([]any)) != 3 {
-		t.Errorf("%v, %v", err, d.keyFor)
+	d.keys = nil
+	said, err := attach(t, env, nil, "new-seat")
+	if err != nil || len(d.keyFor[0]["caps"].([]any)) != 3 || !strings.Contains(said, "has no key at this time. The new one may read, write, own") {
+		t.Errorf("%v, %v\n%s", err, d.keyFor, said)
 	}
 }
 
@@ -158,7 +160,13 @@ func TestAgentAttachThatFailsCanBeRunAgain(t *testing.T) {
 	}
 
 	plugin.SetProfileFlag("")
-	d.dead = false
+	d.dead, d.lost = false, true
+	if _, err := attach(t, env, nil, "bot-1"); err == nil || !strings.Contains(err.Error(), "one more key at the directory now (new-3)") || !slices.Equal(profile.List(), []string{"sso"}) {
+		t.Errorf("a lost answer: %v; profiles %v", err, profile.List())
+	}
+
+	plugin.SetProfileFlag("")
+	d.lost = false
 	if _, err := attach(t, env, nil, "bot-1"); err != nil {
 		t.Errorf("again: %v", err)
 	}
@@ -194,5 +202,47 @@ func TestAnAgentOfANewAccountMakesTheOrganization(t *testing.T) {
 	// An organization that is there is the person's to choose.
 	if _, err = orgForAgent(context.Background(), env, nil, &bytes.Buffer{}); err != nil || len(d.orgs) != 1 {
 		t.Errorf("%v, %v", d.orgs, err)
+	}
+}
+
+// A key that was left in a folder without a profile is not the agent's.
+func TestAgentAttachLeavesAnOldKeyAlone(t *testing.T) {
+	env, d := attachWorld(t)
+	path := profile.PathsFor("bot-1").IdentityPath(profile.File{})
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for what, run := range map[string]func() error{
+		"attach": func() error { _, err := attach(t, env, nil, "bot-1"); return err },
+		"create": func() error { return agentCreate(context.Background(), env, []string{"bot-1"}, &bytes.Buffer{}) },
+	} {
+		if err := run(); err == nil || !strings.Contains(err.Error(), "already has a profile bot-1 (") || len(d.tokens) != 0 || !slices.Equal(profile.List(), []string{"sso"}) {
+			t.Errorf("%s: %v; %d tokens, profiles %v", what, err, len(d.tokens), profile.List())
+		}
+	}
+
+	if holdsKey("bot-1", "bot-1") {
+		t.Error("the old key counts as the agent's")
+	}
+}
+
+// A key that the directory refuses does not become the machine's default.
+func TestAgentAttachChecksTheKeyThatIsHere(t *testing.T) {
+	env, d := attachWorld(t)
+	if _, err := attach(t, env, nil, "bot-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin.SetProfileFlag("")
+	d.revokedKeys = true
+	_, err := attach(t, env, nil, "bot-1", "--use")
+	pin, _ := os.ReadFile(profile.DefaultPinPath())
+	if err == nil || !strings.Contains(err.Error(), "does not work") || !strings.Contains(err.Error(), "parley profile remove bot-1") || strings.TrimSpace(string(pin)) == "bot-1" {
+		t.Errorf("%v; default %s", err, pin)
 	}
 }

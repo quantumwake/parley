@@ -429,7 +429,13 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 		t.Errorf("the refusal:\n%s", view)
 	}
 
-	if m = press(t, m, "esc"); !strings.Contains(m.flash, "the agent for my-agents is not ready") {
+	if m = press(t, m, "esc"); !strings.Contains(m.flash, "the agent for my-agents is not ready; n") {
 		t.Errorf("after esc: %q", m.flash)
+	}
+
+	// The person's new profile is the default by then: say who the agents are.
+	m.wiz = &wizard{step: stepFailed, name: "my-agents", person: "me-2", signIn: signAgent, setDefault: true}
+	if m = press(t, m, "esc"); !strings.Contains(m.flash, "agents here use your account (me-2)") {
+		t.Errorf("after esc on a first run: %q", m.flash)
 	}
 }

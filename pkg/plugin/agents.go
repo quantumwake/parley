@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,33 +100,16 @@ func EndAgentKeyToken(ctx context.Context, env Env, token string) error {
 	return actingCall(ctx, env, http.MethodPost, "/api/v1/tenant/enroll-tokens/revoke", map[string]any{"token": token}, nil)
 }
 
-// AgentRights is what the keys of an agent may do, all of them together.
-func AgentRights(ctx context.Context, env Env, username string) ([]string, error) {
-	keys, err := agentKeys(ctx, env, username)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []string
-	for _, k := range keys {
-		for _, c := range k.Caps {
-			if !slices.Contains(out, c) {
-				out = append(out, c)
-			}
-		}
-	}
-
-	return out, nil
-}
-
-type agentKey struct {
+// AgentKey is one key of an agent.
+type AgentKey struct {
 	ID   string   `json:"id"`
 	Caps []string `json:"caps"`
 }
 
-func agentKeys(ctx context.Context, env Env, username string) ([]agentKey, error) {
+// AgentKeys is every key that an agent can sign in with.
+func AgentKeys(ctx context.Context, env Env, username string) ([]AgentKey, error) {
 	var keys struct {
-		Authenticators []agentKey `json:"authenticators"`
+		Authenticators []AgentKey `json:"authenticators"`
 	}
 	err := actingCall(ctx, env, http.MethodGet, "/api/v1/tenant/authenticators?username="+url.QueryEscape(username), nil, &keys)
 	return keys.Authenticators, err
@@ -188,7 +170,7 @@ func EndAgent(ctx context.Context, env Env, username string) (seatStays bool, er
 	}
 
 	q := "?username=" + url.QueryEscape(username)
-	keys, err := agentKeys(ctx, env, username)
+	keys, err := AgentKeys(ctx, env, username)
 	if err != nil {
 		return true, err
 	}
