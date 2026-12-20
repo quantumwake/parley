@@ -109,7 +109,7 @@ func agentPerson(env plugin.Env, what string) error {
 // directory keeps it with the agent, for the members of the organization.
 func madeWhere() map[string]string {
 	_, owner := procsession.Self()
-	out := map[string]string{"made_with": "parley " + strings.TrimSpace(version), "made_in": owner.Display()}
+	out := map[string]string{"made_with": "parley " + strings.TrimSpace(version), "made_in": madeIn(owner, os.Getpid())}
 	if host, err := os.Hostname(); err == nil {
 		out["made_on"] = host
 	}
@@ -123,6 +123,17 @@ func madeWhere() map[string]string {
 	}
 
 	return out
+}
+
+// madeIn names the terminal, and says when it exists for this command alone: a
+// person types in a terminal where a shell runs, and a program that gives
+// itself a terminal (script, a pty) has none. It is a hint, not a proof.
+func madeIn(owner procsession.Owner, self int) string {
+	if owner.TTY != "" && owner.PID == self {
+		return owner.Display() + " (opened for this command)"
+	}
+
+	return owner.Display()
 }
 
 // agentCreate makes the seat, and a profile on this machine that holds its
@@ -318,7 +329,7 @@ func agentList(ctx context.Context, env plugin.Env, args []string, out io.Writer
 	here := agentProfiles(env.Directory)
 	rows := make([][]string, 0, len(agents))
 	for _, a := range agents {
-		row := []string{a.Username, a.CreatedAt.Local().Format("2006-01-02 15:04"), madeText(a.Labels), orNone(here[a.Username])}
+		row := []string{a.Username, madeAt(a.CreatedAt), madeText(a.Labels), orNone(here[a.Username])}
 		if *all {
 			row = append(row, orNone(a.Sponsor))
 		}
@@ -333,6 +344,15 @@ func agentList(ctx context.Context, env plugin.Env, args []string, out io.Writer
 
 	newPrinter(out).ListTable(head, rows, nil)
 	return nil
+}
+
+// madeAt is the time, which the directory gives to an admin only.
+func madeAt(t time.Time) string {
+	if t.IsZero() {
+		return orNone("")
+	}
+
+	return t.Local().Format("2006-01-02 15:04")
 }
 
 // madeText is where an agent was made, in a few words. The table cleans it:
@@ -392,6 +412,8 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return fmt.Errorf("agent remove: %w", err)
 	}
 
+	// The directory's name first: it is the whole name of one agent. Then the
+	// name of a profile on this machine.
 	here := agentProfiles(env.Directory)
 	i := slices.IndexFunc(agents, func(a plugin.AgentSeat) bool { return a.Username == name })
 	if i < 0 {
@@ -402,13 +424,18 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return fmt.Errorf("agent remove: %s has no agent %s (parley agent list --all)", env.Tenant, name)
 	}
 
-	agent := agents[i].Username
+	// An admin can end every agent of the organization, so say whose it is.
+	agent, whose := agents[i].Username, "tied to nobody"
+	if by := agents[i].Sponsor; by != "" {
+		whose = "made by " + by
+	}
+
 	if !*yes {
 		if p == nil {
 			return errors.New("agent remove asks first, so it needs a terminal. To go ahead without the question, add --yes")
 		}
 
-		if _, err := p.ask("Type "+agent+" to end this agent: ", func(s string) error {
+		if _, err := p.ask("Agent "+agent+", "+whose+".\nType its name to end it: ", func(s string) error {
 			if s != agent {
 				return errors.New("that is not the name")
 			}
@@ -425,11 +452,11 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	if stays {
-		fmt.Fprintf(out, "the keys of %s are revoked, so it cannot sign in again.\n", agent)
-		fmt.Fprintln(out, "It can still act for some minutes, and add a key to itself in that time. Run this command again in an hour to be sure.")
-		fmt.Fprintf(out, "Its seat stays, because it owns channels. To remove the seat too, first give its channels to somebody in the statefs console.\n")
+		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", agent, whose)
+		fmt.Fprintln(out, "Its seat stays, because it owns channels. What it already holds works for some minutes, and an agent that works against you can use them to add a key to itself and go on.")
+		fmt.Fprintln(out, "Only the end of the seat stops it for sure. For that, an operator of the directory gives its channels another owner; then run this command again.")
 	} else {
-		fmt.Fprintf(out, "agent %s is removed\n", agent)
+		fmt.Fprintf(out, "agent %s (%s) is removed\n", agent, whose)
 	}
 
 	if prof := here[agent]; prof != "" {

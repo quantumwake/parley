@@ -197,7 +197,17 @@ parley profile use my-machine           # the agents on this machine act as it
 
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
-sign in with.
+sign in with. An agent has two names: the one in the list, and the name of its
+profile on this machine. `agent remove` looks for the first, then the second.
+
+**An admin can end every agent of the organization**, and services too, not
+only their own. So the command says who made the agent before it asks.
+
+**An agent that owns channels keeps its seat.** parley then revokes its keys,
+which is enough for a lost key. It does not stop an agent that works against
+you: for some minutes it can still add a key to itself. For that, an operator
+of the directory gives its channels another owner, and you run the command
+again. To delete the channels is not enough while they are in the trash.
 
 What to know before you make one:
 

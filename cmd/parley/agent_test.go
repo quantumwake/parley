@@ -17,6 +17,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
@@ -504,6 +505,12 @@ func TestAgentListAndRemove(t *testing.T) {
 		t.Errorf("all agents:\n%s", out)
 	}
 
+	// The directory tells a member who is not an admin no time.
+	delete(d.seats[0], "created_at")
+	if out := list(); strings.Contains(out, "0000") || strings.Contains(out, "0001") || !strings.Contains(out, "(none)") {
+		t.Errorf("no time:\n%s", out)
+	}
+
 	remove := func(p *prompt, args ...string) (string, error) {
 		var out bytes.Buffer
 		err := agentRemove(context.Background(), env, args, p, &out)
@@ -530,16 +537,22 @@ func TestAgentListAndRemove(t *testing.T) {
 		t.Fatalf("it ended %v", d.ended)
 	}
 
+	// Another person's agent is named as theirs before the question.
+	theirs := answers("no\n")
+	if _, err := remove(theirs, "bens-bot"); err == nil || !strings.Contains(theirs.out.(*bytes.Buffer).String(), "Agent bens-bot, made by acct-ben.") {
+		t.Errorf("the question: %v %q", err, theirs.out)
+	}
+
 	// By its profile's name here.
 	out, err := remove(answers(mine+"\n"), "bot")
-	if err != nil || !slices.Equal(d.ended, []string{"members/" + mine}) || !strings.Contains(out, "is removed") || !strings.Contains(out, "parley profile remove bot") {
+	if err != nil || !strings.Contains(out, "(made by acct-ana-1)") || !slices.Equal(d.ended, []string{"members/" + mine}) || !strings.Contains(out, "is removed") || !strings.Contains(out, "parley profile remove bot") {
 		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
 	}
 
 	// A seat that owns channels stays, and cannot sign in again.
 	d.ended, d.owns = nil, true
 	out, err = remove(nil, "bens-bot", "--yes")
-	if want := []string{"authenticators/key-1?username=bens-bot", "authenticators/key-2?username=bens-bot"}; err != nil || !slices.Equal(d.ended, want) || !strings.Contains(out, "owns channels") || !strings.Contains(out, "Run this command again") || strings.Contains(out, "is removed") {
+	if want := []string{"authenticators/key-1?username=bens-bot", "authenticators/key-2?username=bens-bot"}; err != nil || !slices.Equal(d.ended, want) || !strings.Contains(out, "owns channels") || !strings.Contains(out, "(made by acct-ben)") || !strings.Contains(out, "gives its channels another owner; then run this command again") || strings.Contains(out, "cannot sign in again") || strings.Contains(out, "is removed") {
 		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
 	}
 }
@@ -549,5 +562,49 @@ func TestAgentListWithNone(t *testing.T) {
 	var out bytes.Buffer
 	if err := agentList(context.Background(), env, nil, &out); err != nil || !strings.Contains(out.String(), "no agents in acme are yours") {
 		t.Errorf("%v %q", err, out.String())
+	}
+}
+
+// A profile here has the name of somebody's whole agent name: the directory's
+// name wins, so a name in the list always means that agent.
+func TestAgentRemoveTakesTheDirectorysNameFirst(t *testing.T) {
+	env, d := agentWorld(t)
+	captureStdout(t, func() {
+		if err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	d.seats = append(d.seats, seat("bot", "agent", "acct-ben", ""))
+	if err := agentRemove(context.Background(), env, []string{"bot", "--yes"}, nil, &bytes.Buffer{}); err != nil || !slices.Equal(d.ended, []string{"members/bot"}) {
+		t.Errorf("%v, ended %v", err, d.ended)
+	}
+}
+
+// What an agent's invitation says about where it was made, so a person can
+// tell a seat that a program made from one that a person made.
+func TestMadeWhere(t *testing.T) {
+	agentWorld(t)
+	t.Setenv("PARLEY_SESSION", "")
+	if _, ok := madeWhere()["made_in_session"]; ok {
+		t.Error("a session with no session")
+	}
+
+	t.Setenv("PARLEY_SESSION", "job-7-"+strings.Repeat("x", 100))
+	if got := madeWhere()["made_in_session"]; !strings.HasPrefix(got, "job-7-") || len(got) != 64 {
+		t.Errorf("session %q", got)
+	}
+
+	shell := procsession.Owner{PID: 10, TTY: "ttys003"}
+	if got := madeIn(shell, 11); got != "tty:ttys003" {
+		t.Errorf("in a shell: %q", got)
+	}
+
+	if got := madeIn(shell, 10); got != "tty:ttys003 (opened for this command)" {
+		t.Errorf("a terminal of its own: %q", got)
+	}
+
+	if got := madeIn(procsession.Owner{PID: 10}, 10); got != "proc:10" {
+		t.Errorf("no terminal: %q", got)
 	}
 }
