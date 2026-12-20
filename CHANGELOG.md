@@ -3,7 +3,9 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.7.1 — a seat for each agent, and fixes to the approval gate
+
+### Agent seats
 
 - `parley agent create <name>` gives an agent its own seat and key, from your
   own sign-in. Nobody has to send you an enrollment URL. It works for the
@@ -23,8 +25,9 @@ its GitHub release.
   not use one before.
 - When an agent is stopped because the sign-in of the person who made it was
   not used for some time, parley says so, and what to do.
-- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
-  again on each command. For a moment there was no `parley` at that path.
+
+### Approval gate
+
 - The approval gate lets an agent edit an issue (`gh issue edit`), as it does a
   pull request. It no longer lets one change the base of a pull request
   (`gh pr edit --base`).
@@ -36,6 +39,13 @@ its GitHub release.
   inside them. A `case` inside `$( )` needs its patterns as `(pattern)`; the
   refusal says so.
 - The gate reads `arr=()` after another word, and `time ( ... )`.
+- A check ends in time also for a very long command, and a command above
+  256 KB is refused.
+
+### Fixes
+
+- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
+  again on each command. For a moment there was no `parley` at that path.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 
