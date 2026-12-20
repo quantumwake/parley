@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // No test may write outside its own temporary folders. A hook that starts a
@@ -23,6 +24,10 @@ func closeTheMachine() (guard func() error) {
 	realHome, _ := os.UserHomeDir()
 	dirs := launcherDirs(realHome)
 	before := machineFiles(dirs)
+	time.Sleep(100 * time.Millisecond)
+	for p, sum := range machineFiles(dirs) {
+		before[p] = sum // a link that was away for a moment at the first look
+	}
 
 	// Go's own caches stay where they are, so a test that builds a binary does
 	// not build the world again in the new home.
@@ -58,21 +63,38 @@ func closeTheMachine() (guard func() error) {
 	return func() error {
 		defer os.RemoveAll(home)
 		defer os.RemoveAll(empty)
-		after := machineFiles(dirs)
-		for p, sum := range before {
-			if after[p] != sum {
-				return fmt.Errorf("a test changed %s on the real machine", p)
+		// The agent sessions of the person who runs the tests start parley all
+		// the time, and a launcher up to 0.7.0 makes its link again on each
+		// start: for a moment there is none. A real change stays.
+		var err error
+		for try := 0; try < 20; try++ {
+			if err = sameFiles(before, machineFiles(dirs)); err == nil {
+				return nil
 			}
+
+			time.Sleep(100 * time.Millisecond)
 		}
 
-		for p := range after {
-			if _, ok := before[p]; !ok {
-				return fmt.Errorf("a test wrote %s on the real machine", p)
-			}
-		}
-
-		return nil
+		return err
 	}
+}
+
+// sameFiles names a file that is in one of the two and not the same in the
+// other.
+func sameFiles(before, after map[string]string) error {
+	for p, sum := range before {
+		if after[p] != sum {
+			return fmt.Errorf("a test changed %s on the real machine", p)
+		}
+	}
+
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			return fmt.Errorf("a test wrote %s on the real machine", p)
+		}
+	}
+
+	return nil
 }
 
 // launcherDirs are the directories that a launcher could be written into: the

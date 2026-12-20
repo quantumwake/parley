@@ -3,13 +3,16 @@ package enroll
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/quantumwake/statefs/pkg/assertion"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
 // FakeDirectory is the test double for the three identity endpoints the
@@ -41,7 +44,7 @@ func writeCode(w http.ResponseWriter, code, msg string) {
 }
 
 type fakeToken struct {
-	username   string
+	username   string // an invitation's: the name prefix
 	used       bool
 	expires    time.Time
 	passphrase string // "" = unprotected
@@ -71,6 +74,16 @@ func (f *FakeDirectory) MintToken(username string, ttl time.Duration) string {
 	f.Minted++
 	raw := "en_" + base64.RawURLEncoding.EncodeToString([]byte(username+"/"+time.Now().Format(time.RFC3339Nano)+"/"+itoa(f.Minted)))
 	f.tokens[raw] = fakeToken{username: username, expires: time.Now().Add(ttl)}
+	return raw
+}
+
+// MintInvitation is an invitation for one agent: redeeming it needs the
+// proof, and names the agent <prefix>-<part of its key>.
+func (f *FakeDirectory) MintInvitation(prefix string, ttl time.Duration) string {
+	raw := invitationPrefix + strings.TrimPrefix(f.MintToken(prefix, ttl), "en_")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens[raw] = fakeToken{username: prefix, expires: time.Now().Add(ttl)}
 	return raw
 }
 
@@ -123,6 +136,7 @@ func (f *FakeDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 		Label      string   `json:"label"`
 		Caps       []string `json:"caps"`
 		Passphrase string   `json:"passphrase"`
+		Proof      string   `json:"proof"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Token == "" {
 		http.Error(w, `{"error":"body must be {token, public_key, alg?, label, caps?}"}`, http.StatusBadRequest)
@@ -141,6 +155,16 @@ func (f *FakeDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 	if !ok || t.used || time.Now().After(t.expires) {
 		http.Error(w, `{"error":"invalid, expired, or used enrollment token"}`, http.StatusUnauthorized)
 		return
+	}
+
+	if strings.HasPrefix(req.Token, invitationPrefix) {
+		sig, err := base64.RawURLEncoding.DecodeString(req.Proof)
+		if err != nil || !ed25519.Verify(pub, identityfile.InvitationProofMessage(req.Token, pub), sig) {
+			http.Error(w, `{"error":"proof must be base64url ed25519(sha256(token) || public_key) signed by the presented key"}`, http.StatusUnauthorized)
+			return
+		}
+
+		t.username += "-" + hex.EncodeToString(pub[:4])
 	}
 
 	// The passphrase gate runs before the burn, as the directory's does: a

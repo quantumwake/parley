@@ -54,6 +54,12 @@ func fakeSetup() Setup {
 			}
 			return nil
 		},
+		CheckAgentName: func(s string) error {
+			if strings.Contains(s, " ") {
+				return errors.New("that is not a name")
+			}
+			return nil
+		},
 		Name: func(_, auth string) string { return "new-" + auth },
 		Have: func(string, string) string { return "" },
 		Help: func(c string) string { return "  parley " + c + "  help of it\n      --use  --directory URL\n" },
@@ -155,9 +161,13 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 			"scope off", "setup auto",
 			"profile create new-keypair --directory https://directory.statefs.io --auth keypair --use",
 			"--profile new-keypair enroll", "--profile new-keypair whoami"}},
-		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "3", "enter", "3", "enter"}, []string{
+		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "4", "enter", "3", "enter"}, []string{
 			"scope off", "setup auto",
 			"profile create new-oidc --directory https://d.example.com --auth oidc --use"}},
+		{"a login, then an agent", []string{"1", "3", " x", "enter", "esc", "3", "enter", "1", "enter"}, []string{
+			"scope on", "setup auto",
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
+			"--profile new-oidc login", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var calls []call
@@ -372,5 +382,46 @@ func TestGalacticModeIsKept(t *testing.T) {
 
 	if m = press(t, m, "ctrl+g"); m.galactic || galacticOn() {
 		t.Error("ctrl+g did not switch it off again")
+	}
+}
+
+// On a machine that has the person's profile, only the agent is new; a
+// refusal leaves the questions where they can be tried again.
+func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
+	var calls []call
+	setup := fakeSetup()
+	setup.Have = func(_, auth string) string { return map[string]string{profile.AuthOIDC: "me"}[auth] }
+	m := model{env: identitiesWorld(t), setup: setup, width: 110, height: 40, run: fakeRun(&calls, map[string]string{"--profile me agent create my-agents": "you are not an admin"})}
+	m = press(t, m.newProfile(false), "1")
+	if view := visible(m.View()); !strings.Contains(view, "1-4 choose") {
+		t.Errorf("the keys line does not count the answers:\n%s", view)
+	}
+
+	m = press(t, m, "3")
+	if view := visible(m.View()); !strings.Contains(view, "You sign in with the profile me") {
+		t.Fatalf("the name question:\n%s", view)
+	}
+
+	w := *m.wiz
+	if err := m.checkText(w, "me"); err == nil || !strings.Contains(err.Error(), "you sign in with") {
+		t.Errorf("the agent could take the person's profile: %v", err)
+	}
+
+	m = press(t, m, "enter")
+	if view := visible(m.View()); !strings.Contains(view, "make the agent my-agents") || strings.Contains(view, "make the profile") {
+		t.Errorf("the review:\n%s", view)
+	}
+
+	m = press(t, m, "enter")
+	if got := lines(calls); !slices.Equal(got, []string{"--profile me login", "--profile me agent create my-agents"}) {
+		t.Fatalf("ran %v", got)
+	}
+
+	if view := visible(m.View()); !strings.Contains(view, "It stopped while making the agent") || !strings.Contains(view, "you are not an admin") {
+		t.Errorf("the refusal:\n%s", view)
+	}
+
+	if m = press(t, m, "esc"); !strings.Contains(m.flash, "my-agents was not made") {
+		t.Errorf("after esc: %q", m.flash)
 	}
 }

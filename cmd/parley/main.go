@@ -124,6 +124,8 @@ func main() {
 		err = cmdLogout(ctx, os.Args[2:])
 	case "org", "orgs", "organization", "organizations":
 		err = cmdOrg(ctx, os.Args[2:])
+	case "agent", "agents":
+		err = cmdAgent(ctx, os.Args[2:])
 	case "auth":
 		if len(os.Args) > 2 && os.Args[2] == "id-token" {
 			os.Exit(cmdIDToken(ctx, os.Args[3:], os.Stdout, os.Stderr))
@@ -210,6 +212,9 @@ func main() {
 		if plugin.NoSeat(err) {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
+		if plugin.SponsorAway(err) {
+			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, or `parley login` when that says to. If they left the organization, make a new agent")
+		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
 			errors.Is(err, enroll.ErrPassphraseRequired), errors.Is(err, enroll.ErrPassphraseInvalid),
@@ -273,6 +278,14 @@ organization, which the profile's tenant remembers)
   parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
   parley org invite             (an admin) invite a person into this organization; prints the link
                                 and code once   [--email E] [--admin] [--uses N]
+  parley agent create <name>    (an admin of an organization made from an account) give an agent its own
+                                seat and key, from your sign-in: no enrollment URL. It makes a profile
+                                with that name. The agent ends when your seat does, and stops when your
+                                sign-in is not used for some time   [--caps read,write,own]
+                                --use  make it the default
+  parley agent list             your agents, where each was made, and its profile here   [--all]
+  parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
+                                create and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs client (refreshing it when
                                 due); never signs in: with no usable sign-in it exits 3
 
@@ -664,7 +677,12 @@ func cmdEnroll(ctx context.Context, args []string) error {
 			return fmt.Errorf("config: %w", err)
 		}
 
-		say(ui, false, "default identity for this machine: %s (%s)", res.Username, plugin.ConfigPath())
+		where := "this machine"
+		if env.Profile.Named() {
+			where = "profile " + env.Profile.Name
+		}
+
+		say(ui, false, "default identity for %s: %s (%s)", where, res.Username, plugin.ConfigPath())
 	} else if env.Profile.Named() {
 		// A profile created without a directory takes the first enrollment's,
 		// whichever identity it was for.

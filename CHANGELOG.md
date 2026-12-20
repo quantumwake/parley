@@ -3,6 +3,23 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- `parley agent create <name>` gives an agent its own seat and key, from your
+  own sign-in. Nobody has to send you an enrollment URL. It works for the
+  admin of an organization that was made from an account. `parley setup` and
+  the new-profile questions in `parley tui` offer it too.
+- `parley agent list` shows your agents and where each was made, and
+  `parley agent remove <agent>` ends one.
+- Only a person at a terminal can make or end an agent. An agent session is
+  refused, and no flag changes that.
+- `parley enroll` takes an invitation for a new agent (`in_...`). It could
+  not use one before.
+- When an agent is stopped because the sign-in of the person who made it was
+  not used for some time, parley says so, and what to do.
+- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
+  again on each command. For a moment there was no `parley` at that path.
+
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 
 ### Setup

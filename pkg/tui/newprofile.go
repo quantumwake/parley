@@ -29,6 +29,7 @@ type Setup struct {
 	Directory      string                              // the statefs.io directory
 	CheckDirectory func(url string) error              // may this directory be used
 	CheckEnrollURL func(url, directory string) error   // is this an enrollment URL for it
+	CheckAgentName func(name string) error             // can an agent, and its profile, have this name
 	Name           func(directory, auth string) string // a free name for a new profile
 	Have           func(directory, auth string) string // a profile that has both already, or ""
 	Help           func(command string) string         // the help lines of a command
@@ -54,6 +55,7 @@ const (
 const (
 	signLogin = iota
 	signKey
+	signAgent
 	signLater
 )
 
@@ -85,6 +87,8 @@ type wizard struct {
 	signIn     int
 	enrollURL  string // a secret: never drawn
 	name       string
+	person     string // the profile that makes the agent; "" when no agent is made
+	havePerson bool   // this machine has it already
 	onFor      int
 	setDefault bool
 
@@ -109,6 +113,7 @@ func (w wizard) options() []option {
 		return []option{
 			{label: "Log in as myself", note: "opens your browser; agents here act with your account"},
 			{label: "Use a key for agents", note: "you need an enrollment URL from your organization's admin"},
+			{label: "Log in, then make a key for my agents", note: "only when you are the admin of your organization"},
 			{label: "Later", note: "make the profile now, sign in another time"},
 		}
 	case stepOnFor:
@@ -123,7 +128,7 @@ func (w wizard) options() []option {
 }
 
 func (w wizard) auth() string {
-	if w.signIn == signKey {
+	if w.signIn == signKey || w.signIn == signAgent {
 		return profile.AuthKeypair
 	}
 
@@ -328,6 +333,11 @@ func (m model) answerChoice(w wizard, pick int) *wizard {
 			return w.to(stepURL)
 		}
 
+		w.person, w.havePerson = "", false
+		if pick == signAgent {
+			return m.askAgent(w)
+		}
+
 		w.name = m.setup.Name(w.directory, w.auth())
 		return w.to(stepName)
 	case stepOnFor:
@@ -335,6 +345,23 @@ func (m model) answerChoice(w wizard, pick int) *wizard {
 	}
 
 	return w.to(stepReview)
+}
+
+// askAgent asks for the agent's name. The person signs in to the profile
+// that this machine has for the directory, or to a new one.
+func (m model) askAgent(w wizard) *wizard {
+	if w.person = m.setup.Have(w.directory, profile.AuthOIDC); w.person != "" {
+		w.havePerson = true
+	} else {
+		w.person = m.setup.Name(w.directory, profile.AuthOIDC)
+	}
+
+	w.name = "my-agents"
+	for n := 2; freeName(w.name) != nil; n++ {
+		w.name = fmt.Sprintf("my-agents-%d", n)
+	}
+
+	return w.to(stepName)
 }
 
 func (m model) answerText(w wizard, s string) *wizard {
@@ -374,6 +401,10 @@ func (m model) checkText(w wizard, s string) error {
 		return errors.New("paste the enrollment URL that your admin sent you")
 	case w.step == stepURL:
 		return m.setup.CheckEnrollURL(s, w.directory)
+	case w.person != "" && s == w.person:
+		return fmt.Errorf("%s is the profile you sign in with; give the agents another name", s)
+	case w.person != "":
+		return m.setup.CheckAgentName(s)
 	}
 
 	return freeName(s)
@@ -414,6 +445,9 @@ func (m model) wizardBack(w wizard) model {
 	m.ids = identityRows(m.env, m.channelEnv())
 	if w.step == stepFailed {
 		m.flash = "profile " + w.name + " is not signed in; l on it tries again"
+		if w.person != "" {
+			m.flash = "the agent " + w.name + " was not made; n tries again"
+		}
 	}
 
 	return m
@@ -431,6 +465,10 @@ func (w wizard) actions() []action {
 
 		out = append(out, action{says: "setting where parley is on", args: []string{"scope", on}},
 			action{says: "adding parley to your agent CLIs", args: []string{"setup", "auto"}})
+	}
+
+	if w.person != "" {
+		return append(out, w.agentActions()...)
 	}
 
 	if w.existing == "" {
@@ -455,6 +493,27 @@ func (w wizard) actions() []action {
 	}
 
 	return out
+}
+
+// agentActions signs the person in and lets them make the agent. When an
+// agent is to be the default, the person is it first: if the agent is then
+// refused, this machine still has a sign-in that works.
+func (w wizard) agentActions() []action {
+	var out []action
+	var use []string
+	if w.setDefault {
+		use = []string{"--use"}
+	}
+
+	if !w.havePerson {
+		args := []string{"profile", "create", w.person, "--directory", w.directory, "--auth", profile.AuthOIDC}
+		out = append(out, action{says: "making your profile", args: append(args, use...)})
+	}
+
+	return append(out,
+		action{says: "signing in", args: []string{"--profile", w.person, "login"}, terminal: true},
+		action{says: "making the agent", args: append([]string{"--profile", w.person, "agent", "create", w.name}, use...)},
+		action{says: "checking who the agent is", args: []string{"--profile", w.name, "whoami"}})
 }
 
 func (m model) runPlan(w wizard) (tea.Model, tea.Cmd) {
@@ -542,6 +601,12 @@ func (m model) wizardView(width int) string {
 		line("Paste the enrollment URL from your admin.")
 		line(dim.Render("It is a secret, so it does not show here. It works once."))
 	case stepName:
+		if w.person != "" {
+			line("Give the agents on this machine a name. Enter keeps the one below.")
+			line(dim.Render("They get a profile with this name. You sign in with the profile " + w.person + "."))
+			break
+		}
+
 		line("Give this profile a name. Enter keeps the one below.")
 		if have := m.setup.Have(w.directory, w.auth()); have != "" {
 			line(dim.Render("You already have " + have + " for this. A second profile has its own sign-in. Press esc to go back."))
@@ -641,7 +706,13 @@ func (m model) reviewLines(w wizard, width int, line func(string)) {
 		line("  • add itself to each agent CLI it finds (Claude Code, Codex, Cursor, Grok)")
 	}
 
-	line("  • make the profile " + amber.Render(w.name) + " for " + w.directory)
+	if w.person == "" {
+		line("  • make the profile " + amber.Render(w.name) + " for " + w.directory)
+	} else {
+		line("  • open your browser to sign in to " + w.directory + ", with the profile " + amber.Render(w.person))
+		line("  • make the agent " + amber.Render(w.name) + ", with a key on this machine")
+	}
+
 	if w.setDefault {
 		line("  • use it for everything on this machine")
 	}
@@ -703,7 +774,7 @@ func (m model) wizardStatus() string {
 	case w.options() != nil && w.first && len(w.back) == 0:
 		return " ↑/↓ or 1-3 choose · enter next · esc look around first · ctrl+c quit"
 	case w.options() != nil:
-		return " ↑/↓ or 1-3 choose · enter next · esc back"
+		return fmt.Sprintf(" ↑/↓ or 1-%d choose · enter next · esc back", len(w.options()))
 	}
 
 	return " enter next · esc back"

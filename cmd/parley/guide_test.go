@@ -36,6 +36,7 @@ func guideWorld(t *testing.T) (do setupActions, did *[]string) {
 		Create: func(args []string) error { note("create " + strings.Join(args, " ")); return nil },
 		Login:  func(context.Context, *prompt) error { note("login"); return nil },
 		Enroll: func(_ context.Context, url string) error { note("enroll " + url); return nil },
+		Agent:  func(_ context.Context, name string) error { note("agent " + name); return nil },
 	}, did
 }
 
@@ -61,7 +62,7 @@ func TestGuidedSetup(t *testing.T) {
 			[]string{"hosts, parley on", "create directory-example-com --directory " + mine + " --auth oidc --use", "login"}, true, "parley whoami"},
 		{"a key at my own statefs, projects only", "2\nnot a url\n" + mine + "\n2\n" + mine + "/enroll#en_abc\n2\n1\n",
 			[]string{"hosts, parley off", "create directory-example-com-key --directory " + mine + " --auth keypair --use", "enroll " + mine + "/enroll#en_abc"}, false, "parley enable --project"},
-		{"no sign-in now, sessions only", "1\n3\n3\n1\n",
+		{"no sign-in now, sessions only", "1\n4\n3\n1\n",
 			[]string{"hosts, parley off"}, false, "parley scope on --session"},
 		{"the last answer is no", "1\n1\n2\n2\n", nil, true, "nothing changed"},
 	} {

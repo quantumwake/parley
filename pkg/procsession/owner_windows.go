@@ -86,3 +86,15 @@ func platformMachineID() string {
 
 	return windows.UTF16ToString(buf[:n/2])
 }
+
+// hasControllingTTY says this process has a console: only then does CONIN$
+// open.
+func hasControllingTTY() bool {
+	f, err := os.OpenFile("CONIN$", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+
+	_ = f.Close()
+	return true
+}

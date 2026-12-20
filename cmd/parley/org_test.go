@@ -158,9 +158,15 @@ func writeJSONAnswer(w http.ResponseWriter, status int, v any) {
 // accounts directory, signed in, its tenant as given ("" for none).
 func accountsWorld(t *testing.T, f *fakeAccounts, tenant string) plugin.Env {
 	t.Helper()
+	return accountsWorldAt(t, f, f, tenant)
+}
+
+// accountsWorldAt is accountsWorld with h in front of f.
+func accountsWorldAt(t *testing.T, f *fakeAccounts, h http.Handler, tenant string) plugin.Env {
+	t.Helper()
 	paths, issuer, _ := oidcWorld(t)
 	f.idToken = testJWT(`{"iss":"` + issuer + `","sub":"subject-1","aud":"parley"}`)
-	dir := httptest.NewServer(f)
+	dir := httptest.NewServer(h)
 	t.Cleanup(dir.Close)
 
 	file, _, err := profile.Load("sso")

@@ -100,6 +100,42 @@ func TestLauncherWithPluginDataStillLinksTheBinary(t *testing.T) {
 	}
 }
 
+// Each hook of each session runs the launcher. ln -sf removes the link before
+// it makes it again, so a link that is right must not be made again: another
+// process would find no parley for that moment. A wrong one is put right.
+func TestLauncherLeavesARightLinkAlone(t *testing.T) {
+	root, data, home, link := launcherRig(t)
+	before, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := runLauncher(t, root, home, "CLAUDE_PLUGIN_DATA="+data); err != nil || out != "ran mcp" {
+		t.Fatalf("%q, %v", out, err)
+	}
+
+	after, err := os.Lstat(link)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("the link was made again (%v)", err)
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(filepath.Join(home, "gone"), link); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := runLauncher(t, root, home, "CLAUDE_PLUGIN_DATA="+data); err != nil || out != "ran mcp" {
+		t.Fatalf("%q, %v", out, err)
+	}
+
+	if got, _ := os.Readlink(link); got != filepath.Join(data, "bin", "parley") {
+		t.Fatalf("a wrong link stayed: %q", got)
+	}
+}
+
 func TestLauncherUsesHomeBinWhenPluginDataIsEmpty(t *testing.T) {
 	root, data, home, link := launcherRig(t)
 	if err := os.Remove(filepath.Join(data, "bin", "parley")); err != nil {

@@ -44,6 +44,10 @@ type Result struct {
 	Directory string
 }
 
+// invitationPrefix marks a token that makes a new seat, where an en_ token
+// adds a key to a seat that exists (statefs cluster/pkg/api/invitations.go).
+const invitationPrefix = "in_"
+
 // Errors callers branch on.
 var (
 	ErrAlreadyEnrolled = errors.New("enroll: identity file exists (pass Reset to replace it)")
@@ -132,6 +136,18 @@ func redeem(ctx context.Context, req Request, o Options, f identityfile.File, ph
 	}
 	if phrase != "" {
 		fields["passphrase"] = phrase
+	}
+
+	// An invitation makes a new seat, and may be used more than once, so the
+	// directory wants to see that this key is ours: a signature over the
+	// token and the key.
+	if strings.HasPrefix(req.Token, invitationPrefix) {
+		proof, err := f.InvitationProof(req.Token)
+		if err != nil {
+			return "", err
+		}
+
+		fields["proof"] = proof
 	}
 
 	body, _ := json.Marshal(fields)

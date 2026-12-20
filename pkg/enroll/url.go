@@ -20,7 +20,7 @@ import (
 // Request is what an enrollment URL carries.
 type Request struct {
 	Directory string // directory base URL from the enrollment link
-	Token     string // the single-use enrollment token (en_...)
+	Token     string // the enrollment token (en_...), or an invitation (in_...)
 	Tenant    string // optional acting tenant for identities with several memberships
 	StatefsAI string // optional statefs.ai API of the installation that issued the link
 	Protected bool   // ?p=1: the token has a passphrase, ask for it before the first round trip
@@ -36,10 +36,10 @@ var ErrBadURL = errors.New("enroll: not an enrollment URL")
 //	https://<directory>/enroll#en_...&statefs_ai=https://app.statefs.ai
 //	https://<directory>/enroll?p=1#en_...   (protected: a passphrase is needed too)
 //	statefs://enroll?directory=https://<directory>&token=en_...
-//	en_...                          (bare token; directory must come from elsewhere)
+//	en_... or in_...                (bare token; directory must come from elsewhere)
 func ParseURL(s string) (Request, error) {
 	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "en_") {
+	if strings.HasPrefix(s, "en_") || strings.HasPrefix(s, invitationPrefix) {
 		return Request{Token: s}, nil
 	}
 

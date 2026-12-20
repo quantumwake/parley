@@ -41,6 +41,7 @@ type signInWay string
 const (
 	signInLogin signInWay = "login" // a person, through the directory's sign-in provider
 	signInKey   signInWay = "key"   // a keypair, enrolled with an admin's URL
+	signInAgent signInWay = "agent" // a person, who then gives the agents here a key of their own
 	signInLater signInWay = "later" // not now
 )
 
@@ -65,6 +66,7 @@ type setupPlan struct {
 	Directory string
 	SignIn    signInWay
 	EnrollURL string
+	Agent     string // the agent to make after the login; "" makes none
 	OnFor     onFor
 }
 
@@ -85,6 +87,7 @@ type setupActions struct {
 	Create func(args []string) error
 	Login  func(ctx context.Context, p *prompt) error
 	Enroll func(ctx context.Context, url string) error
+	Agent  func(ctx context.Context, name string) error
 }
 
 func realSetupActions() setupActions {
@@ -95,6 +98,7 @@ func realSetupActions() setupActions {
 			return login(ctx, plugin.EnvFromProcess(), []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, os.Stdout)
 		},
 		Enroll: func(ctx context.Context, url string) error { return cmdEnroll(ctx, []string{url}) },
+		Agent:  func(ctx context.Context, name string) error { return cmdAgent(ctx, []string{"create", name, "--use"}) },
 	}
 }
 
@@ -200,19 +204,38 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	i, err = p.choose("How does this machine sign in?", []choice{
 		{Label: "Log in now as a person. The agents here then act with your account"},
 		{Label: "With a key for agents. You need an enrollment URL from your organization's admin"},
+		{Label: "Log in, then make a key for the agents here. You must be the admin of your organization"},
 		{Label: "Not now"},
 	})
 	if err != nil {
 		return err
 	}
 
-	plan.SignIn = []signInWay{signInLogin, signInKey, signInLater}[i]
+	plan.SignIn = []signInWay{signInLogin, signInKey, signInAgent, signInLater}[i]
+	if plan.SignIn == signInAgent {
+		plan.Agent, err = p.ask("A name for the agents here, such as my-agents: ", checkAgentName)
+		return err
+	}
+
 	if plan.SignIn != signInKey {
 		return nil
 	}
 
 	plan.EnrollURL, err = p.ask("The enrollment URL: ", func(s string) error { return checkEnrollURL(s, plan.Directory) })
 	return err
+}
+
+// checkAgentName accepts a name that the agent and its profile can both have.
+func checkAgentName(name string) error {
+	if err := plugin.ValidAgentName(name); err != nil {
+		return err
+	}
+
+	if name == profile.Legacy || profileTaken(name) {
+		return fmt.Errorf("this machine already has a profile %s", name)
+	}
+
+	return nil
 }
 
 // checkDirectory accepts an http or https URL with a host. A host of
@@ -294,6 +317,8 @@ func (plan setupPlan) lines() []string {
 		out = append(out, "log in at "+plan.Directory)
 	case signInKey:
 		out = append(out, "enroll a key at "+plan.Directory)
+	case signInAgent:
+		out = append(out, "log in at "+plan.Directory, "make the agent "+plan.Agent+" with a key on this machine, and use it here")
 	case signInLater:
 		out = append(out, "not sign in now")
 	}
@@ -313,6 +338,12 @@ func (plan setupPlan) apply(ctx context.Context, p *prompt, do setupActions, w i
 
 	if err := plan.signIn(ctx, p, do); err != nil {
 		return fmt.Errorf("%w\nparley is set up, but not signed in. Run `parley setup` again, or `parley whoami` to see why", err)
+	}
+
+	if plan.Agent != "" {
+		if err := do.Agent(ctx, plan.Agent); err != nil {
+			return fmt.Errorf("%w\nparley is set up and you are signed in, so the agents here act with your account for now", err)
+		}
 	}
 
 	fmt.Fprintln(w, plan.next())
