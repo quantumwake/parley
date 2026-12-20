@@ -234,7 +234,7 @@ const refreshTTLMax = 4 * time.Minute
 
 // oidcRefresh: bob's wait outlives the id_token it started with. The
 // directory caps every acting token at the id_token's exp, so the wait
-// can only keep reading if `parley auth id-token` refreshed it, unattended.
+// can only keep reading if it refreshed the sign-in itself, unattended.
 // Posts made after the refresh are delivered once each, in order.
 func (s *suite) oidcRefresh(ctx context.Context) error {
 	ch := s.name("refresh")

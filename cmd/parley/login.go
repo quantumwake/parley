@@ -171,6 +171,9 @@ func cmdAuth(ctx context.Context, args []string) error {
 // An agent session is refused: the token is the person's whole sign-in, and
 // what a command prints there goes into the transcript. The exit is not 3:
 // the sign-in is not lost, and nobody must sign in again.
+//
+// It does not ask for a terminal, as `parley agent create` does: a person's own
+// notebook, editor or scheduled job runs a statefs client with none.
 func cmdIDToken(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "parley auth id-token: unexpected %q (the profile is --profile NAME)\n", args[0])
@@ -178,7 +181,7 @@ func cmdIDToken(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 
 	if host := plugin.AgentHost(); host != "" {
-		fmt.Fprintf(stderr, "parley auth id-token: refused in an agent session (%s): it prints the sign-in of a person. parley itself does not need it. The statefs command line needs a key of its own here: ask the person to run `parley agent create <name>`, then set STATEFS_KEY_FILE to the identity file that it names\n", host)
+		fmt.Fprintf(stderr, "parley auth id-token: refused in an agent session (%s): it prints the sign-in of a person. parley itself does not need it. The statefs command line needs a key of its own here: ask the person to run `parley agent create <name>`, then set STATEFS_KEY_FILE to the identity file that it names, and unset STATEFS_ID_TOKEN_COMMAND, which wins over the key file\n", host)
 		return oidcauth.ExitFailure
 	}
 

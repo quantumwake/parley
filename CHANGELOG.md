@@ -24,7 +24,8 @@ its GitHub release.
   not need it any more: it reads the sign-in in its own process. An agent that
   gave this command to the statefs command line or a statefs client needs a key
   of its own: a person runs `parley agent create <name>`, and the agent sets
-  `STATEFS_KEY_FILE` to the identity file that the command names.
+  `STATEFS_KEY_FILE` to the identity file that the command names, and unsets
+  `STATEFS_ID_TOKEN_COMMAND`, which wins over it.
 - A profile that signs in with `parley login` no longer starts a shell for each
   token exchange.
 

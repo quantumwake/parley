@@ -166,7 +166,7 @@ func TestIDTokenIsNotPrintedInAnAgentSession(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 
-	if !strings.Contains(errb.String(), "refused in an agent session") || strings.Count(errb.String(), "\n") != 1 {
+	if !strings.Contains(errb.String(), "refused in an agent session") || !strings.Contains(errb.String(), "unset STATEFS_ID_TOKEN_COMMAND") || strings.Count(errb.String(), "\n") != 1 {
 		t.Errorf("stderr %q", errb.String())
 	}
 
