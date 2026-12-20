@@ -252,7 +252,7 @@ func (r Recording) offFrom(env Env, project string, now int64) int64 {
 	}
 
 	for _, p := range r.Off {
-		last = max(last, p[1])
+		last = max(last, p[1]-1) // at p[1] it was on again
 	}
 
 	since := scope.RecordSince(project)
