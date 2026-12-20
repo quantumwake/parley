@@ -153,18 +153,26 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 		keys  []string
 		calls []string
 	}{
-		{"a login at statefs.io, every default", []string{"enter", "enter", "enter", "enter", "enter"}, []string{
+		{"a login at statefs.io", []string{"enter", "3", "enter", "enter", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
 			"--profile new-oidc login", "--profile new-oidc whoami"}},
-		{"statefs.ai is not taken; a key, projects only", []string{"3", "1", "2", enrollURL, "enter", "enter", "2", "enter"}, []string{
+		{"statefs.ai is not taken; a key, projects only", []string{"3", "1", "4", enrollURL, "enter", "enter", "2", "enter"}, []string{
 			"scope off", "setup auto",
 			"profile create new-keypair --directory https://directory.statefs.io --auth keypair --use",
 			"--profile new-keypair enroll", "--profile new-keypair whoami"}},
-		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "4", "enter", "3", "enter"}, []string{
+		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "5", "enter", "3", "enter"}, []string{
 			"scope off", "setup auto",
 			"profile create new-oidc --directory https://d.example.com --auth oidc --use"}},
-		{"a login, then an agent", []string{"1", "3", " x", "enter", "esc", "3", "enter", "1", "enter"}, []string{
+		{"every default: a login, then an agent that is tied to the person", []string{"enter", "enter", "enter", "enter", "enter"}, []string{
+			"scope on", "setup auto",
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
+			"--profile new-oidc login", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
+		{"a login, then an agent that is there", []string{"1", "2", "enter", "1", "enter"}, []string{
+			"scope on", "setup auto",
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
+			"--profile new-oidc login", "--profile new-oidc agent attach --as my-agents --use", "--profile my-agents whoami"}},
+		{"a login, then an agent", []string{"1", "1", " x", "enter", "esc", "1", "enter", "1", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
 			"--profile new-oidc login", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
@@ -193,7 +201,7 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 					t.Errorf("the enrollment URL is an argument: %s", r.line)
 				}
 
-				signIn := strings.HasSuffix(r.line, " login") || strings.HasSuffix(r.line, " enroll")
+				signIn := strings.HasSuffix(r.line, " login") || strings.HasSuffix(r.line, " enroll") || strings.Contains(r.line, " agent ")
 				if r.terminal != signIn {
 					t.Errorf("%s: terminal %v", r.line, r.terminal)
 				}
@@ -226,7 +234,7 @@ func TestAFailedStepIsTriedAgain(t *testing.T) {
 	var calls []call
 	failing := map[string]string{"--profile new-oidc login": "the browser did not open"}
 	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40, run: fakeRun(&calls, failing)}.newProfile(false)
-	m = press(t, m, "1", "1", "enter", "enter")
+	m = press(t, m, "1", "3", "enter", "enter")
 	if view := visible(m.View()); m.wiz.step != stepFailed || !strings.Contains(view, "the browser did not open") || !strings.Contains(view, "stopped while signing in") {
 		t.Fatalf("after a failure:\n%s", view)
 	}
@@ -243,7 +251,7 @@ func TestAFailedStepIsTriedAgain(t *testing.T) {
 func TestANameThatIsTakenIsNotTaken(t *testing.T) {
 	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40}.newProfile(false)
 	m.setup.Name = func(string, string) string { return "kind" }
-	m = press(t, m, "1", "1", "enter")
+	m = press(t, m, "1", "3", "enter")
 	if m.wiz.step != stepName || !strings.Contains(visible(m.View()), "kind is taken") {
 		t.Fatalf("a taken name:\n%s", visible(m.View()))
 	}
@@ -353,7 +361,7 @@ func TestSignInToTheLegacyLayoutComparesWithNothing(t *testing.T) {
 // on a first run the d key, which the review does not offer.
 func TestTheQuestionsCheckAndOfferOnlyWhatTheySay(t *testing.T) {
 	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40}.newProfile(false)
-	if m = press(t, m, "1", "2", "https://x.example.com/other", "enter"); m.wiz.step != stepURL || !strings.Contains(visible(m.View()), "not an enrollment URL") {
+	if m = press(t, m, "1", "4", "https://x.example.com/other", "enter"); m.wiz.step != stepURL || !strings.Contains(visible(m.View()), "not an enrollment URL") {
 		t.Fatalf("a refused URL:\n%s", visible(m.View()))
 	}
 
@@ -393,11 +401,11 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 	setup.Have = func(_, auth string) string { return map[string]string{profile.AuthOIDC: "me"}[auth] }
 	m := model{env: identitiesWorld(t), setup: setup, width: 110, height: 40, run: fakeRun(&calls, map[string]string{"--profile me agent create my-agents": "you are not an admin"})}
 	m = press(t, m.newProfile(false), "1")
-	if view := visible(m.View()); !strings.Contains(view, "1-4 choose") {
+	if view := visible(m.View()); !strings.Contains(view, "1-5 choose") {
 		t.Errorf("the keys line does not count the answers:\n%s", view)
 	}
 
-	m = press(t, m, "3")
+	m = press(t, m, "1")
 	if view := visible(m.View()); !strings.Contains(view, "You sign in with the profile me") {
 		t.Fatalf("the name question:\n%s", view)
 	}
@@ -421,7 +429,13 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 		t.Errorf("the refusal:\n%s", view)
 	}
 
-	if m = press(t, m, "esc"); !strings.Contains(m.flash, "my-agents was not made") {
+	if m = press(t, m, "esc"); !strings.Contains(m.flash, "the agent for my-agents is not ready; n") {
 		t.Errorf("after esc: %q", m.flash)
+	}
+
+	// The person's new profile is the default by then: say who the agents are.
+	m.wiz = &wizard{step: stepFailed, name: "my-agents", person: "me-2", signIn: signAgent, setDefault: true}
+	if m = press(t, m, "esc"); !strings.Contains(m.flash, "agents here use your account (me-2)") {
+		t.Errorf("after esc on a first run: %q", m.flash)
 	}
 }
