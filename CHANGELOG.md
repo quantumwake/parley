@@ -17,6 +17,8 @@ its GitHub release.
   not use one before.
 - When an agent is stopped because the sign-in of the person who made it was
   not used for some time, parley says so, and what to do.
+- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
+  again on each command. For a moment there was no `parley` at that path.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

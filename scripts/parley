@@ -20,6 +20,9 @@ VER="$(cat "$ROOT/cmd/parley/VERSION" | tr -d '[:space:]')"
 link_user_bin() {
   dest="$HOME/.statefs-ai/bin/parley"
   if [ "$BIN" = "$dest" ]; then return 0; fi
+  # Already right: leave it. ln -sf removes the link before it makes it again,
+  # and this runs on every command, so another process could find no parley.
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$BIN" ]; then return 0; fi
   mkdir -p "$HOME/.statefs-ai/bin"
   # A curl install leaves a real binary here. Do not replace a same-or-newer
   # file with a symlink to the plugin cache (which can lag the release).
