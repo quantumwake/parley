@@ -195,3 +195,16 @@ func TestClaudeSessionStartWithAModelIsClaude(t *testing.T) {
 		t.Fatalf("host %q, want claude", host)
 	}
 }
+
+// Cursor's prompt event has no cwd: the first open folder is where it runs.
+func TestDecodeHookCursorWorkspace(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"hook_event_name":"beforeSubmitPrompt","conversation_id":"c","workspace_roots":["/a","/b"]}`:        "/a",
+		`{"hook_event_name":"preToolUse","conversation_id":"c","workspace_roots":["/a","/b"],"cwd":"/b/sub"}`: "/b/sub",
+	} {
+		in, _, err := DecodeHook([]byte(raw), "")
+		if err != nil || in.CWD != want || len(in.WorkspaceRoots) != 2 {
+			t.Errorf("%s: %q %v %v", raw, in.CWD, in.WorkspaceRoots, err)
+		}
+	}
+}

@@ -34,6 +34,12 @@ func DecodeHook(raw []byte, eventArg string) (HookInput, Host, error) {
 	if in.SessionID == "" {
 		in.SessionID = in.ConversationID
 	}
+	// Cursor names the folders that are open on every event, and cwd on a tool's
+	// events only.
+	if in.CWD == "" && len(in.WorkspaceRoots) > 0 {
+		in.CWD = in.WorkspaceRoots[0]
+	}
+
 	// Grok's stdin is camelCase: sessionId, toolName, toolUseId, toolInput,
 	// stopHookActive. hook_event_name is still Claude's PascalCase value.
 	if in.SessionID == "" {
@@ -166,6 +172,11 @@ func decodeAntigravity(m map[string]any, eventName string) (HookInput, Host, err
 	}
 	if paths, ok := m["workspacePaths"].([]any); ok && len(paths) > 0 {
 		in.CWD, _ = paths[0].(string)
+		for _, p := range paths {
+			if s, ok := p.(string); ok {
+				in.WorkspaceRoots = append(in.WorkspaceRoots, s)
+			}
+		}
 	}
 	if eventName == "PreInvocation" {
 		n, _ := m["invocationNum"].(float64)

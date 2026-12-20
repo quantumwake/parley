@@ -182,7 +182,7 @@ func (s *session) sayAt(uuid, text, ts string) {
 // otherwise a resumed daemon's re-read would stamp it now and record it.
 func TestARowOfUnknownTimeIsOffOnceTheSessionWasOff(t *testing.T) {
 	env := Env{DataDir: t.TempDir(), Session: "s1"}
-	w := watchRecording(env)
+	w := watchRecording(env, "")
 	now := time.Now()
 	guessed := event.Event{TSMs: now.UnixMilli(), TimeGuessed: true}
 	dated := event.Event{TSMs: now.UnixMilli()}

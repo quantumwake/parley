@@ -755,7 +755,9 @@ parley learns that an identity is a person from the last token exchange
 not know yet, nothing changes.
 
 **Recording.** `parley record off` stops the recording of this session.
-`parley record on` starts it again. `parley scope off` stops the recording
+`parley record on` starts it again. `parley record off --project` does it for
+every session of the project, and the channels still work there. `parley
+record status` says what turned it off. `parley scope off` stops the recording
 on the whole machine, and `parley enable --project` turns it on for one
 project ([guide](03_where-parley-is-on.md)).
 
@@ -814,6 +816,7 @@ parley delegate allow --profile <name> --session <id> --channels a,b --kinds sta
 The Codex and Antigravity transcript formats are not public contracts.
 
 parley records every agent session on the machine by default. To record
+in all projects but one, run `parley record off --project` in that one. To record
 only in some projects, run `parley scope off`. Then run `parley enable
 --project` in each project. Where parley is off, the hooks do nothing. See
 [Where parley is on](03_where-parley-is-on.md).

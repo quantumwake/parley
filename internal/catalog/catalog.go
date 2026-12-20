@@ -96,7 +96,7 @@ var Commands = []Command{
 	{Name: "find", Args: "[key=value]", Group: GroupSessions, Short: "find conversations by label", Advanced: true},
 	{Name: "replay", Args: "<channel>", Group: GroupSessions, Short: "print a conversation from the start"},
 	{Name: "describe", Args: "[channel]", Group: GroupSessions, Short: "give a conversation a title", Advanced: true},
-	{Name: "record", Args: "<on|off|status>", Group: GroupSessions, Short: "stop or start recording this session", Basic: true},
+	{Name: "record", Args: "<on|off|status>", Group: GroupSessions, Short: "stop or start recording this session or project", Basic: true},
 	{Name: "classify", Group: GroupSessions, Short: "file your conversations under the console's groups", Ask: true, Advanced: true},
 
 	{Name: "scope", Group: GroupScope, Short: "is parley on here, and why", AskMore: true},
