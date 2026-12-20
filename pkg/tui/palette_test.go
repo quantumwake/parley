@@ -77,7 +77,7 @@ func TestWhatAsks(t *testing.T) {
 		"scope --project on": true, "scope --session off": true, "scope --project clear": true,
 		"setup auto": true, "setup claude": true, "setup grok": true, "config --directory https://x.example.com": true,
 		"enable": true, "enable ste --project": true, "disable": true, "install-path": true,
-		"profile use sso": true, "identity use bot": true,
+		"profile use sso": true, "identity use bot": true, "agent create bot": true,
 		"scope": false, "setup": false, "config": false, "whoami": false, "read platform": false,
 	} {
 		var calls []call

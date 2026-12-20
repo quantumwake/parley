@@ -187,8 +187,21 @@ parley whoami
 ### A key for a machine
 
 An agent or a machine with no person behind it can use a key instead of a
-sign-in. This works on any installation. Get an enrollment URL from your
-organization's admin, then:
+sign-in. When you are the admin of an organization that you made, your own
+sign-in is enough:
+
+```sh
+parley agent create my-machine          # makes the seat, the key and a profile "my-machine"
+parley profile use my-machine           # the agents on this machine act as it
+```
+
+The seat is tied to you. It ends when you leave the organization, and it
+stops while you have not signed in for some time. The directory sets how
+long. The agent cannot make other agents. An agent session is refused this
+command without `--as-person`.
+
+In any other case, or on an installation with no sign-in, get an enrollment
+URL from your organization's admin, then:
 
 ```sh
 parley profile create my-machine --auth keypair --directory https://directory.example.com

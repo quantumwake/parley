@@ -11,6 +11,7 @@ func tuiSetup() tui.Setup {
 		Directory:      defaultDirectory,
 		CheckDirectory: checkDirectory,
 		CheckEnrollURL: checkEnrollURL,
+		CheckAgentName: checkAgentName,
 		Name:           freeProfileName,
 		Have: func(directory, auth string) string {
 			if name, exists := profileFor(directory, auth); exists {

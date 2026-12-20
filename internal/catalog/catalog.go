@@ -59,6 +59,7 @@ var Commands = []Command{
 	{Name: "login", Group: GroupProfiles, Short: "sign in as a person, in a browser", Terminal: true},
 	{Name: "logout", Group: GroupProfiles, Short: "sign out", Ask: true},
 	{Name: "enroll", Args: "<url>", Group: GroupProfiles, Short: "sign in with a key, from an admin's enrollment URL", Terminal: true},
+	{Name: "agent create", Args: "<name>", Group: GroupProfiles, Short: "give an agent its own seat and key, from your sign-in", Ask: true},
 	{Name: "org list", Group: GroupProfiles, Short: "your organizations"},
 	{Name: "org use", Args: "<slug>", Group: GroupProfiles, Short: "work in another organization"},
 	{Name: "org create", Args: "<name>", Group: GroupProfiles, Short: "make an organization", Advanced: true},

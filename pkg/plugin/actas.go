@@ -89,6 +89,9 @@ var actAsFlags atomic.Pointer[ActAs]
 // SetActAs records this command's --as-person and --cross-tenant.
 func SetActAs(a ActAs) { actAsFlags.Store(&a) }
 
+// AsPerson is true when this command carries --as-person.
+func AsPerson() bool { return actAs().AsPerson }
+
 func actAs() ActAs {
 	if a := actAsFlags.Load(); a != nil {
 		return *a
