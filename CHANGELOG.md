@@ -27,6 +27,9 @@ its GitHub release.
   and a jq path in single quotes: `--jq '.[0].x'`.
 - The gate reads every word of a command that has a `( )` in it, such as
   `<(...)`, and refuses a `case` inside `$( )`.
+- `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
+  kind cluster, and on no other. An agent can use it: the approval gate still
+  refuses a plain `kubectl` or `helm`, because that can reach production.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

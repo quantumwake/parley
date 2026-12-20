@@ -324,7 +324,7 @@ func TestClassifyReasons(t *testing.T) {
 		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there"},
 		{"/usr/libexec/git-core/git-push origin HEAD:main", "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>"},
 		{"export GIT_EDITOR=x", "setting GIT_EDITOR: it changes what gh or git run, or where they go"},
-		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production"},
+		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"},
 		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
 		{"gh pr -R acme/app -R other/x view 1", "name the repo once"},
 		{"gh pr view 1 -x$X", "an argument or the name of a flag is not literal: write it out"},
@@ -382,6 +382,27 @@ func TestClassifyReadsTheWordsAfterAParenthesis(t *testing.T) {
 	} {
 		if op := opOf(t, line, testRepos); op.Deny != "" || op.Kind != "" {
 			t.Errorf("%q: %+v", line, op)
+		}
+	}
+}
+
+// parley kind chooses the cluster itself, so its words are not the gate's.
+func TestClassifyLetsParleyKindRun(t *testing.T) {
+	for _, line := range []string{
+		`parley kind dev kubectl get pods -A`, `parley kind "$C" helm list`, `timeout 5 parley kind dev kubectl get pods | grep x`,
+		`for i in 1 2; do parley kind dev kubectl get ns; sleep 1; done`, `parley kind dev kubectl apply -f <(cat x)`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny != "" || op.Kind != "" {
+			t.Errorf("%q: %+v", line, op)
+		}
+	}
+
+	for _, line := range []string{
+		`parley kind dev kubectl get pods; kubectl get pods`, `parley post x kubectl`, `parley "$X" kubectl get pods`, `parley kind dev kubectl get $(gh pr merge 1)`,
+		`parleykind kubectl`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
+			t.Errorf("%q passes", line)
 		}
 	}
 }

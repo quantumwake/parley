@@ -10,7 +10,8 @@ could read as an approval, and nobody could revoke one.
 **Decision.** parley checks each shell command of an agent before it runs.
 A merge, a release or a delete runs only with a fresh, unused approval from
 the Slack gateway, for that exact target, asked by the same session.
-kubectl and helm never run.
+kubectl and helm never run, except through `parley kind` on a local kind
+cluster.
 
 **The hook is a guard against mistakes, not a security boundary.** An agent
 that writes a merge into a script file, or calls the GitHub API from Python,
@@ -100,7 +101,8 @@ literal: use `gh`.
 |---|---|
 | git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
 | gh | pr view, list, create, diff, checks, comment, status, checkout; issue view, list, create, comment, status; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
-| kubectl, helm, hub | nothing |
+| kubectl, helm | nothing; `parley kind <cluster> kubectl …` runs on a local kind cluster |
+| hub | nothing |
 | curl, wget, http, https, xh | a call with literal words only, none of which names `github.com` |
 
 | Kind | Commands a person can approve |
@@ -144,6 +146,30 @@ text to the person.
 A delete outside GitHub, for example of a statefs namespace, is not a
 gated command: the gate does not see it. Ask first, and act only when
 `parley approve check` says `approved: `.
+
+### kubectl and helm: `parley kind`
+
+The default cluster of a machine can be production, so the gate refuses
+kubectl and helm. To work on a local kind cluster, an agent, a script or a
+Makefile writes:
+
+```bash
+parley kind <cluster> kubectl get pods -A
+parley kind <cluster> helm upgrade --install api ./chart
+```
+
+parley asks kind for the kubeconfig of that cluster, checks that its address is
+on this machine, writes it to a file of its own, and starts kubectl or helm with
+it. So no default kubeconfig, no variable and no shell decides the cluster.
+
+It refuses words that change the cluster or the credentials (`--server`, `-s`,
+`--context`, `--kubeconfig`, `--token`, helm's `--kube-…`), and commands that
+start another program or publish: a plugin, `edit`, `kustomize`, `helm push`,
+`--post-renderer`. The command comes right after kubectl or helm. `kubectl
+config` only reads.
+
+It is a guard, as the gate is. It does not stop a program that runs kubectl
+itself, or a container that somebody labels as a kind cluster.
 
 Everything else of those tools is denied, with a reason that names the
 approval path. Also denied, always:
@@ -267,6 +293,10 @@ flowchart LR
 parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
 
 ## Decisions
+
+- Agents reach a local kind cluster with `parley kind`, which runs the command.
+  Rejected: the gate reads `kubectl --kubeconfig <file>`. The file and the words
+  can change between the check and the run, and a script is not seen.
 
 - After the second review: git is a command runner (`rebase --exec`,
   `GIT_SSH_COMMAND`, `-c gpg.program`, `GIT_CONFIG_*` push refspecs,

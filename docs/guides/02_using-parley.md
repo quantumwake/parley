@@ -455,7 +455,8 @@ repo, PR, commit, tag or target, from this session, not used before, and
 new: 1 hour for a merge, 15 minutes for a release or a delete. The gate
 accepts 5 minutes of clock skew, so the longest window is 65 or 20
 minutes. `gh pr merge --auto` is approvable, and GitHub can then merge
-after the hour. A revoke in Slack ends it. `kubectl` and `helm` never run.
+after the hour. A revoke in Slack ends it. `kubectl` and `helm` never
+run, except on a local kind cluster: `parley kind <cluster> kubectl get pods`.
 In another agent CLI, run the step as `parley gate run -- <command>`. The
 design record [12_approval-gate.md](../design/12_approval-gate.md) has the
 rules and how each CLI runs the check.
