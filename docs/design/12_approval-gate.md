@@ -164,7 +164,8 @@ approval path. Also denied, always:
   (`-yR…`, which can hide a `-R`);
 - gh with a flag whose name the shell decides (`--"$X"=…`), or with a value
   that the shell can make several words of: `$X` or `$(…)` with no double
-  quotes, `"$@"`, a brace or a glob. Write `--body "$(cat b.md)"`;
+  quotes, `"$@"`, a brace or a glob, and in zsh also `"$a[@]"`, `"$=X"` and
+  `"${(f)X}"`. Write `--body "$(cat b.md)"`, `"${X}"` and `--jq '.[0].x'`;
 - `gh api` with a path that is not clean (`//`, `/./`, `repositories/<id>`),
   a URL of another host, or `graphql`;
 - a shell that reads its script from a pipe or a process substitution.

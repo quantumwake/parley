@@ -17,10 +17,15 @@ package gate
 // What a word is: the text after quote removal. A word that holds an
 // expansion ($x, ${x}, $(...), `...`, $((...))) is dynamic: its text is not
 // known before the shell runs it.
+//
+// Agents run zsh too, and zsh has forms that make several words inside double
+// quotes: "$a[@]", "$=x", "${=x}", "${(f)x}". So only the expansions that are
+// known to stay one word there count as one (oneWord).
 
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -40,7 +45,7 @@ type Word struct {
 	Text    string
 	Dynamic bool // the text holds an expansion; the shell decides it
 	DynName bool // an expansion stands before the first =, so it can make a flag's name
-	Splits  bool // the shell can make several words of it: an expansion with no quotes, "$@", a brace
+	Splits  bool // the shell can make several words of it: an expansion with no quotes, "$@", "$a[@]" in zsh, a brace
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -533,7 +538,13 @@ func (lx *lexer) dollar(w *wordState, quoted bool) error {
 			}
 		}
 
-		w.expand(!quoted || next == '@')
+		// In zsh "$a[@]" is the list; in bash the [ is text. Both are refused.
+		w.expand(!quoted || next == '@' || lx.peek(0) == '[')
+		return nil
+	case next == '=' || next == '^' || next == '~':
+		// zsh: $=x splits, $^x and $~x change how a list or a glob expands.
+		lx.i += 2
+		w.expand(true)
 		return nil
 	}
 
@@ -603,6 +614,13 @@ func (lx *lexer) arithmetic(w *wordState) error {
 	return nil
 }
 
+// oneWord is the inside of a ${...} that stays one word in double quotes, in
+// bash and in zsh: a name or a length, one element or [*], and then nothing or
+// an operator with plain text. It leaves out the zsh flags ${(f)x}, ${=x},
+// ${^x} and ${~x}, the bash ${!x}, and the zsh list operators ${a:^b}, ${a:|b}
+// and ${a:*b}.
+var oneWord = regexp.MustCompile(`^#?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[*?$!#-])(\[([0-9]+|\*)\])?([-+=?#%/,^][^$@]*|:([^$@|^*][^$@]*)?)?$`)
+
 // braced reads ${...}. A command inside one is refused.
 func (lx *lexer) braced(w *wordState, quoted bool) error {
 	end := strings.IndexByte(lx.src[lx.i:], '}')
@@ -616,7 +634,7 @@ func (lx *lexer) braced(w *wordState, quoted bool) error {
 	}
 
 	lx.i += end + 1
-	w.expand(!quoted || strings.Contains(inner, "@"))
+	w.expand(!quoted || !oneWord.MatchString(inner))
 	return nil
 }
 

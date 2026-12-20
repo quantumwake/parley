@@ -338,8 +338,12 @@ var ghEditFlags = map[string]bool{
 	"-R": true, "--repo": true, "-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--title": true,
 	"--add-label": true, "--remove-label": true, "--add-assignee": true, "--remove-assignee": true,
 	"--add-reviewer": true, "--remove-reviewer": true, "-m": true, "--milestone": true, "--remove-milestone": true,
-	"--add-project": true, "--remove-project": true, "--help": true,
+	"--add-project": true, "--remove-project": true, "--help": true, "-h": true,
 }
+
+// splitsWhy says how to write a value that stays one word. An unquoted jq path
+// (--jq .[0].x) is the one that agents write most.
+const splitsWhy = "the shell can make more words of a value here, or change it. Quote it: a fixed text in single quotes (--jq '.[0].x'), a variable in double quotes as \"${X}\", a command as \"$(cat f)\""
 
 // classifyGH reads gh, and refuses what it would allow or ask about when the
 // shell can add words to it that the gate cannot see.
@@ -351,7 +355,7 @@ func classifyGH(args []Word) Op {
 
 	for _, a := range args {
 		if a.Splits {
-			return deny(Op{Kind: op.Kind, What: "gh"}, "the shell can make more words of a value with no quotes; put it in double quotes")
+			return deny(Op{Kind: op.Kind, What: "gh"}, splitsWhy)
 		}
 	}
 
@@ -482,8 +486,10 @@ func ghNoHost(op Op, p parsed) Op {
 func repoFlag(p parsed, need bool) (string, string) {
 	repo, n := p.one("-R", "--repo")
 	switch {
-	case p.dynamic("-R", "--repo"):
+	case p.dynVal["-R"] || p.dynVal["--repo"]:
 		return "", "the repo is not literal"
+	case p.dynName:
+		return "", "an argument or the name of a flag is not literal: write it out"
 	case n > 1:
 		return "", "name the repo once"
 	case n == 0 && need:

@@ -23,7 +23,8 @@ its GitHub release.
   pull request. It no longer lets one change the base of a pull request
   (`gh pr edit --base`).
 - The gate refuses a `gh` command when the shell can add words to it that the
-  gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`.
+  gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`,
+  and a jq path in single quotes: `--jq '.[0].x'`.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 
