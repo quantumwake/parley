@@ -1,6 +1,6 @@
 # Where parley is on
 
-Status: as built, 0.4.0. The session rule is new after 0.6.0.
+Status: as built, 0.4.0. The session rule is new in 0.7.0.
 
 **Problem.** When you install parley, its hooks record every agent session
 on the machine: Claude Code, Codex, Cursor, Grok and Antigravity. You can
