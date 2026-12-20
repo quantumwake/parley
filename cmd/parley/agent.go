@@ -16,7 +16,13 @@ package main
 // stops while they stay away.
 //
 // The invitation is a secret. It is never printed, never in an argument of
-// another process, and it ends by itself after a few minutes.
+// another process, and it ends when the command does.
+//
+// A seat with a key outlives the session that made it, so making and ending
+// one is for a person at a terminal (atTerminal). That is a guard, not a
+// boundary: a program that runs as the person can work around it. The
+// directory is the boundary, and it cannot tell the two apart. So each
+// invitation also says where it was made, and `parley agent list` shows it.
 
 import (
 	"context"
@@ -29,11 +35,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/statefs/pkg/identityfile"
+
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-const agentUsage = "usage: parley agent create <name> [--caps read,write,own] [--use]"
+const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [--use]
+       parley agent list [--all]
+       parley agent remove <agent> [--yes]`
 
 // agentCaps is what an agent may hold at most. Never manage: an agent makes
 // no agents.
@@ -42,12 +53,76 @@ var agentCaps = []string{"read", "write", "own"}
 // enrollAgent redeems the invitation in the new profile. Tests replace it.
 var enrollAgent = cmdEnroll
 
+// hasTerminal says a person can be here. Tests replace it.
+var hasTerminal = procsession.HasTerminal
+
 func cmdAgent(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "create" {
+	if len(args) == 0 {
 		return errors.New(agentUsage)
 	}
 
-	return agentCreate(ctx, plugin.EnvFromProcess(), args[1:], os.Stdout)
+	env := plugin.EnvFromProcess()
+	switch args[0] {
+	case "create":
+		return agentCreate(ctx, env, args[1:], os.Stdout)
+	case "list", "ls":
+		return agentList(ctx, env, args[1:], os.Stdout)
+	case "remove", "rm":
+		return agentRemove(ctx, env, args[1:], promptFromTerminal(), os.Stdout)
+	}
+
+	return errors.New(agentUsage)
+}
+
+// atTerminal refuses an agent session, and a command with no terminal. No
+// flag opens it: a flag is something the agent can type.
+func atTerminal(what string) error {
+	if host := plugin.AgentHost(); host != "" {
+		return fmt.Errorf("%w: this is an agent session (%s), and %s is for a person. Ask the person to run it in their own terminal", plugin.ErrActAsRefused, host, what)
+	}
+
+	if !hasTerminal() {
+		return fmt.Errorf("%w: %s is for a person, and there is no terminal here", plugin.ErrActAsRefused, what)
+	}
+
+	return nil
+}
+
+// agentPerson refuses a profile that cannot look after agents.
+func agentPerson(env plugin.Env, what string) error {
+	if env.Refused != nil {
+		return env.Refused
+	}
+
+	if !plugin.UsesOIDC(env) {
+		return fmt.Errorf("%s: profile %s signs in with a key. Only a person has agents: use a profile that signs in with `parley login` (parley --profile <name> %s ...)", what, env.Profile.Label(), what)
+	}
+
+	if env.Tenant == "" {
+		return fmt.Errorf("%s: this profile uses no organization yet. Make one with `parley org create \"<its name>\"`, or choose one with `parley org use <slug>`. Then run this again", what)
+	}
+
+	return nil
+}
+
+// madeWhere is what the invitation says about where it was made. The
+// directory keeps it with the agent, for the members of the organization.
+func madeWhere() map[string]string {
+	_, owner := procsession.Self()
+	out := map[string]string{"made_with": "parley " + strings.TrimSpace(version), "made_in": owner.Display()}
+	if host, err := os.Hostname(); err == nil {
+		out["made_on"] = host
+	}
+
+	if sid := plugin.HostSessionFromEnv(); sid != "" {
+		out["made_in_session"] = sid
+	}
+
+	for k, v := range out {
+		out[k] = v[:min(len(v), 64)] // the directory's limit
+	}
+
+	return out
 }
 
 // agentCreate makes the seat, and a profile on this machine that holds its
@@ -82,7 +157,7 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, out io.Writ
 		return err
 	}
 
-	token, err := plugin.InviteAgent(ctx, env, name, caps)
+	inv, err := plugin.InviteAgent(ctx, env, name, caps, madeWhere())
 	if err != nil {
 		return agentRefusal(err)
 	}
@@ -96,12 +171,13 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, out io.Writ
 		Auth: profile.Auth{Kind: profile.AuthKeypair},
 	})
 	if err != nil {
+		endInvitation(ctx, env, inv)
 		return err
 	}
 
 	plugin.SetProfileFlag(name)
-	if err := enrollAgent(ctx, []string{"--directory", env.Directory, "--tenant", env.Tenant, "--caps", strings.Join(caps, ","), token}); err != nil {
-		return agentNotEnrolled(name, err)
+	if err := enrollAgent(ctx, []string{"--directory", env.Directory, "--tenant", env.Tenant, "--caps", strings.Join(caps, ","), inv.Token}); err != nil {
+		return agentNotEnrolled(ctx, env, name, inv, err)
 	}
 
 	if *use {
@@ -115,28 +191,19 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, out io.Writ
 	}
 
 	fmt.Fprintln(out, "it sees the channels it makes, and the ones you give it: parley grant <channel> --user <the agent's name above> --access read,write")
-	fmt.Fprintf(out, "the agent is tied to you: if you leave %s it ends, and if you do not sign in for some time it stops until you do (parley login --profile %s)\n", env.Tenant, env.Profile.Name)
+	fmt.Fprintf(out, "the agent is tied to you: it ends when you leave %s, and it stops when parley has not used your sign-in (profile %s) for some time\n", env.Tenant, env.Profile.Name)
+	fmt.Fprintf(out, "to see your agents: parley --profile %s agent list\nto end one:         parley --profile %s agent remove <agent>\n", env.Profile.Name, env.Profile.Name)
 	return nil
 }
 
 // checkAgent refuses what parley itself can see is wrong.
 func checkAgent(env plugin.Env, name, capsFlag string) ([]string, error) {
-	if env.Refused != nil {
-		return nil, env.Refused
+	if err := agentPerson(env, "agent create"); err != nil {
+		return nil, err
 	}
 
-	if !plugin.UsesOIDC(env) {
-		return nil, fmt.Errorf("agent create: profile %s signs in with a key. Only a person can make an agent: use a profile that signs in with `parley login` (parley --profile <name> agent create ...)", env.Profile.Label())
-	}
-
-	// A seat with a key outlives the session that made it, so an agent does
-	// not make one on its own, also where it already acts as the person.
-	if host := plugin.AgentHost(); host != "" && !plugin.AsPerson() {
-		return nil, fmt.Errorf("%w: this is an agent session (%s), and a new agent seat is a person's decision. Run it in your own terminal, or add --as-person if the person asked for it", plugin.ErrActAsRefused, host)
-	}
-
-	if env.Tenant == "" {
-		return nil, fmt.Errorf("agent create: this profile uses no organization yet. Make one with `parley org create \"<its name>\"`, or choose one with `parley org use <slug>`. Then: parley --profile %s agent create %s", env.Profile.Name, name)
+	if err := atTerminal("a new agent seat"); err != nil {
+		return nil, err
 	}
 
 	// The agent's profile gets the agent's name.
@@ -173,16 +240,201 @@ func agentRefusal(err error) error {
 
 const askForURL = "Otherwise ask an admin for an enrollment URL, then: parley profile create <name> --auth keypair, and parley --profile <name> enroll '<url>'"
 
-// agentNotEnrolled puts the new profile aside when it holds no key. When the
-// key is there, the agent exists and only the check after it failed.
-func agentNotEnrolled(name string, err error) error {
+// cleanUpTime is how long the work after a failure may take. It goes on when
+// the person pressed Ctrl+C, so nothing that works is left behind.
+const cleanUpTime = 15 * time.Second
+
+// endInvitation makes the invitation useless. When that fails, it ends by
+// itself a few minutes later.
+func endInvitation(ctx context.Context, env plugin.Env, inv plugin.AgentInvitation) {
+	if inv.ID == "" {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
+	defer cancel()
+	_ = plugin.RevokeAgentInvitation(ctx, env, inv.ID)
+}
+
+// agentNotEnrolled ends the invitation, puts the new profile aside when it
+// holds no key, and says what there is now: the directory may have made the
+// agent although its answer did not arrive.
+func agentNotEnrolled(ctx context.Context, env plugin.Env, name string, inv plugin.AgentInvitation, err error) error {
+	endInvitation(ctx, env, inv)
 	if _, serr := os.Stat(profile.PathsFor(name).IdentityPath(profile.File{})); serr == nil {
 		return fmt.Errorf("agent create: the agent has its key, in profile %s, but the check after it failed: %w\nTry: parley --profile %s whoami", name, err, name)
 	}
 
+	said := "The empty profile is put aside."
 	if _, rerr := profile.Remove(name, time.Now()); rerr != nil {
-		return fmt.Errorf("agent create: %w\nThe empty profile %s stays: %v", err, name, rerr)
+		said = fmt.Sprintf("The empty profile %s stays: %v.", name, rerr)
 	}
 
-	return fmt.Errorf("agent create: %w\nNo agent was made. You can run the command again", err)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
+	defer cancel()
+	agents, lerr := plugin.Agents(ctx, env)
+	i := slices.IndexFunc(agents, func(a plugin.AgentSeat) bool { return inv.ID != "" && a.InvitedBy == inv.ID })
+	switch {
+	case lerr != nil || inv.ID == "":
+		return fmt.Errorf("agent create: %w\n%s parley could not see if the directory made the agent. Look with: parley --profile %s agent list", err, said, env.Profile.Name)
+	case i >= 0:
+		return fmt.Errorf("agent create: %w\n%s The directory made the agent %s, but nobody has its key. Remove it: parley --profile %s agent remove %s", err, said, agents[i].Username, env.Profile.Name, agents[i].Username)
+	}
+
+	return fmt.Errorf("agent create: %w\n%s No agent was made. You can run the command again", err, said)
+}
+
+// agentList shows the agents that are tied to the person, or every agent.
+func agentList(ctx context.Context, env plugin.Env, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("agent list", flag.ContinueOnError)
+	all := fs.Bool("all", false, "every agent of the organization, not only yours")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if fs.NArg() > 0 {
+		return fmt.Errorf("agent list: unexpected %q", fs.Arg(0))
+	}
+
+	if err := agentPerson(env, "agent list"); err != nil {
+		return err
+	}
+
+	agents, err := plugin.Agents(ctx, env)
+	if err != nil {
+		return fmt.Errorf("agent list: %w", err)
+	}
+
+	if !*all {
+		me := plugin.MyClaims(ctx, env).Sub
+		agents = slices.DeleteFunc(agents, func(a plugin.AgentSeat) bool { return me == "" || a.Sponsor != me })
+	}
+
+	if len(agents) == 0 {
+		fmt.Fprintf(out, "no agents in %s%s\n", env.Tenant, map[bool]string{false: " are yours (--all shows every one)"}[*all])
+		return nil
+	}
+
+	here := agentProfiles(env.Directory)
+	rows := make([][]string, 0, len(agents))
+	for _, a := range agents {
+		row := []string{a.Username, a.CreatedAt.Local().Format("2006-01-02 15:04"), madeText(a.Labels), orNone(here[a.Username])}
+		if *all {
+			row = append(row, orNone(a.Sponsor))
+		}
+
+		rows = append(rows, row)
+	}
+
+	head := []string{"AGENT", "MADE", "WHERE", "PROFILE HERE"}
+	if *all {
+		head = append(head, "TIED TO")
+	}
+
+	newPrinter(out).ListTable(head, rows, nil)
+	return nil
+}
+
+// madeText is where an agent was made, in a few words. The table cleans it:
+// the labels come from whoever made the agent.
+func madeText(labels map[string]string) string {
+	var out []string
+	for _, k := range []string{"made_on", "made_in", "made_in_session"} {
+		if v := labels[k]; v != "" {
+			out = append(out, v)
+		}
+	}
+
+	return orNone(strings.Join(out, " "))
+}
+
+// agentProfiles is the profile on this machine that holds each agent's key.
+func agentProfiles(directory string) map[string]string {
+	out := map[string]string{}
+	for _, name := range profile.List() {
+		f, paths, err := profile.Load(name)
+		if err != nil || f.UsesOIDC() || !plugin.SameDirectory(f.Directory, directory) {
+			continue
+		}
+
+		if id, err := identityfile.Read(paths.IdentityPath(f)); err == nil {
+			out[id.Username] = name
+		}
+	}
+
+	return out
+}
+
+// agentRemove ends an agent: named as the directory names it, or by its
+// profile here.
+func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) error {
+	name, rest := leadingArg(args)
+	fs := flag.NewFlagSet("agent remove", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "do not ask")
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+
+	if name == "" || fs.NArg() > 0 {
+		return errors.New("agent remove needs one agent (parley agent list)")
+	}
+
+	if err := agentPerson(env, "agent remove"); err != nil {
+		return err
+	}
+
+	if err := atTerminal("the end of an agent seat"); err != nil {
+		return err
+	}
+
+	agents, err := plugin.Agents(ctx, env)
+	if err != nil {
+		return fmt.Errorf("agent remove: %w", err)
+	}
+
+	here := agentProfiles(env.Directory)
+	i := slices.IndexFunc(agents, func(a plugin.AgentSeat) bool { return a.Username == name })
+	if i < 0 {
+		i = slices.IndexFunc(agents, func(a plugin.AgentSeat) bool { return here[a.Username] == name })
+	}
+
+	if i < 0 {
+		return fmt.Errorf("agent remove: %s has no agent %s (parley agent list --all)", env.Tenant, name)
+	}
+
+	agent := agents[i].Username
+	if !*yes {
+		if p == nil {
+			return errors.New("agent remove asks first, so it needs a terminal. To go ahead without the question, add --yes")
+		}
+
+		if _, err := p.ask("Type "+agent+" to end this agent: ", func(s string) error {
+			if s != agent {
+				return errors.New("that is not the name")
+			}
+
+			return nil
+		}); err != nil {
+			return errors.New("nothing changed")
+		}
+	}
+
+	stays, err := plugin.EndAgent(ctx, env, agent)
+	if err != nil {
+		return fmt.Errorf("agent remove: %w", err)
+	}
+
+	if stays {
+		fmt.Fprintf(out, "the keys of %s are revoked, so it cannot sign in again.\n", agent)
+		fmt.Fprintln(out, "It can still act for some minutes, and add a key to itself in that time. Run this command again in an hour to be sure.")
+		fmt.Fprintf(out, "Its seat stays, because it owns channels. To remove the seat too, first give its channels to somebody in the statefs console.\n")
+	} else {
+		fmt.Fprintf(out, "agent %s is removed\n", agent)
+	}
+
+	if prof := here[agent]; prof != "" {
+		fmt.Fprintf(out, "its profile is still on this machine. To put it aside: parley profile remove %s\n", prof)
+	}
+
+	return nil
 }

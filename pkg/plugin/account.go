@@ -372,54 +372,6 @@ func InvitePerson(ctx context.Context, env Env, email string, admin bool, uses i
 	return inv, nil
 }
 
-// agentInvitationTTL is how long an agent's invitation lives. It is redeemed
-// by the command that minted it, so a few minutes are plenty.
-const agentInvitationTTL = 5 * time.Minute
-
-// agentNameRe is what the directory takes as a name prefix.
-var agentNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
-
-// ValidAgentName says whether an agent, and the profile with its key, can
-// have this name. The directory adds a part of the key to it.
-func ValidAgentName(name string) error {
-	if !agentNameRe.MatchString(name) {
-		return errors.New("an agent's name has at most 32 characters: a-z, 0-9, and - _ . after the first one")
-	}
-
-	return profile.ValidName(name)
-}
-
-// InviteAgent is POST /api/v1/tenant/invitations in the profile's
-// organization, as the signed-in person: one use, for one agent seat that
-// the directory ties to them (it is the sponsor, so none is named). The
-// answer is the secret token; whoever holds it can enroll.
-func InviteAgent(ctx context.Context, env Env, name string, caps []string) (string, error) {
-	tok, err := actingToken(ctx, env)
-	if err != nil {
-		return "", err
-	}
-
-	body := map[string]any{"kind": "agent", "name_prefix": name, "caps": caps, "uses": 1, "ttl_seconds": int(agentInvitationTTL.Seconds())}
-	var out struct {
-		Token string `json:"token"`
-	}
-	if err := directoryCall(ctx, env, http.MethodPost, "/api/v1/tenant/invitations", tok, body, &out); err != nil {
-		return "", err
-	}
-
-	if out.Token == "" {
-		return "", errors.New("the directory answered without an invitation")
-	}
-
-	return out.Token, nil
-}
-
-// SponsorAway is true when the directory stopped an agent because the person
-// who made it has not signed in for some time, or is gone.
-func SponsorAway(err error) bool {
-	return err != nil && (DirectoryCode(err) == "sponsor_inactive" || strings.Contains(err.Error(), `"sponsor_inactive"`))
-}
-
 // actingToken exchanges env's credential for an acting token in its tenant.
 func actingToken(ctx context.Context, env Env) (string, error) {
 	if err := RequireSignIn(env); err != nil {

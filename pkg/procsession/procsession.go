@@ -160,3 +160,7 @@ func machineID() string {
 	host, _ := os.Hostname()
 	return "host:" + host
 }
+
+// HasTerminal says this process has a terminal that a person can be at. A
+// shell that an agent CLI starts for its agent has none.
+func HasTerminal() bool { return hasControllingTTY() }

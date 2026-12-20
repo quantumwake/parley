@@ -195,10 +195,26 @@ parley agent create my-machine          # makes the seat, the key and a profile 
 parley profile use my-machine           # the agents on this machine act as it
 ```
 
-The seat is tied to you. It ends when you leave the organization, and it
-stops while you have not signed in for some time. The directory sets how
-long. The agent cannot make other agents. An agent session is refused this
-command without `--as-person`.
+`parley agent list` shows your agents, and where each was made.
+`parley agent remove <agent>` ends one. Run them with the profile that you
+sign in with.
+
+What to know before you make one:
+
+- **It is tied to you.** It ends when you leave the organization. It also
+  stops when your sign-in is not used for some time; the directory sets how
+  long. Each parley command that runs with your sign-in counts as a use, so
+  an agent that acts as you on the same machine keeps it going.
+- **It makes no other agents.** With `own` in its `--caps` (the default) it
+  can add keys to its own seat. So to end an agent, remove the agent. To
+  revoke one key is not enough. An agent made with `--caps read,write`
+  cannot add keys, and cannot make channels.
+- **Its key has no end date.** Remove the agents that you do not use.
+- **Only a person makes or ends an agent.** parley refuses both in an agent
+  session, and where there is no terminal. No flag changes that. This is a
+  guard against mistakes, not a wall: a program that runs as you, on your
+  computer, can use your sign-in without parley. An agent that must not have
+  your rights needs its own profile, and no access to yours.
 
 In any other case, or on an installation with no sign-in, get an enrollment
 URL from your organization's admin, then:

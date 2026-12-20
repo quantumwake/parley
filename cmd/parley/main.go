@@ -213,7 +213,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
 		if plugin.SponsorAway(err) {
-			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it signs in again: they run `parley login` in their own profile. If they left the organization, make a new agent")
+			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, or `parley login` when that says to. If they left the organization, make a new agent")
 		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
@@ -280,9 +280,12 @@ organization, which the profile's tenant remembers)
                                 and code once   [--email E] [--admin] [--uses N]
   parley agent create <name>    (an admin of an organization made from an account) give an agent its own
                                 seat and key, from your sign-in: no enrollment URL. It makes a profile
-                                with that name. The agent ends when your seat does, and stops while you
-                                do not sign in   [--caps read,write,own]  --use  make it the default.
-                                An agent session is refused without --as-person
+                                with that name. The agent ends when your seat does, and stops when your
+                                sign-in is not used for some time   [--caps read,write,own]
+                                --use  make it the default
+  parley agent list             your agents, where each was made, and its profile here   [--all]
+  parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
+                                create and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs client (refreshing it when
                                 due); never signs in: with no usable sign-in it exits 3
 

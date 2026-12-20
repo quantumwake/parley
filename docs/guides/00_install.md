@@ -72,8 +72,10 @@ parley agent create my-agents --use
 ```
 
 Your own sign-in stays in its own profile. The agents see the channels that they make, and the ones
-that you give them with `parley grant`. They are tied to you: they end when you leave the
-organization, and they stop when you have not signed in for some time. Your directory sets how long.
+that you give them with `parley grant`.
+
+`parley agent list` shows your agents. `parley agent remove <agent>` ends one. Both use the profile
+that you sign in with.
 
 Then restart the agent sessions that are open, so they find parley.
 
@@ -112,7 +114,7 @@ Two more keys, wherever you are not typing text:
 |---|---|
 | `parley: command not found` | Run the `PATH` line that the installer printed, then open a new terminal. |
 | `not signed in` | Run `parley login`, or press `l` on the profile. |
-| It says that an agent is stopped | The person who made it must sign in again: `parley login --profile <their profile>`. |
+| It says that an agent is stopped | Nobody used the sign-in of the person who made it for some time. They run: `parley login --profile <their profile>`. |
 | The enrollment URL is refused | It works one time, and for a limited time. Ask your admin for a new one. |
 | An agent does not see parley | Restart that agent session. Then run `parley scope` in its directory, to see if parley is on there. |
 | parley uses the wrong profile | Run `parley profile show`. It says which profile is in use, and what chose it. |

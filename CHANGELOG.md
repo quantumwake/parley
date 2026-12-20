@@ -9,12 +9,14 @@ its GitHub release.
   own sign-in. Nobody has to send you an enrollment URL. It works for the
   admin of an organization that was made from an account. `parley setup` and
   the new-profile questions in `parley tui` offer it too.
-- An agent session cannot make an agent unless you ask it to
-  (`--as-person`), and an agent never gets the right to make agents.
-- `parley enroll` takes an invitation (`in_...`). Before, the directory
-  refused each one, because parley did not prove that it held the key.
-- When an agent is stopped because the person who made it has not signed in
-  for some time, parley says so, and what to do.
+- `parley agent list` shows your agents and where each was made, and
+  `parley agent remove <agent>` ends one.
+- Only a person at a terminal can make or end an agent. An agent session is
+  refused, and no flag changes that.
+- `parley enroll` takes an invitation for a new agent (`in_...`). It could
+  not use one before.
+- When an agent is stopped because the sign-in of the person who made it was
+  not used for some time, parley says so, and what to do.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 
