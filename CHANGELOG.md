@@ -11,6 +11,12 @@ its GitHub release.
   the new-profile questions in `parley tui` offer it too.
 - `parley agent list` shows your agents and where each was made, and
   `parley agent remove <agent>` ends one.
+- `parley agent attach` uses an agent that you already have on another machine.
+  You log in with your browser, choose the agent, and the machine gets its own
+  key. No key is copied.
+- `parley setup` and `parley tui` now suggest an agent of its own first, tied to
+  you, and your own account after it. A new account names its organization on
+  the way.
 - Only a person at a terminal can make or end an agent. An agent session is
   refused, and no flag changes that.
 - `parley enroll` takes an invitation for a new agent (`in_...`). It could

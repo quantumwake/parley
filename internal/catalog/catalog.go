@@ -60,6 +60,7 @@ var Commands = []Command{
 	{Name: "logout", Group: GroupProfiles, Short: "sign out", Ask: true},
 	{Name: "enroll", Args: "<url>", Group: GroupProfiles, Short: "sign in with a key, from an admin's enrollment URL", Terminal: true},
 	{Name: "agent create", Args: "<name>", Group: GroupProfiles, Short: "give an agent its own seat and key, from your sign-in", Ask: true},
+	{Name: "agent attach", Args: "[<agent>]", Group: GroupProfiles, Short: "use an agent you already have, on this machine", Ask: true, Terminal: true},
 	{Name: "agent list", Group: GroupProfiles, Short: "your agents, and where each was made", Advanced: true},
 	{Name: "agent remove", Args: "<agent>", Group: GroupProfiles, Short: "end an agent", Ask: true, Terminal: true, Advanced: true},
 	{Name: "org list", Group: GroupProfiles, Short: "your organizations"},

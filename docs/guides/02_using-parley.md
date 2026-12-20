@@ -195,6 +195,19 @@ parley agent create my-machine          # makes the seat, the key and a profile 
 parley profile use my-machine           # the agents on this machine act as it
 ```
 
+To use the same agent on another machine, log in there with your own account,
+then:
+
+```sh
+parley agent attach                     # choose one of your agents
+parley agent attach my-machine-1a2b3c4d --as my-machine --use
+```
+
+That machine gets its own key, with the rights that the agent's other keys
+have (`--caps` gives fewer or more). No key is copied, and the other machines go
+on. You can attach an agent that you made with your sign-in. One that an admin
+made in another way needs an enrollment URL.
+
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
 sign in with. An agent has two names: the one in the list, and the name of its

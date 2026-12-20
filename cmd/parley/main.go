@@ -283,9 +283,11 @@ organization, which the profile's tenant remembers)
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
                                 --use  make it the default
+  parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
+                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own] [--use]
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
-                                create and remove are for a person at a terminal, never an agent session
+                                create, attach and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs command line (refreshing it
                                 when due); never signs in: with no usable sign-in it exits 3.
                                 Refused in an agent session

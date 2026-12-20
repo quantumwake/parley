@@ -5,9 +5,10 @@ package main
 //
 //  1. Which statefs: statefs.io (the default), or their own directory.
 //     statefs.ai is listed and cannot be chosen: it is not open yet.
-//  2. How this machine signs in: log in as a person, or a key that an
-//     organization's admin issued. Some organizations do not let agents use
-//     a person's login. "Not now" leaves the sign-in for later.
+//  2. How this machine signs in. First in the list: the person logs in, and
+//     the agents get a seat of their own that is tied to the person, a new one
+//     or one that is there. Else the person's own account, or a key that an
+//     organization's admin issued. "Not now" leaves the sign-in for later.
 //  3. Which sessions parley is on for: all, chosen projects, or chosen
 //     sessions.
 //
@@ -25,6 +26,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -39,10 +41,11 @@ import (
 type signInWay string
 
 const (
-	signInLogin signInWay = "login" // a person, through the directory's sign-in provider
-	signInKey   signInWay = "key"   // a keypair, enrolled with an admin's URL
-	signInAgent signInWay = "agent" // a person, who then gives the agents here a key of their own
-	signInLater signInWay = "later" // not now
+	signInLogin  signInWay = "login"  // a person, through the directory's sign-in provider
+	signInKey    signInWay = "key"    // a keypair, enrolled with an admin's URL
+	signInAgent  signInWay = "agent"  // a person, who then gives the agents here a key of their own
+	signInAttach signInWay = "attach" // a person, who then takes an agent that they have already
+	signInLater  signInWay = "later"  // not now
 )
 
 // onFor is the sessions parley is on for.
@@ -72,7 +75,7 @@ type setupPlan struct {
 
 // errNoAnswer ends the questions: the input closed, or three answers in a
 // row were not usable. Nothing has changed then.
-var errNoAnswer = errors.New("setup stopped: no usable answer. Nothing changed")
+var errNoAnswer = errors.New("stopped: no usable answer. Nothing changed")
 
 // errSetupNeedsTerminal is `parley setup` where nobody can answer.
 var errSetupNeedsTerminal = errors.New(`parley setup asks questions, so it needs a terminal. Without one, use the commands:
@@ -87,7 +90,8 @@ type setupActions struct {
 	Create func(args []string) error
 	Login  func(ctx context.Context, p *prompt) error
 	Enroll func(ctx context.Context, url string) error
-	Agent  func(ctx context.Context, name string) error
+	Agent  func(ctx context.Context, p *prompt, name string) error
+	Attach func(ctx context.Context, p *prompt) error
 }
 
 func realSetupActions() setupActions {
@@ -98,7 +102,12 @@ func realSetupActions() setupActions {
 			return login(ctx, plugin.EnvFromProcess(), []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, os.Stdout)
 		},
 		Enroll: func(ctx context.Context, url string) error { return cmdEnroll(ctx, []string{url}) },
-		Agent:  func(ctx context.Context, name string) error { return cmdAgent(ctx, []string{"create", name, "--use"}) },
+		Agent: func(ctx context.Context, p *prompt, name string) error {
+			return runAgent(ctx, []string{"create", name, "--use"}, p, os.Stdout)
+		},
+		Attach: func(ctx context.Context, p *prompt) error {
+			return runAgent(ctx, []string{"attach", "--use"}, p, os.Stdout)
+		},
 	}
 }
 
@@ -202,18 +211,30 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	}
 
 	i, err = p.choose("How does this machine sign in?", []choice{
-		{Label: "Log in now as a person. The agents here then act with your account"},
-		{Label: "With a key for agents. You need an enrollment URL from your organization's admin"},
-		{Label: "Log in, then make a key for the agents here. You must be the admin of your organization"},
+		{Label: "Log in, then make a new agent for this machine. It has its own seat, tied to you. You must be the admin of your organization"},
+		{Label: "Log in, then choose an agent that you already have"},
+		{Label: "Log in, and let the agents here act with your own account"},
+		{Label: "With an enrollment URL from your organization's admin"},
 		{Label: "Not now"},
 	})
 	if err != nil {
 		return err
 	}
 
-	plan.SignIn = []signInWay{signInLogin, signInKey, signInAgent, signInLater}[i]
+	plan.SignIn = []signInWay{signInAgent, signInAttach, signInLogin, signInKey, signInLater}[i]
 	if plan.SignIn == signInAgent {
-		plan.Agent, err = p.ask("A name for the agents here, such as my-agents: ", checkAgentName)
+		free := freeAgentName()
+		plan.Agent, err = p.ask("A name for the agent (Enter for "+free+"): ", func(s string) error {
+			if s == "" {
+				return nil
+			}
+
+			return checkAgentName(s)
+		})
+		if plan.Agent == "" {
+			plan.Agent = free
+		}
+
 		return err
 	}
 
@@ -225,6 +246,16 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	return err
 }
 
+// freeAgentName is the name that parley suggests for an agent.
+func freeAgentName() string {
+	name := "my-agents"
+	for n := 2; checkAgentName(name) != nil; n++ {
+		name = "my-agents-" + strconv.Itoa(n)
+	}
+
+	return name
+}
+
 // checkAgentName accepts a name that the agent and its profile can both have.
 func checkAgentName(name string) error {
 	if err := plugin.ValidAgentName(name); err != nil {
@@ -232,7 +263,7 @@ func checkAgentName(name string) error {
 	}
 
 	if name == profile.Legacy || profileTaken(name) {
-		return fmt.Errorf("this machine already has a profile %s", name)
+		return fmt.Errorf("this machine already has a profile %s (%s)", name, filepath.Dir(profile.PathsFor(name).Config))
 	}
 
 	return nil
@@ -319,6 +350,8 @@ func (plan setupPlan) lines() []string {
 		out = append(out, "enroll a key at "+plan.Directory)
 	case signInAgent:
 		out = append(out, "log in at "+plan.Directory, "make the agent "+plan.Agent+" with a key on this machine, and use it here")
+	case signInAttach:
+		out = append(out, "log in at "+plan.Directory, "ask which of your agents to use, and make a key of it on this machine")
 	case signInLater:
 		out = append(out, "not sign in now")
 	}
@@ -340,13 +373,25 @@ func (plan setupPlan) apply(ctx context.Context, p *prompt, do setupActions, w i
 		return fmt.Errorf("%w\nparley is set up, but not signed in. Run `parley setup` again, or `parley whoami` to see why", err)
 	}
 
-	if plan.Agent != "" {
-		if err := do.Agent(ctx, plan.Agent); err != nil {
-			return fmt.Errorf("%w\nparley is set up and you are signed in, so the agents here act with your account for now", err)
-		}
+	if err := plan.seat(ctx, p, do); err != nil {
+		return fmt.Errorf("%w\nparley is set up and you are signed in, so the agents here act with your account for now", err)
 	}
 
 	fmt.Fprintln(w, plan.next())
+	return nil
+}
+
+// seat gives the agents here a seat of their own, when that was the answer.
+func (plan setupPlan) seat(ctx context.Context, p *prompt, do setupActions) error {
+	switch {
+	case plan.Keep != "":
+		return nil
+	case plan.SignIn == signInAgent:
+		return do.Agent(ctx, p, plan.Agent)
+	case plan.SignIn == signInAttach:
+		return do.Attach(ctx, p)
+	}
+
 	return nil
 }
 
@@ -428,10 +473,13 @@ func freeProfileName(directory, auth string) string {
 	return name
 }
 
-// profileTaken says a profile of that name has a file.
+// profileTaken says a profile of that name has a file, or a key that was left
+// behind: a new profile would act with it.
 func profileTaken(name string) bool {
-	_, err := os.Stat(profile.PathsFor(name).Config)
-	return err == nil
+	paths := profile.PathsFor(name)
+	_, err := os.Stat(paths.Config)
+	_, kerr := os.Stat(paths.IdentityPath(profile.File{}))
+	return err == nil || kerr == nil
 }
 
 // profileBase is a profile name for a directory: statefs-io, or the host
