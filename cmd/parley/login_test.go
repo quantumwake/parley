@@ -147,6 +147,38 @@ func TestIDTokenNeverSignsIn(t *testing.T) {
 	}
 }
 
+// What an agent session prints goes into its transcript, so it cannot print
+// the person's token; parley's own sign-in still works there. The exit is not
+// 3, which would say that the person must sign in again.
+func TestIDTokenIsNotPrintedInAnAgentSession(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
+	env := accountsWorld(t, f, "acme")
+	t.Setenv("CLAUDECODE", "1")
+	plugin.SetActAs(plugin.ActAs{AsPerson: true, CrossTenant: true})
+	t.Cleanup(func() { plugin.SetActAs(plugin.ActAs{}) })
+	if plugin.AgentHost() == "" {
+		t.Fatal("not an agent session")
+	}
+
+	var out, errb bytes.Buffer
+	code := cmdIDToken(context.Background(), nil, &out, &errb)
+	if code != oidcauth.ExitFailure || out.Len() != 0 || strings.Contains(errb.String(), f.idToken) || strings.Contains(errb.String(), "--") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+
+	if !strings.Contains(errb.String(), "refused in an agent session") || strings.Count(errb.String(), "\n") != 1 {
+		t.Errorf("stderr %q", errb.String())
+	}
+
+	if _, err := plugin.StoreFromEnv(env); err != nil {
+		t.Errorf("parley itself cannot sign in: %v", err)
+	}
+
+	if len(f.exchanged) == 0 {
+		t.Error("nothing was exchanged")
+	}
+}
+
 func TestIDTokenInAKeypairProfileFails(t *testing.T) {
 	oidcWorld(t)
 	if err := cmdProfile([]string{"create", "keys", "--directory", "http://127.0.0.1:1", "--network", "loopback"}); err != nil {

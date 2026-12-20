@@ -25,8 +25,9 @@ const (
 // so even a refresh that outlives the deadline ends by about 25 s.
 const IDTokenTimeout = 25 * time.Second
 
-// RunIDToken is `parley auth id-token`: the body of the IDTokenCommand the
-// statefs client runs through /bin/sh -c on every token exchange. It
+// RunIDToken is `parley auth id-token`: what a person gives the statefs CLI
+// as STATEFS_ID_TOKEN_COMMAND, which it runs through /bin/sh -c on every token
+// exchange. parley itself asks IDToken in process and does not use it. It
 // writes exactly one token and a newline to stdout and exits ExitOK, or
 // writes nothing to stdout, one line to stderr, and exits non-zero. It
 // never prompts (the client closes stdin) and starts no background
@@ -86,28 +87,4 @@ func RunLogout(ctx context.Context, c *Client, stdout io.Writer) error {
 
 	fmt.Fprintln(stdout, "Signed out.")
 	return nil
-}
-
-// IDTokenCommand is the shell command the statefs client should run for
-// this profile: self (parley's own executable path) with
-// `auth id-token --profile <name>`, each part single-quoted for /bin/sh.
-//
-// The path is recorded when a process starts, and a long-lived one (a
-// wait, the MCP server) can outlive it: an upgrade replaces the binary, a
-// `go run` binary is deleted on exit. When self is no longer an executable
-// file the command runs `parley` from PATH instead, so a running wait
-// keeps refreshing rather than failing with exit 127.
-func IDTokenCommand(self, profile string) string {
-	args := " auth id-token --profile " + shellQuote(profile)
-	if self == "" {
-		return "exec parley" + args
-	}
-
-	q := shellQuote(self)
-	return "if [ -x " + q + " ]; then exec " + q + args + "; fi; exec parley" + args
-}
-
-// shellQuote single-quotes s for a POSIX shell.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

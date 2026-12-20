@@ -17,7 +17,7 @@
 //   - The acting token the directory mints never outlives the id_token, so
 //     a long `wait` needs an unattended token source: a refresh token, not
 //     a browser.
-//   - The statefs client runs IDTokenCommand through /bin/sh -c on every
+//   - The statefs CLI runs STATEFS_ID_TOKEN_COMMAND through /bin/sh -c on every
 //     exchange, with a 30 s timeout, a 64 KiB output cap, and stdin closed.
 //     It wants exactly one token on stdout. RunIDToken keeps that contract.
 //

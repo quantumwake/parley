@@ -67,18 +67,6 @@ func signIn(t *testing.T, paths profile.Paths, subject, idToken string, exp time
 	}
 }
 
-// tokenScript stands in for the parley binary in the id-token command: it
-// prints token whatever its arguments, as `parley auth id-token` would.
-func tokenScript(t *testing.T, token string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "parley")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho '"+token+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
-}
-
 // exchangeDirectory answers /auth/token with an acting token for username
 // when the exchange presents wantIDToken, and 401 otherwise.
 func exchangeDirectory(t *testing.T, wantIDToken, username string, hits *atomic.Int32) *httptest.Server {
@@ -104,7 +92,7 @@ func TestCredentialsFollowTheAuthKind(t *testing.T) {
 	makeProfile(t, "keys", "http://127.0.0.1:1", nil)
 	t.Setenv("PARLEY_PROFILE", "keys")
 	env := EnvFromProcess()
-	if c := Credentials(env); c.KeyFile != env.IdentityPath || c.IDTokenCommand != "" || AuthKind(env) != "keypair" {
+	if c := Credentials(env); c.KeyFile != env.IdentityPath || c.IDTokenSource != nil || c.IDTokenCommand != "" || AuthKind(env) != "keypair" {
 		t.Fatalf("keypair credentials %+v", c)
 	}
 
@@ -115,8 +103,8 @@ func TestCredentialsFollowTheAuthKind(t *testing.T) {
 		t.Fatalf("oidc credentials %+v", c)
 	}
 
-	if want := oidcauth.IDTokenCommand(env.Self, "sso"); c.IDTokenCommand != want || !strings.Contains(want, "--profile 'sso'") {
-		t.Fatalf("id-token command %q, want %q", c.IDTokenCommand, want)
+	if c.IDTokenSource == nil || c.IDTokenCommand != "" {
+		t.Fatalf("the token is not asked for in process: %+v", c)
 	}
 
 	if env.IdentityPath != "" {
@@ -169,7 +157,6 @@ func TestSignedInExchangesTheIDTokenAndLearnsTheSeat(t *testing.T) {
 	paths := oidcProfile(t, "sso", dir.URL)
 	signIn(t, paths, "subject-1", idToken, time.Now().Add(time.Hour), "refresh")
 	env := EnvFromProcess()
-	env.Self = tokenScript(t, idToken)
 
 	if got := authorOf(env); got != "" {
 		t.Fatalf("author before any exchange = %q", got)
@@ -219,6 +206,51 @@ func TestSignedInExchangesTheIDTokenAndLearnsTheSeat(t *testing.T) {
 	}
 }
 
+// The token comes from this process: no program is started, so it works where
+// the parley file is gone or there is no shell. With no sign-in the client's
+// error says how to sign in, and a wait knows that it is lost.
+func TestTheTokenSourceAsksInProcess(t *testing.T) {
+	profileWorld(t)
+	paths := oidcProfile(t, "sso", "http://127.0.0.1:1")
+	t.Setenv("PATH", "")
+	env := EnvFromProcess()
+	env.Self = "/gone/parley"
+	src := Credentials(env).IDTokenSource
+	_, err := src.IDToken(context.Background())
+	if !errors.Is(err, oidcauth.ErrSignInRequired) || !strings.Contains(err.Error(), "run: parley login --profile sso") {
+		t.Fatalf("not signed in: %v", err)
+	}
+
+	token := fakeJWT(t, map[string]any{"sub": "subject-1"})
+	signIn(t, paths, "subject-1", token, time.Now().Add(time.Hour), "r")
+	if got, err := src.IDToken(context.Background()); err != nil || got != token {
+		t.Fatalf("%q, %v", got, err)
+	}
+
+	// The ticket cache is shared between processes: the same sign-in has the
+	// same key in each, and another sign-in or profile has another one.
+	key := func(env Env) string { return Credentials(env).IDTokenSource.(tokenSource).CacheKey() }
+	first := key(env)
+	if first != key(EnvFromProcess()) {
+		t.Error("two processes of one sign-in do not share a key")
+	}
+
+	if strings.Contains(first, token) {
+		t.Error("the key holds the token")
+	}
+
+	signIn(t, paths, "subject-2", token, time.Now().Add(time.Hour), "r")
+	if key(env) == first {
+		t.Error("two people share a key")
+	}
+
+	other := oidcProfile(t, "other", "http://127.0.0.1:1")
+	signIn(t, other, "subject-1", token, time.Now().Add(time.Hour), "r")
+	if key(EnvFromProcess()) == first {
+		t.Error("two profiles share a key")
+	}
+}
+
 // An oidc profile has no identity files, so no pin and no identity check
 // applies to it.
 func TestOIDCProfileHasNoIdentityPins(t *testing.T) {
@@ -242,10 +274,9 @@ func TestOIDCProfileHasNoIdentityPins(t *testing.T) {
 func TestSignInLost(t *testing.T) {
 	for err, want := range map[error]bool{
 		nil: false,
-		errors.New("client: id token command failed: exit status 3: oidcauth: sign in again; run: parley login --profile x"): true,
-		errors.New("client: id token command failed: exit status 1: oidcauth: provider down"):                                false,
-		errors.New("client: id token command failed: exit status 30: some tool"):                                             false,
-		errors.New("client: id token command failed: exit status 3"):                                                         true,
+		errors.New("client: id token source: oidcauth: sign in again; run: parley login --profile x"): true,
+		errors.New("client: id token source: oidcauth: provider down"):                                false,
+		errors.New("client: id token source: some tool"):                                              false,
 		oidcauth.ErrSignInRequired: true,
 		errors.New("HTTP 401"):     false,
 	} {
@@ -254,17 +285,16 @@ func TestSignInLost(t *testing.T) {
 		}
 	}
 
-	if !refusedForGood(Env{}, errors.New("route: client: id token command failed: exit status 3: oidcauth: sign in again")) {
+	if !refusedForGood(Env{}, errors.New("route: client: id token source: oidcauth: sign in again")) {
 		t.Fatal("a lost sign-in does not end a wait")
 	}
 }
 
 func TestIDTokenTransientAndSignInLines(t *testing.T) {
 	for msg, want := range map[string]bool{
-		"client: id token command did not finish within 30s":                               true,
-		"client: id token command failed: exit status 1: context deadline exceeded":        true,
-		"client: id token command failed: exit status 1: " + oidcauth.ErrBusy.Error():      true,
-		"client: id token command failed: exit status 3: oidcauth: sign in again: refused": false,
+		"client: id token source: context deadline exceeded":        true,
+		"client: id token source: " + oidcauth.ErrBusy.Error():      true,
+		"client: id token source: oidcauth: sign in again: refused": false,
 	} {
 		if got := isTransientUnreachable(errors.New(msg)); got != want {
 			t.Errorf("transient(%q) = %v", msg, got)
@@ -272,7 +302,7 @@ func TestIDTokenTransientAndSignInLines(t *testing.T) {
 	}
 
 	env := Env{Profile: Profile{Name: "sso"}}
-	refused := errors.New("client: id token command failed: exit status 3: oidcauth: sign in again: the provider refused this sign-in (invalid_grant: ...)")
+	refused := errors.New("client: id token source: oidcauth: sign in again: the provider refused this sign-in (invalid_grant: ...)")
 	if line := SignInLine(env, refused); !strings.Contains(line, "the identity provider refused the sign-in") || !strings.Contains(line, "parley login --profile sso") {
 		t.Fatalf("invalid_grant line %q", line)
 	}
@@ -337,14 +367,13 @@ func TestStoreLearnsAMissingSeat(t *testing.T) {
 	var hits atomic.Int32
 	dir := exchangeDirectory(t, idToken, "demo.alice", &hits)
 	paths := oidcProfile(t, "sso", dir.URL)
-	signIn(t, paths, "subject-1", idToken, time.Now().Add(time.Hour), "refresh")
+	signIn(t, paths, "subject-1", "not-the-token", time.Now().Add(time.Hour), "refresh")
 	env := EnvFromProcess()
-	env.Self = tokenScript(t, "not-the-token")
 	if _, err := StoreFromEnv(env); err == nil || !strings.Contains(err.Error(), "has not named this sign-in") {
 		t.Fatalf("a refused exchange built a store: %v", err)
 	}
 
-	env.Self = tokenScript(t, idToken)
+	signIn(t, paths, "subject-1", idToken, time.Now().Add(time.Hour), "refresh")
 	if _, err := StoreFromEnv(env); err != nil {
 		t.Fatal(err)
 	}

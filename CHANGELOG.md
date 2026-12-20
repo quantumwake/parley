@@ -19,6 +19,14 @@ its GitHub release.
   not used for some time, parley says so, and what to do.
 - The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
   again on each command. For a moment there was no `parley` at that path.
+- `parley auth id-token` is refused in an agent session. It prints the sign-in
+  of a person, and what an agent prints goes into its transcript. parley does
+  not need it any more: it reads the sign-in in its own process. An agent that
+  gave this command to the statefs command line or a statefs client needs a key
+  of its own: a person runs `parley agent create <name>`, and the agent sets
+  `STATEFS_KEY_FILE` to the identity file that the command names.
+- A profile that signs in with `parley login` no longer starts a shell for each
+  token exchange.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

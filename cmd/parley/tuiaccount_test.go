@@ -15,7 +15,7 @@ import (
 func TestTheTUIOrganizationsAreOrgListAndOrgUse(t *testing.T) {
 	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme", IsAdmin: true}, {Slug: "globex"}}}
 	env := accountsWorld(t, f, "acme")
-	acct := tuiAccount(func() plugin.Env { return withSelf(t, plugin.EnvFromProcess(), f) })
+	acct := tuiAccount(plugin.EnvFromProcess)
 	ctx := context.Background()
 
 	orgs, err := acct.Orgs(ctx)

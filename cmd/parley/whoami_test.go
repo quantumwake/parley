@@ -191,14 +191,12 @@ func TestWhoamiOIDCSaysAccountAndOrganization(t *testing.T) {
 // that act inside the profile repeat it.
 func TestWhoamiHintsRepeatProfileFlag(t *testing.T) {
 	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
-	self := accountsWorld(t, f, "acme").Self
+	accountsWorld(t, f, "acme")
 	t.Setenv("PARLEY_PROFILE", "")
 	plugin.SetProfileFlag("sso")
 	t.Cleanup(func() { plugin.SetProfileFlag("") })
 
-	env := plugin.EnvFromProcess()
-	env.Self = self
-	out := runWhoami(t, env)
+	out := runWhoami(t, plugin.EnvFromProcess())
 	wantLines(t, out, "profile: sso (chosen by --profile)", "parley --profile sso org list", "parley --profile sso org use <slug>")
 }
 

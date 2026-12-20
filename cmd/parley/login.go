@@ -18,12 +18,12 @@ package main
 // that seats people by the provider's claims instead, login exchanges
 // with the profile's tenant exactly as before.
 //
-// Every statefs exchange in that profile runs `parley auth id-token
-// --profile kind` (plugin.Credentials), which prints a current id_token
-// from tokens/oidc.json, refreshing it under a lock when it is about to
-// expire. It never signs in: with no usable sign-in it exits 3
-// (oidcauth.ExitSignInRequired) and says to run `parley login`, because it
-// runs under hooks and waits where nobody is at the keyboard.
+// Every statefs exchange in that profile asks for a current id_token in this
+// process (plugin.Credentials), from tokens/oidc.json, refreshing it under a
+// lock when it is about to expire. It never signs in: with no usable sign-in
+// it says to run `parley login`, because it runs under hooks and waits where
+// nobody is at the keyboard. `parley auth id-token` prints the same token for
+// the statefs CLI (STATEFS_ID_TOKEN_COMMAND), and not in an agent session.
 
 import (
 	"context"
@@ -164,12 +164,21 @@ func cmdAuth(ctx context.Context, args []string) error {
 	return fmt.Errorf("auth: unknown subcommand %q (status, login, logout, id-token)", sub)
 }
 
-// cmdIDToken is `parley auth id-token`: the statefs client's
-// IDTokenCommand. Exactly one token on stdout and exit 0, or nothing on
-// stdout, one line on stderr and a non-zero exit. It never signs in.
+// cmdIDToken is `parley auth id-token`, for the statefs CLI. Exactly one token
+// on stdout and exit 0, or nothing on stdout, one line on stderr and a
+// non-zero exit. It never signs in.
+//
+// An agent session is refused: the token is the person's whole sign-in, and
+// what a command prints there goes into the transcript. The exit is not 3:
+// the sign-in is not lost, and nobody must sign in again.
 func cmdIDToken(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "parley auth id-token: unexpected %q (the profile is --profile NAME)\n", args[0])
+		return oidcauth.ExitFailure
+	}
+
+	if host := plugin.AgentHost(); host != "" {
+		fmt.Fprintf(stderr, "parley auth id-token: refused in an agent session (%s): it prints the sign-in of a person. parley itself does not need it. The statefs command line needs a key of its own here: ask the person to run `parley agent create <name>`, then set STATEFS_KEY_FILE to the identity file that it names\n", host)
 		return oidcauth.ExitFailure
 	}
 

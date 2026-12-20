@@ -286,8 +286,9 @@ organization, which the profile's tenant remembers)
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
                                 create and remove are for a person at a terminal, never an agent session
-  parley auth id-token          print a current id_token for the statefs client (refreshing it when
-                                due); never signs in: with no usable sign-in it exits 3
+  parley auth id-token          print a current id_token for the statefs command line (refreshing it
+                                when due); never signs in: with no usable sign-in it exits 3.
+                                Refused in an agent session
 
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
