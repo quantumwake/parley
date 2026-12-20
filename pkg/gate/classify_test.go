@@ -346,3 +346,42 @@ func TestClassifyReasons(t *testing.T) {
 		}
 	}
 }
+
+// The shell gives the words after a ( ) to the same program, so they count: a
+// flag there can turn a read into a merge.
+func TestClassifyReadsTheWordsAfterAParenthesis(t *testing.T) {
+	for _, line := range []string{
+		`gh api repos/acme/app/pulls/1/merge <(true) -X PUT`, `gh api repos/acme/app/pulls/1/merge >(cat) -X PUT`,
+		`gh api repos/acme/app/pulls/1/merge (x|y) -X PUT`, `gh api repos/acme/app/pulls/1/merge x(N) -X PUT`,
+		`gh api repos/acme/app/pulls/1/merge =(true) -X PUT`, `gh <(true) pr merge 1`, `gh pr view 1 <(true) -R evil/app`,
+		`git push origin x:refs/heads/x <(true) main`, `git fetch <(true) --upload-pack=x`, `git <(true) push origin main`,
+		`bash <(echo gh pr merge 1)`, `bash -- <(echo gh pr merge 1)`, `GIT_SSH_COMMAND=x A=(1) git fetch origin`,
+		`export A=(1) GIT_SSH_COMMAND=x`, `echo "$(case x in x) gh pr merge 1;; esac)"`,
+	} {
+		cmds, err := Parse(line, "/work")
+		denied := err != nil
+		for _, c := range cmds {
+			op := Classify(c, testRepos)
+			denied = denied || op.Deny != "" || op.Kind != ""
+		}
+
+		if !denied {
+			t.Errorf("%q passes", line)
+		}
+	}
+
+	// A pattern can be several words, also in a merge that has an approval.
+	if op := opOf(t, "gh pr merge 31 -R acme/app --match-head-commit "+head+" --subject x(N)", testRepos); op.Deny == "" {
+		t.Errorf("a pattern in a merge: %+v", op)
+	}
+
+	for _, line := range []string{
+		`diff <(git show HEAD:a) <(git show HEAD~1:a)`, `comm -12 <(git branch) <(sort x)`, `while read x; do echo "$x"; done < <(gh pr list)`,
+		`ls *(N) x`, `A=(1 2); A+=(3); echo "${A[0]}"`, `f() { git status; }; f`, `[[ $x =~ ^(a|b)$ ]] && git status`,
+		`case "$x" in (a) git status;; b) git log;; esac`, `(cd x && git status) && (git log)`, `go test ./... > >(tee log) 2>&1`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny != "" || op.Kind != "" {
+			t.Errorf("%q: %+v", line, op)
+		}
+	}
+}

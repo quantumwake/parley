@@ -9,6 +9,8 @@ package gate
 //   - the commands of a list: ;  &&  ||  &  |  |&  and new lines
 //   - the commands in ( ), { }, if/while/for bodies and in process
 //     substitution <( ) >( )
+//   - every word of a command: a ( after its first word does not end it. The
+//     shell gives the words after the ) to the same program
 //   - the commands in a command substitution $( ) or ` `, also inside
 //     double quotes and in a here-document that is not quoted
 //   - the here-documents and here-strings of a command, so that
@@ -54,7 +56,7 @@ type rawSeg struct {
 	Words   []Word
 	Stdin   []string // here-document bodies and here-strings given to it
 	Piped   bool     // it reads the output of the command before it (a |)
-	ProcSub bool     // it has an argument <( ) or >( ): a file the gate cannot read
+	ProcSub bool     // it has an argument <( ), >( ) or =( ): a file the gate cannot read
 }
 
 // lexer reads one source text. Substitutions read on in the same text, so
@@ -130,6 +132,7 @@ func (lx *lexer) list(inSubst bool) error {
 	var w wordState
 	redirect := false // the next word is the target of a redirection
 	parens := 0       // ( ) opened inside this list
+	cases := 0        // case … esac opened inside this list
 
 	endWord := func() {
 		if !w.started {
@@ -151,6 +154,12 @@ func (lx *lexer) list(inSubst bool) error {
 		redirect = false
 		if len(seg.Words) > 0 {
 			lx.out = append(lx.out, seg)
+			switch verb(seg.Words) {
+			case "case":
+				cases++
+			case "esac":
+				cases--
+			}
 		}
 
 		seg = &rawSeg{Piped: piped}
@@ -196,6 +205,19 @@ func (lx *lexer) list(inSubst bool) error {
 
 			endSeg(piped)
 		case c == '(':
+			starts, err := lx.startsList(seg.Words, w)
+			if err != nil {
+				return err
+			}
+
+			if !starts {
+				if err := lx.parenWord(&w, seg); err != nil {
+					return err
+				}
+
+				continue
+			}
+
 			endSeg(false)
 			parens++
 			lx.i++
@@ -203,6 +225,11 @@ func (lx *lexer) list(inSubst bool) error {
 			endSeg(false)
 			lx.i++
 			if parens == 0 && inSubst {
+				// The ) of a pattern looks like the end of the $( ).
+				if cases > 0 {
+					return unreadable("a case inside $( )")
+				}
+
 				return nil
 			}
 
@@ -230,6 +257,57 @@ func (lx *lexer) list(inSubst bool) error {
 	return nil
 }
 
+// verb is the first word of a command after the keywords in front of it.
+func verb(words []Word) string {
+	for _, w := range words {
+		if w.Text == "esac" || !keywords[w.Text] {
+			return w.Text
+		}
+	}
+
+	return ""
+}
+
+// startsList says whether the ( at this place opens a list of its own, so that
+// what comes after the ) is another command: a subshell, the () of a function,
+// a pattern of case, the words of for. Anywhere else it is part of a word.
+func (lx *lexer) startsList(before []Word, w wordState) (bool, error) {
+	words := append([]Word(nil), before...)
+	if w.started {
+		words = append(words, w.word())
+	}
+
+	for len(words) > 0 && keywords[words[0].Text] {
+		words = words[1:]
+	}
+
+	if len(words) == 0 {
+		return true, nil
+	}
+
+	first := words[0].Text
+	if strings.HasPrefix(strings.TrimLeft(lx.src[lx.i+1:], " \t"), ")") {
+		// zsh makes a function of each word in front: what follows is a body.
+		if len(words) > 1 && first != "function" {
+			return false, unreadable("a () after more than one word")
+		}
+
+		return true, nil
+	}
+
+	return first == "case" || first == "for" || first == "foreach" || first == "select", nil
+}
+
+// parenWord reads a ( ) that is part of a word: a zsh pattern x(N), the
+// elements of an array a=(1 2), a zsh =( ). Its commands are kept, and the word
+// goes on after it.
+func (lx *lexer) parenWord(w *wordState, seg *rawSeg) error {
+	seg.ProcSub = seg.ProcSub || w.b.String() == "="
+	lx.i++
+	w.expand(true)
+	return lx.substitution()
+}
+
 func (lx *lexer) peek(n int) byte {
 	if lx.i+n >= len(lx.src) {
 		return 0
@@ -248,8 +326,15 @@ func (lx *lexer) redirOp() {
 
 // redirect reads a redirection at < or >. A word of digits right before it
 // is the file descriptor, not an argument. <( and >( are process
-// substitutions: the ( is read as a list of its own.
+// substitutions: a part of a word that the shell decides, with commands in it.
 func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
+	if lx.peek(1) == '(' {
+		seg.ProcSub = true
+		lx.i += 2
+		w.expand(false)
+		return lx.substitution()
+	}
+
 	if w.started && !w.dynamic && isDigits(w.b.String()) {
 		*w = wordState{}
 	}
@@ -262,12 +347,6 @@ func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
 		} else {
 			seg.Words = append(seg.Words, word)
 		}
-	}
-
-	if lx.peek(1) == '(' {
-		seg.ProcSub = true
-		lx.i++ // the ( starts a list
-		return nil
 	}
 
 	if strings.HasPrefix(lx.src[lx.i:], "<<<") {
@@ -629,6 +708,10 @@ func (lx *lexer) braced(w *wordState, quoted bool) error {
 	}
 
 	inner := lx.src[lx.i+2 : lx.i+end]
+	if strings.HasPrefix(inner, "|") || strings.TrimLeft(inner, " \t\n") != inner {
+		return unreadable("a command inside ${ }") // bash 5.3 and zsh 5.10 run it
+	}
+
 	if strings.ContainsAny(inner, "`\"'") || strings.Contains(inner, "$(") || strings.Contains(inner, "${") {
 		return unreadable("an expansion inside ${ }")
 	}

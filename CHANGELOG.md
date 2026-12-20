@@ -25,6 +25,8 @@ its GitHub release.
 - The gate refuses a `gh` command when the shell can add words to it that the
   gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`,
   and a jq path in single quotes: `--jq '.[0].x'`.
+- The gate reads every word of a command that has a `( )` in it, such as
+  `<(...)`, and refuses a `case` inside `$( )`.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

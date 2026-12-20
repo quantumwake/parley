@@ -110,14 +110,14 @@ func takeAssignments(words []Word, env map[string]Word) []Word {
 	return words
 }
 
-// assignment reads NAME=value. The name must be plain text.
+// assignment reads NAME=value and NAME+=value. The name must be plain text.
 func assignment(w Word) (string, Word, bool) {
 	eq := strings.IndexByte(w.Text, '=')
 	if eq <= 0 {
 		return "", Word{}, false
 	}
 
-	name := w.Text[:eq]
+	name := strings.TrimSuffix(w.Text[:eq], "+")
 	if !isName(name) {
 		return "", Word{}, false
 	}
@@ -332,6 +332,9 @@ func shellCmd(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
 	for i := 0; i < len(args); i++ {
 		t := args[i].Text
 		switch {
+		case seg.ProcSub && (t == "--" || args[i].Dynamic):
+			cmd.Unreadable = cmd.Program() + " reads its script from a process substitution"
+			return []Simple{cmd}, cmd.Dir, nil
 		case t == "-o" || t == "+o":
 			i++ // the option's name
 			continue
