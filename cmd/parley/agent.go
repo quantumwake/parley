@@ -43,6 +43,7 @@ import (
 )
 
 const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [--use]
+       parley agent attach [<agent>] [--as <profile>] [--caps read,write,own] [--use]
        parley agent list [--all]
        parley agent remove <agent> [--yes]`
 
@@ -61,14 +62,25 @@ func cmdAgent(ctx context.Context, args []string) error {
 		return errors.New(agentUsage)
 	}
 
+	return runAgent(ctx, args, promptFromTerminal(), os.Stdout)
+}
+
+func runAgent(ctx context.Context, args []string, p *prompt, out io.Writer) error {
 	env := plugin.EnvFromProcess()
 	switch args[0] {
 	case "create":
-		return agentCreate(ctx, env, args[1:], os.Stdout)
+		env, err := orgForAgent(ctx, env, p, out)
+		if err != nil {
+			return err
+		}
+
+		return agentCreate(ctx, env, args[1:], out)
+	case "attach":
+		return agentAttach(ctx, env, args[1:], p, out)
 	case "list", "ls":
-		return agentList(ctx, env, args[1:], os.Stdout)
+		return agentList(ctx, env, args[1:], out)
 	case "remove", "rm":
-		return agentRemove(ctx, env, args[1:], promptFromTerminal(), os.Stdout)
+		return agentRemove(ctx, env, args[1:], p, out)
 	}
 
 	return errors.New(agentUsage)
@@ -136,6 +148,36 @@ func madeIn(owner procsession.Owner, self int) string {
 	return owner.Display()
 }
 
+// orgForAgent makes an organization for a person who just signed up: an agent
+// needs one, and they would have to run the same command again after it.
+func orgForAgent(ctx context.Context, env plugin.Env, p *prompt, out io.Writer) (plugin.Env, error) {
+	if env.Tenant != "" || env.Refused != nil || !plugin.UsesOIDC(env) || p == nil || atTerminal("a new organization") != nil {
+		return env, nil // agentCreate says what is missing
+	}
+
+	acct, err := plugin.EnsureAccount(ctx, env)
+	if err != nil || len(acct.Orgs()) > 0 || !acct.CanCreate {
+		return env, nil
+	}
+
+	name, err := p.ask("You have no organization yet, and an agent needs one. A name for it, such as My team: ", func(s string) error {
+		if s == "" {
+			return errors.New("type a name, or press Ctrl+C to stop")
+		}
+
+		return nil
+	})
+	if err != nil {
+		return env, err
+	}
+
+	if err := orgCreate(ctx, env, []string{"--", name}, out); err != nil {
+		return env, err
+	}
+
+	return plugin.EnvFromProcess(), nil
+}
+
 // agentCreate makes the seat, and a profile on this machine that holds its
 // key. Everything that can be refused here is refused before the directory
 // is asked, and the directory is asked before a file is written.
@@ -163,47 +205,65 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, out io.Writ
 		return err
 	}
 
-	person, _, err := profile.Load(env.Profile.Name)
-	if err != nil {
-		return err
-	}
-
 	inv, err := plugin.InviteAgent(ctx, env, name, caps, madeWhere())
 	if err != nil {
 		return agentRefusal(err)
 	}
 
-	// The agent talks to the same directory over the same network rules.
-	// statefs.ai and the environment override are the person's own choices,
-	// so they are not copied.
-	err = profile.Create(profile.File{
-		Version: profile.Version, Name: name, Edition: person.Edition,
-		Directory: env.Directory, Tenant: env.Tenant, Network: person.Network,
-		Auth: profile.Auth{Kind: profile.AuthKeypair},
-	})
-	if err != nil {
+	if err := agentProfile(env, name); err != nil {
 		endInvitation(ctx, env, inv)
 		return err
 	}
 
-	plugin.SetProfileFlag(name)
-	if err := enrollAgent(ctx, []string{"--directory", env.Directory, "--tenant", env.Tenant, "--caps", strings.Join(caps, ","), inv.Token}); err != nil {
+	if err := enrollInto(ctx, env, name, caps, inv.Token); err != nil {
 		return agentNotEnrolled(ctx, env, name, inv, err)
 	}
 
-	if *use {
-		if err := profile.UseDefault(name); err != nil {
-			return err
-		}
-
-		fmt.Fprintf(out, "%s is now the machine default\n", name)
-	} else {
-		fmt.Fprintf(out, "to let the agents on this machine act as it: parley profile use %s\n", name)
+	if err := useAgent(name, *use, out); err != nil {
+		return err
 	}
 
 	fmt.Fprintln(out, "it sees the channels it makes, and the ones you give it: parley grant <channel> --user <the agent's name above> --access read,write")
 	fmt.Fprintf(out, "the agent is tied to you: it ends when you leave %s, and it stops when parley has not used your sign-in (profile %s) for some time\n", env.Tenant, env.Profile.Name)
 	fmt.Fprintf(out, "to see your agents: parley --profile %s agent list\nto end one:         parley --profile %s agent remove <agent>\n", env.Profile.Name, env.Profile.Name)
+	return nil
+}
+
+// agentProfile makes the profile for an agent's key. The agent talks to the
+// same directory over the same network rules. statefs.ai and the environment
+// override are the person's own choices, so they are not copied.
+func agentProfile(env plugin.Env, name string) error {
+	person, _, err := profile.Load(env.Profile.Name)
+	if err != nil {
+		return err
+	}
+
+	return profile.Create(profile.File{
+		Version: profile.Version, Name: name, Edition: person.Edition,
+		Directory: env.Directory, Tenant: env.Tenant, Network: person.Network,
+		Auth: profile.Auth{Kind: profile.AuthKeypair},
+	})
+}
+
+// enrollInto makes the key in the profile. From here on, this process acts
+// with that profile.
+func enrollInto(ctx context.Context, env plugin.Env, name string, caps []string, token string) error {
+	plugin.SetProfileFlag(name)
+	return enrollAgent(ctx, []string{"--directory", env.Directory, "--tenant", env.Tenant, "--caps", strings.Join(caps, ","), token})
+}
+
+// useAgent makes the agent's profile the machine's default, or says how.
+func useAgent(name string, use bool, out io.Writer) error {
+	if !use {
+		fmt.Fprintf(out, "to let the agents on this machine act as it: parley profile use %s\n", name)
+		return nil
+	}
+
+	if err := profile.UseDefault(name); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "%s is now the machine default\n", name)
 	return nil
 }
 
@@ -222,14 +282,19 @@ func checkAgent(env plugin.Env, name, capsFlag string) ([]string, error) {
 		return nil, fmt.Errorf("agent create: %w. Choose another name", err)
 	}
 
+	return checkCaps("agent create", capsFlag)
+}
+
+// checkCaps reads --caps.
+func checkCaps(what, capsFlag string) ([]string, error) {
 	caps := slices.DeleteFunc(splitCaps(capsFlag), func(c string) bool { return c == "" })
 	if len(caps) == 0 {
-		return nil, errors.New("agent create: --caps is empty; give some of read,write,own")
+		return nil, errors.New(what + ": --caps is empty; give some of read,write,own")
 	}
 
 	for _, c := range caps {
 		if !slices.Contains(agentCaps, c) {
-			return nil, fmt.Errorf("agent create: an agent cannot hold %q; --caps takes read, write and own", c)
+			return nil, fmt.Errorf("%s: an agent cannot hold %q; --caps takes read, write and own", what, c)
 		}
 	}
 

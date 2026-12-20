@@ -35,7 +35,10 @@ type agentDirectory struct {
 	minted  []map[string]any
 	bearers []string
 	tokens  []string
-	ended   []string // what was deleted
+	ended   []string         // what was deleted
+	keyCaps []string         // what the keys of an agent may do
+	keyFor  []map[string]any // the enrollment tokens asked for
+	revoked []string         // the enrollment tokens that were ended
 }
 
 func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,15 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			list = append(list, map[string]any{"id": fmt.Sprintf("inv-%d", i+1), "labels": m["labels"]})
 		}
 		writeJSONAnswer(w, http.StatusOK, map[string]any{"invitations": list})
+	case path == "enroll-tokens":
+		d.keyToken(w, r)
+	case path == "enroll-tokens/revoke":
+		var body struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		d.revoked = append(d.revoked, body.Token)
+		w.WriteHeader(http.StatusNoContent)
 	case path == "members" && d.blind:
 		writeCode(w, http.StatusInternalServerError, "", "broken")
 	case path == "members":
@@ -56,7 +68,7 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "members/") && d.owns:
 		writeCode(w, http.StatusConflict, "seat_owns_namespaces", "this seat still owns 2 namespace(s)")
 	case path == "authenticators":
-		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": []map[string]any{{"id": "key-1"}, {"id": "key-2"}}})
+		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": []map[string]any{{"id": "key-1", "caps": d.keyCaps}, {"id": "key-2"}}})
 	case r.Method == http.MethodDelete:
 		d.ended = append(d.ended, path+strings.TrimSuffix("?"+r.URL.RawQuery, "?"))
 		writeJSONAnswer(w, http.StatusOK, map[string]any{})
@@ -96,6 +108,25 @@ func (d *agentDirectory) mint(w http.ResponseWriter, r *http.Request) {
 		"invitation": map[string]any{"id": fmt.Sprintf("inv-%d", len(d.minted))}})
 }
 
+// keyToken mints a token for one more key of an agent.
+func (d *agentDirectory) keyToken(w http.ResponseWriter, r *http.Request) {
+	if d.refuse != nil {
+		d.refuse(w)
+		return
+	}
+
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	ttl := time.Minute
+	if d.dead {
+		ttl = -time.Minute
+	}
+
+	token := d.enrolls.MintToken(body["username"].(string), ttl)
+	d.keyFor, d.bearers, d.tokens = append(d.keyFor, body), append(d.bearers, r.Header.Get("Authorization")), append(d.tokens, token)
+	writeJSONAnswer(w, http.StatusOK, map[string]any{"token": token, "username": body["username"], "caps": body["caps"]})
+}
+
 // enroll redeems, and seats the agent the way the directory lists it.
 func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 	rec := httptest.NewRecorder()
@@ -105,7 +136,7 @@ func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 			Username string `json:"username"`
 		} `json:"authenticator"`
 	}
-	if rec.Code == http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &out) == nil {
+	if rec.Code == http.StatusOK && len(d.minted) > 0 && json.Unmarshal(rec.Body.Bytes(), &out) == nil {
 		d.seats = append(d.seats, seat(out.Authenticator.Username, "agent", "acct-ana-1", fmt.Sprintf("inv-%d", len(d.minted))))
 	}
 
@@ -304,6 +335,7 @@ func TestNoFlagLetsAnAgentSessionMakeOrEndAnAgent(t *testing.T) {
 			for _, err := range []error{
 				agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}),
 				agentRemove(context.Background(), env, []string{"bot-1", "--yes"}, nil, &bytes.Buffer{}),
+				agentAttach(context.Background(), env, []string{"bot-1"}, nil, &bytes.Buffer{}),
 			} {
 				if !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "--") {
 					t.Errorf("%s, %+v: %v", where, flags, err)
@@ -312,7 +344,7 @@ func TestNoFlagLetsAnAgentSessionMakeOrEndAnAgent(t *testing.T) {
 		}
 	}
 
-	if len(d.minted)+len(d.ended) != 0 {
+	if len(d.minted)+len(d.ended)+len(d.keyFor) != 0 {
 		t.Errorf("minted %v, ended %v", d.minted, d.ended)
 	}
 
@@ -403,7 +435,7 @@ func TestAgentCreateKeepsAnEnrolledKey(t *testing.T) {
 
 func TestGuidedSetupMakesAnAgent(t *testing.T) {
 	do, did := guideWorld(t)
-	_, asked, err := runGuide(t, do, "1\n3\nMy Bot\nmy-bot\n1\n1\n")
+	_, asked, err := runGuide(t, do, "1\n1\nMy Bot\nmy-bot\n1\n1\n")
 	want := []string{"hosts, parley on", "create statefs-io --directory " + defaultDirectory + " --auth oidc --use", "login", "agent my-bot"}
 	if err != nil || !slices.Equal(*did, want) {
 		t.Fatalf("did %v, %v", *did, err)
@@ -415,8 +447,8 @@ func TestGuidedSetupMakesAnAgent(t *testing.T) {
 
 	// The person is signed in when the agent is refused, and is told so.
 	do, _ = guideWorld(t)
-	do.Agent = func(context.Context, string) error { return errors.New("not an admin") }
-	if _, _, err = runGuide(t, do, "1\n3\nmy-bot\n1\n1\n"); err == nil || !strings.Contains(err.Error(), "you are signed in") {
+	do.Agent = func(context.Context, *prompt, string) error { return errors.New("not an admin") }
+	if _, _, err = runGuide(t, do, "1\n1\nmy-bot\n1\n1\n"); err == nil || !strings.Contains(err.Error(), "you are signed in") {
 		t.Errorf("got %v", err)
 	}
 }

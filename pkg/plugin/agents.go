@@ -1,7 +1,7 @@
 package plugin
 
 // agents.go is what a signed-in person can do with the agents of their
-// organization: invite one, list them, and end one. The directory decides
+// organization: invite one, add a key to one, list them, and end one. The directory decides
 // who may (statefs cluster/pkg/api/sponsors.go and invitations.go); these
 // calls use the person's acting token.
 
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -74,6 +75,64 @@ func RevokeAgentInvitation(ctx context.Context, env Env, id string) error {
 	return actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/invitations/"+url.PathEscape(id), nil, nil)
 }
 
+// AgentKeyToken is POST /api/v1/tenant/enroll-tokens as the signed-in person:
+// one use, for one more key on an agent that is there. The directory takes it
+// only for an agent that is tied to them, or one that has no key yet. The
+// token is a secret.
+func AgentKeyToken(ctx context.Context, env Env, username string, caps []string) (string, error) {
+	var out struct {
+		Token    string `json:"token"`
+		Username string `json:"username"`
+	}
+	body := map[string]any{"username": username, "caps": caps}
+	if err := actingCall(ctx, env, http.MethodPost, "/api/v1/tenant/enroll-tokens", body, &out); err != nil {
+		return "", err
+	}
+
+	if !strings.HasPrefix(out.Token, "en_") || out.Username != username {
+		return "", errors.New("the directory answered without an enrollment token for " + username)
+	}
+
+	return out.Token, nil
+}
+
+// EndAgentKeyToken ends an enrollment token that was not used.
+func EndAgentKeyToken(ctx context.Context, env Env, token string) error {
+	return actingCall(ctx, env, http.MethodPost, "/api/v1/tenant/enroll-tokens/revoke", map[string]any{"token": token}, nil)
+}
+
+// AgentRights is what the keys of an agent may do, all of them together.
+func AgentRights(ctx context.Context, env Env, username string) ([]string, error) {
+	keys, err := agentKeys(ctx, env, username)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+	for _, k := range keys {
+		for _, c := range k.Caps {
+			if !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+
+	return out, nil
+}
+
+type agentKey struct {
+	ID   string   `json:"id"`
+	Caps []string `json:"caps"`
+}
+
+func agentKeys(ctx context.Context, env Env, username string) ([]agentKey, error) {
+	var keys struct {
+		Authenticators []agentKey `json:"authenticators"`
+	}
+	err := actingCall(ctx, env, http.MethodGet, "/api/v1/tenant/authenticators?username="+url.QueryEscape(username), nil, &keys)
+	return keys.Authenticators, err
+}
+
 // AgentSeat is one agent of the organization.
 type AgentSeat struct {
 	Username  string            `json:"username"`
@@ -129,16 +188,12 @@ func EndAgent(ctx context.Context, env Env, username string) (seatStays bool, er
 	}
 
 	q := "?username=" + url.QueryEscape(username)
-	var keys struct {
-		Authenticators []struct {
-			ID string `json:"id"`
-		} `json:"authenticators"`
-	}
-	if err := actingCall(ctx, env, http.MethodGet, "/api/v1/tenant/authenticators"+q, nil, &keys); err != nil {
+	keys, err := agentKeys(ctx, env, username)
+	if err != nil {
 		return true, err
 	}
 
-	for _, k := range keys.Authenticators {
+	for _, k := range keys {
 		if err := actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/authenticators/"+url.PathEscape(k.ID)+q, nil, nil); err != nil {
 			return true, err
 		}
