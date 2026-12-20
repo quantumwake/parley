@@ -142,6 +142,7 @@ func TestClassifyRefusesAnEditThatMoves(t *testing.T) {
 		`gh pr edit 1 --title "${(z)X}"`:                      "in double quotes",
 		`gh pr edit 1 --title "${!X}"`:                        "in double quotes",
 		`gh pr edit 1 --title "${X:-$=Y}"`:                    "in double quotes",
+		`gh pr edit 1 --title "${X-$=Y}"`:                     "in double quotes",
 		`gh pr edit 1 --title "${a[$i]}"`:                     "in double quotes",
 		`gh pr edit 1 --title "${a:^b}"`:                      "in double quotes",
 		`gh pr edit 1 --title "${a:|b}"`:                      "in double quotes",
