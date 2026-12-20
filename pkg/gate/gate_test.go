@@ -301,3 +301,31 @@ func TestCheckReadsAnActionAsText(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// A hook that takes too long lets the command run, so a long line is read in
+// time, or refused.
+func TestCheckEndsInTime(t *testing.T) {
+	check := func(limit time.Duration, line string) (Result, time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		start := time.Now()
+		return Check(ctx, Request{Line: line, Dir: "/work", Session: session, Now: now}, Deps{Repos: testRepos}), time.Since(start)
+	}
+
+	for name, line := range map[string]string{
+		"patterns":  "a" + strings.Repeat(" x(N)", 50000),
+		"subshells": strings.Repeat("( ", 60000) + "x" + strings.Repeat(" )", 60000),
+	} {
+		if r, took := check(10*time.Second, line); !r.Allow || took > 5*time.Second {
+			t.Errorf("%s: %v after %v", name, r, took)
+		}
+	}
+
+	if r, took := check(20*time.Millisecond, strings.Repeat("(", 80000)+"x"+strings.Repeat(" )", 80000)); r.Allow || !strings.Contains(r.Reason, "in time") || took > 5*time.Second {
+		t.Errorf("a line that takes too long: %v after %v", r, took)
+	}
+
+	if r, _ := check(time.Minute, "echo "+strings.Repeat("x", maxLine)); r.Allow || !strings.Contains(r.Reason, "longer than 256 KB") {
+		t.Errorf("a huge line: %v", r)
+	}
+}
