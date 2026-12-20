@@ -162,7 +162,7 @@ func TestAListThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, text := range []string{"", "{", `{"projects":["x"]}`} {
+	for _, text := range []string{"", "{", "{}", "null", `{"project":{}}`, `{"projects":["x"]}`} {
 		if err := os.WriteFile(RecordList(), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -176,5 +176,61 @@ func TestAListThatCannotBeRead(t *testing.T) {
 				t.Errorf("%q was written over", text)
 			}
 		}
+	}
+}
+
+// A worktree that lost its .git file, or has another one, is still the folder
+// where the user said it.
+func TestAWorktreeWithoutItsGitFile(t *testing.T) {
+	at := places(t)
+	if _, _, err := SetProjectRecord(at["tree-a"], false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	dotGit := filepath.Join(at["tree-a"], ".git")
+	for _, text := range []string{"", "junk", "gitdir: /nowhere/.git/worktrees/x"} {
+		if err := os.WriteFile(dotGit, []byte(text), 0o600); err != nil || RecordRule(at["tree-a"]).Project == "" {
+			t.Errorf("%q: the worktree may be recorded (%v)", text, err)
+		}
+	}
+
+	if err := os.Remove(dotGit); err != nil || RecordRule(at["tree-a"]).Project == "" {
+		t.Errorf("no .git: the worktree may be recorded (%v)", err)
+	}
+}
+
+func TestAnEntryCannotCoverEverything(t *testing.T) {
+	at := places(t)
+	home := filepath.Dir(at["repo"])
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(at["other"], ".git"), []byte("gitdir: /worktrees/x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dir := range []string{"/", home, filepath.Dir(home), at["other"]} {
+		if got, _, err := SetProjectRecord(dir, false, time.Now()); err == nil {
+			t.Errorf("%s: %v is on the list", dir, got)
+		}
+	}
+
+	if RecordRule(at["plain"]).Project != "" {
+		t.Error("a refused entry is on the list")
+	}
+}
+
+// One folder, its accent written in two ways.
+func TestAnAccentInTheName(t *testing.T) {
+	at := places(t)
+	one, two := filepath.Join(at["plain"], "caf\u00e9"), filepath.Join(at["plain"], "cafe\u0301")
+	if err := os.Mkdir(one, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(two); err != nil {
+		t.Skip("this disk keeps them apart")
+	}
+
+	if _, _, err := SetProjectRecord(one, false, time.Now()); err != nil || RecordRule(two).Project == "" {
+		t.Errorf("the other name gets out of the project (%v)", err)
 	}
 }

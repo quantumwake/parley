@@ -47,16 +47,15 @@ func readUnrecorded() (unrecorded, error) {
 		err = json.Unmarshal(b, &u)
 	}
 
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return unrecorded{Projects: map[string]int64{}}, nil
+	case err == nil && u.Projects == nil:
+		err = errors.New(`it has no "projects"`)
 	}
 
 	if err != nil {
 		return u, fmt.Errorf("%s: %w", RecordList(), err)
-	}
-
-	if u.Projects == nil {
-		u.Projects = map[string]int64{}
 	}
 
 	return u, nil
@@ -91,7 +90,8 @@ func (u unrecorded) write() error {
 }
 
 // RecordRule is what keeps a session in dir from being recorded: an entry for
-// dir, for a folder above it, or for the repository whose worktree it is in.
+// dir, for a folder above it, or for the repository whose worktree it is in. Of
+// several it is the one that was made last.
 func RecordRule(dir string) NotRecorded {
 	u, err := readUnrecorded()
 	if err != nil {
@@ -108,12 +108,20 @@ func RecordRule(dir string) NotRecorded {
 		}
 	}
 
-	projects := u.covering(dir)
-	if len(projects) == 0 {
-		return NotRecorded{}
+	var last NotRecorded
+	for _, p := range u.covering(dir) {
+		if since := u.Projects[p]; last.Project == "" || since > last.SinceMs {
+			last = NotRecorded{Project: p, SinceMs: since}
+		}
 	}
 
-	return NotRecorded{Project: projects[0], SinceMs: u.Projects[projects[0]]}
+	return last
+}
+
+// RecordSince is when an entry was made, 0 when there is none.
+func RecordSince(project string) int64 {
+	u, _ := readUnrecorded()
+	return u.Projects[project]
 }
 
 // StillNotRecorded says whether the list still holds an entry.
@@ -149,13 +157,39 @@ func SetProjectRecord(dir string, on bool, now time.Time) (projects []string, ch
 		return projects, true, u.write()
 	}
 
-	project := recordProject(dir)
-	if _, ok := u.Projects[project]; ok {
-		return []string{project}, false, nil
+	// A linked worktree goes on the list by its own folder too: without its .git
+	// file, nothing says which repository it is of.
+	projects = []string{recordProject(dir)}
+	if root := profile.ProjectRoot(dir); root != projects[0] {
+		projects = append(projects, root)
 	}
 
-	u.Projects[project] = now.UnixMilli()
-	return []string{project}, true, u.write()
+	for _, p := range projects {
+		if tooWide(p) {
+			return nil, false, fmt.Errorf("%s holds more than one project, so it cannot go on the list. `parley scope off` turns parley off everywhere", p)
+		}
+
+		if _, ok := u.Projects[p]; !ok {
+			u.Projects[p], changed = now.UnixMilli(), true
+		}
+	}
+
+	if !changed {
+		return projects, false, nil
+	}
+
+	return projects, true, u.write()
+}
+
+// tooWide is the home folder and each folder above it. A repository's .git file
+// can name any folder, and an entry for one of these would cover every project.
+func tooWide(project string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = string(filepath.Separator)
+	}
+
+	return slices.ContainsFunc(append(upwards(home), upwards(realPath(home))...), func(p string) bool { return samePath(p, project) })
 }
 
 // recordProject is the folder that stands for dir's project: the main checkout
@@ -268,18 +302,23 @@ func realPath(path string) string {
 	return filepath.Clean(path)
 }
 
-// samePath is true for two names of one folder too, such as another case on a
-// Mac.
+// samePath is true for two names of one folder too, such as another case or
+// another way to write an accent on a Mac.
 func samePath(a, b string) bool {
 	if a == b {
 		return true
 	}
 
-	if !strings.EqualFold(filepath.Base(a), filepath.Base(b)) {
-		return false
+	x0, y0 := filepath.Base(a), filepath.Base(b)
+	if isASCII(x0) && isASCII(y0) && !strings.EqualFold(x0, y0) {
+		return false // the usual case, with no look at the disk
 	}
 
 	x, errA := os.Stat(a)
 	y, errB := os.Stat(b)
 	return errA == nil && errB == nil && os.SameFile(x, y)
+}
+
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r > 127 })
 }

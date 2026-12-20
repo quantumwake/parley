@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,10 +39,9 @@ type Recording struct {
 	// Rule is the project on the user's list that turned it off, "" when the
 	// user did so in the session.
 	Rule string `json:"rule,omitempty"`
-	// Allowed is the project whose rule the user overruled in the session, and
+	// Allowed is the projects whose rule the user overruled in the session, and
 	// when. A rule that was made later holds again.
-	Allowed   string `json:"allowed,omitempty"`
-	AllowedMs int64  `json:"allowed_ms,omitempty"`
+	Allowed map[string]int64 `json:"allowed,omitempty"`
 
 	// The session can act for another profile for a time (recordmove.go).
 	// These are not the user's switch. Here says this profile holds the
@@ -110,22 +110,37 @@ func SetRecording(env Env, on bool, now time.Time) (changed bool, err error) {
 	defer unlock()
 	path := recordingPath(env)
 	r := readRecording(path)
-	overruled := r.Rule
-	if overruled == "" {
-		overruled = scope.RecordRule("").Project
+	here := scope.RecordRule("").Project
+	if on && here == scope.RecordList() {
+		return false, fmt.Errorf("parley cannot read %s, so no session is recorded. Correct it or delete it first", here)
 	}
 
 	changed = r.turn(on, now.UnixMilli())
-	if !changed && overruled == "" {
+	if !changed && r.Rule == "" && here == "" {
 		return false, nil
 	}
 
-	r.Rule, r.Allowed, r.AllowedMs = "", "", 0
 	if on {
-		r.Allowed, r.AllowedMs = overruled, now.UnixMilli()
+		r.allow(r.Rule, now)
+		r.allow(here, now)
+	} else {
+		r.Allowed = nil
 	}
 
+	r.Rule = ""
 	return changed, writeJSONFile(path, r)
+}
+
+func (r *Recording) allow(project string, now time.Time) {
+	if project == "" {
+		return
+	}
+
+	if r.Allowed == nil {
+		r.Allowed = map[string]int64{}
+	}
+
+	r.Allowed[project] = now.UnixMilli()
 }
 
 // turn moves the switch at ms. It answers false when it already was there.
@@ -171,7 +186,8 @@ func (r Recording) rule(dirs []string) string {
 
 // allows says that the user overruled n in this session.
 func (r Recording) allows(n scope.NotRecorded) bool {
-	return r.Allowed != "" && n.Project == r.Allowed && n.SinceMs <= r.AllowedMs
+	ms, ok := r.Allowed[n.Project]
+	return ok && n.SinceMs <= ms
 }
 
 // hookDirs is every folder that a hook names.
@@ -214,15 +230,37 @@ func (r Recording) putRule(env Env, dirs []string, now time.Time) error {
 		return nil // a hook beside this one did it
 	}
 
-	// Nothing of the session was recorded here yet: leave out all of it, also
-	// the lines that its transcript got just before this first hook.
-	if rule != "" && firstRowMs(env) == 0 && len(r.Off) == 0 {
-		ms = 1
+	if rule != "" {
+		ms = r.offFrom(env, rule, ms)
 	}
 
 	r.turn(rule == "", ms)
 	r.Rule = rule
 	return writeJSONFile(recordingPath(env), r)
+}
+
+// offFrom is when a project's rule, found by a hook at now, starts to hold for
+// the session: when the user made it, and not before the last row that the
+// session recorded. So what the agent wrote between the rule and this hook stays
+// out for good, and the work in another project before this one stays in.
+func (r Recording) offFrom(env Env, project string, now int64) int64 {
+	last := lastRowMs(env)
+	if last == 0 && len(r.Off) == 0 {
+		// Nothing of the session was recorded here yet: leave out all of it, also
+		// the lines that its transcript got just before this first hook.
+		return 1
+	}
+
+	for _, p := range r.Off {
+		last = max(last, p[1])
+	}
+
+	since := scope.RecordSince(project)
+	if since == 0 {
+		return now
+	}
+
+	return min(now, max(since, last+1))
 }
 
 // RecordingIn is the session's switch as its next hook in dir finds it.
@@ -233,7 +271,12 @@ func RecordingIn(env Env, dir string) (Recording, error) {
 	}
 
 	if rule := r.rule([]string{dir}); rule != r.Rule {
-		r.turn(rule == "", time.Now().UnixMilli())
+		ms := time.Now().UnixMilli()
+		if rule != "" {
+			ms = r.offFrom(env, rule, ms)
+		}
+
+		r.turn(rule == "", ms)
 		r.Rule = rule
 	}
 
@@ -262,7 +305,7 @@ func SetProjectRecording(env Env, dir string, on bool, now time.Time) (projects 
 	}
 
 	if !on {
-		r.Allowed, r.AllowedMs = "", 0
+		r.Allowed = nil
 	}
 
 	return projects, changed, r.putRule(env, []string{dir}, now)

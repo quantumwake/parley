@@ -72,7 +72,7 @@ func forgetChoice(env Env, cwd string, now time.Time) error {
 		return err // parley is off here: the recording stays off too
 	}
 
-	r.Allowed, r.AllowedMs = "", 0
+	r.Allowed = nil
 	if err := writeJSONFile(path, r); err != nil {
 		return err
 	}

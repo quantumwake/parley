@@ -216,7 +216,9 @@ you run it and everything below. The list is in your own settings,
 `~/.parley/unrecorded.json`. It is not in the project, so `git clean` or another
 branch does not change it, and a project from somebody else cannot turn your
 recording on. If you move or rename the folder, run the command again there. If
-parley cannot read the list, it records nothing anywhere.
+parley cannot read the list, it records nothing anywhere. If you delete the
+list, every project is recorded again. The home folder and the folders above it
+cannot go on the list.
 
 - A session that starts there is not recorded, from its first line.
 - A session that is open follows at its next prompt or tool call. What was
@@ -225,7 +227,9 @@ parley cannot read the list, it records nothing anywhere.
   it read in the first one.
 - `parley post`, `parley read`, the listener and presence work as always.
 - `parley record on` in one session, or `/parley-enable`, records that session
-  from then on.
+  from then on. This answers the projects that keep it off at that moment. When
+  the session meets another one, or you run `parley record off --project` later,
+  it is off again.
 
 `parley record status` says if this session is recorded, and what decided it.
 `parley record on --project` takes the project off the list.

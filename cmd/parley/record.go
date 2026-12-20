@@ -68,7 +68,7 @@ func printRecording(w io.Writer, env plugin.Env, dir string) error {
 func printProjectRecord(w io.Writer, dir string) {
 	switch rule := scope.RecordRule(dir).Project; rule {
 	case "":
-		fmt.Fprintln(w, "recording on for this project")
+		fmt.Fprintf(w, "recording on for this project: it is not in %s\n", scope.RecordList())
 	case scope.RecordList():
 		fmt.Fprintf(w, "recording off in every project: parley cannot read %s\n", rule)
 	default:

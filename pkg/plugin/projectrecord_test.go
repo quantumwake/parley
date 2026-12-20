@@ -80,8 +80,7 @@ func TestAProjectWhoseSessionsAreNotRecorded(t *testing.T) {
 	}
 
 	// A session that was recorded keeps what it has, and stops here.
-	before := time.Now().UnixMilli()
-	time.Sleep(2 * time.Millisecond)
+	before := lastRowMs(of("beside"))
 	if hook("beside", private) != 0 {
 		t.Error("an open session goes on in the project")
 	}
@@ -242,12 +241,12 @@ func TestPostAndReadWhereNothingIsRecorded(t *testing.T) {
 func TestTheProjectsOffMovesWithTheSession(t *testing.T) {
 	var r Recording
 	r.follow(Recording{OffSinceMs: 5, Rule: "/p"})
-	if r.Recording() || r.Rule != "/p" || r.Allowed != "" {
+	if r.Recording() || r.Rule != "/p" || len(r.Allowed) != 0 {
 		t.Errorf("%+v", r)
 	}
 
-	r.follow(Recording{Off: [][2]int64{{5, 9}}, Allowed: "/p", AllowedMs: 9})
-	if !r.Recording() || r.Rule != "" || r.Allowed != "/p" || r.AllowedMs != 9 {
+	r.follow(Recording{Off: [][2]int64{{5, 9}}, Allowed: map[string]int64{"/p": 9}})
+	if !r.Recording() || r.Rule != "" || r.Allowed["/p"] != 9 {
 		t.Errorf("then on in the session: %+v", r)
 	}
 }
@@ -486,5 +485,117 @@ func TestTheProjectsRuleWithoutASession(t *testing.T) {
 		}
 
 		setProject(t, open, true)
+	}
+}
+
+// What the agent wrote between the rule and the session's next hook stays out,
+// also after the rule is gone and a new daemon reads the transcript again.
+func TestTheGapBeforeTheNextHookStaysOut(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	env.Session = "s"
+	hook := func(dir string) {
+		t.Helper()
+		run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": dir, "prompt": "p"})
+		time.Sleep(3 * time.Millisecond)
+	}
+
+	setProject(t, private, true)
+	hook(private)
+	before := time.Now().UnixMilli()
+	time.Sleep(3 * time.Millisecond)
+	setProject(t, private, false)
+	time.Sleep(3 * time.Millisecond)
+	gap := time.Now().UnixMilli()
+	time.Sleep(3 * time.Millisecond)
+	hook(private)
+	setProject(t, private, true)
+	hook(private)
+	w := watchRecording(env, private)
+	if w.skip(event.Event{TSMs: before}) || !w.skip(event.Event{TSMs: gap}) || w.skip(event.Event{TSMs: time.Now().UnixMilli()}) {
+		r, _ := SessionRecording(env)
+		t.Errorf("before %d, gap %d: %+v", before, gap, r)
+	}
+
+	// A session that comes in from another project keeps its work there.
+	setProject(t, private, false)
+	time.Sleep(3 * time.Millisecond)
+	env.Session = "t"
+	run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "t", "cwd": open, "prompt": "p"})
+	there := time.Now().UnixMilli()
+	time.Sleep(3 * time.Millisecond)
+	run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "t", "cwd": private, "prompt": "p"})
+	if r, _ := SessionRecording(env); r.Recording() || r.offAt(lastRowMs(env)) {
+		t.Errorf("a row of the other project, at about %d, is in the time that is off: %+v", there, r)
+	}
+}
+
+// `on` answers everything that keeps the session off, where it is now and where
+// it was, and an inner project that is put on the list later holds again.
+func TestOnAnswersEachProject(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	setProject(t, open, false)
+	env.Session = "s"
+	follow := func(dirs ...string) bool {
+		t.Helper()
+		if err := followProjectRecording(env, dirs, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		r, _ := SessionRecording(env)
+		return r.Recording()
+	}
+
+	follow(private)
+	t.Chdir(open) // it moved
+	if _, err := SetRecording(env, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !follow(private, open) {
+		t.Error("one `on` does not answer both projects")
+	}
+
+	inner := filepath.Join(private, "inner")
+	if err := os.MkdirAll(filepath.Join(inner, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(3 * time.Millisecond)
+	setProject(t, inner, false)
+	if follow(inner) {
+		t.Error("the older `on` holds over the inner project's own entry")
+	}
+}
+
+// With a list that nobody can read, `on` does not say that it worked.
+func TestOnWithAListThatCannotBeRead(t *testing.T) {
+	env, _, open, _ := projectWorld(t)
+	env.Session = "s"
+	if err := os.WriteFile(scope.RecordList(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SetRecording(env, true, time.Now()); err == nil || !strings.Contains(err.Error(), scope.RecordList()) {
+		t.Errorf("on: %v", err)
+	}
+
+	run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": open, "prompt": "p"})
+	if spooled(env, "s") != 0 {
+		t.Error("recorded")
+	}
+}
+
+// An old rule does not reach back over the time when the user had the recording
+// on.
+func TestARuleStartsAfterTheLastOff(t *testing.T) {
+	env, _, open, _ := projectWorld(t)
+	env.Session = "s"
+	projects, _, err := scope.SetProjectRecord(open, false, time.UnixMilli(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := (Recording{Off: [][2]int64{{20, 30}}}).offFrom(env, projects[0], 100); got != 30 {
+		t.Errorf("off from %d, want 30", got)
 	}
 }
