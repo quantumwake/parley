@@ -3,6 +3,14 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- `parley` and `parley help` list the 12 commands that most people need.
+  `parley help --advanced` lists every command, and `parley help --default
+  --advanced` keeps it that way (`--default --basic` goes back). Through a pipe
+  you get the same lists, without colour. The whole text with every flag is
+  `parley help --all`, as before. Every command still works.
+
 ## 0.7.1 — a seat for each agent, and fixes to the approval gate
 
 ### Agent seats
