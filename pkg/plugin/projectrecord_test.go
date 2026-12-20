@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/capture"
+	"github.com/quantumwake/parley/pkg/enroll"
+	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/scope"
 )
 
@@ -32,12 +34,16 @@ func projectWorld(t *testing.T) (env Env, private, open string, started *int) {
 		}
 	}
 
-	if _, _, err := scope.SetProjectRecord(private, false); err != nil {
-		t.Fatal(err)
-	}
-
+	setProject(t, private, false)
 	env = Env{Self: filepath.Join(tmp, "parley"), DataDir: filepath.Join(tmp, "data"), IdentityPath: filepath.Join(tmp, "no-identity")}
 	return env, private, open, started
+}
+
+func setProject(t *testing.T, dir string, on bool) {
+	t.Helper()
+	if _, _, err := scope.SetProjectRecord(dir, on, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func spooled(env Env, session string) int {
@@ -61,7 +67,7 @@ func TestAProjectWhoseSessionsAreNotRecorded(t *testing.T) {
 		t.Errorf("a new session in the project: %d rows, %d daemons", spooled(env, "new"), *started)
 	}
 
-	if r, _ := SessionRecording(of("new")); r.Recording() || !r.offAt(time.Now().Add(-time.Hour).UnixMilli()) || !strings.Contains(r.WhyOff(), filepath.Join(private, scope.RecordFile)) {
+	if r, _ := SessionRecording(of("new")); r.Recording() || !r.offAt(time.Now().Add(-time.Hour).UnixMilli()) || !strings.Contains(r.WhyOff(), scope.RecordRule(private).Project) {
 		t.Errorf("the switch: %+v", r)
 	}
 
@@ -94,9 +100,7 @@ func TestAProjectWhoseSessionsAreNotRecorded(t *testing.T) {
 	}
 
 	// Without the rule, only the project's "off" goes.
-	if _, _, err := scope.SetProjectRecord(private, true); err != nil {
-		t.Fatal(err)
-	}
+	setProject(t, private, true)
 
 	if hook("beside", open) != 1 || hook("mine", private) != 0 {
 		t.Errorf("after record on --project: %d rows beside, %d of the one that the user turned off", spooled(env, "beside"), spooled(env, "mine"))
@@ -111,7 +115,7 @@ func TestAProjectWhoseSessionsAreNotRecorded(t *testing.T) {
 func TestTheUsersOffOutlivesTheProjects(t *testing.T) {
 	env, private, _, _ := projectWorld(t)
 	env.Session = "s"
-	if err := FollowProjectRecording(env, private); err != nil {
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -119,9 +123,7 @@ func TestTheUsersOffOutlivesTheProjects(t *testing.T) {
 		t.Errorf("already off: %v, %v", changed, err)
 	}
 
-	if _, _, err := scope.SetProjectRecord(private, true); err != nil {
-		t.Fatal(err)
-	}
+	setProject(t, private, true)
 
 	if r, _ := RecordingIn(env, private); r.Recording() || !strings.Contains(r.WhyOff(), "in this session") {
 		t.Errorf("%+v", r)
@@ -152,10 +154,11 @@ func TestABrokenSwitchInAProjectRecordsNothing(t *testing.T) {
 func TestTheSessionRuleAndTheProjectsRecording(t *testing.T) {
 	env, private, _, _ := projectWorld(t)
 	env.Session = "s"
-	if err := FollowProjectRecording(env, private); err != nil {
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
+	t.Chdir(private)
 	if _, err := SetSessionScope(env, private, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -180,14 +183,13 @@ func TestAProjectNotRecordedStillHasItsChannels(t *testing.T) {
 	defer cancel()
 	s := newSession(t)
 	private := t.TempDir()
-	if _, _, err := scope.SetProjectRecord(private, false); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	setProject(t, private, false)
 
 	env := s.env
 	env.Session = s.id
 	s.say("u1", "before the first hook")
-	if err := FollowProjectRecording(env, private); err != nil {
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,13 +241,13 @@ func TestPostAndReadWhereNothingIsRecorded(t *testing.T) {
 // with it, and who said it.
 func TestTheProjectsOffMovesWithTheSession(t *testing.T) {
 	var r Recording
-	r.follow(Recording{OffSinceMs: 5, Rule: "/p/.parley-record"})
-	if r.Recording() || r.Rule != "/p/.parley-record" || r.Chosen {
+	r.follow(Recording{OffSinceMs: 5, Rule: "/p"})
+	if r.Recording() || r.Rule != "/p" || r.Allowed != "" {
 		t.Errorf("%+v", r)
 	}
 
-	r.follow(Recording{Off: [][2]int64{{5, 9}}, Chosen: true})
-	if !r.Recording() || r.Rule != "" || !r.Chosen {
+	r.follow(Recording{Off: [][2]int64{{5, 9}}, Allowed: "/p", AllowedMs: 9})
+	if !r.Recording() || r.Rule != "" || r.Allowed != "/p" || r.AllowedMs != 9 {
 		t.Errorf("then on in the session: %+v", r)
 	}
 }
@@ -268,19 +270,221 @@ func TestAnOffFromAnOlderParleyIsTheUsers(t *testing.T) {
 		t.Fatalf("the file is not read: %+v", r)
 	}
 
-	if err := FollowProjectRecording(env, private); err != nil {
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := scope.SetProjectRecord(private, true); err != nil {
-		t.Fatal(err)
-	}
+	setProject(t, private, true)
 
-	if err := FollowProjectRecording(env, private); err != nil {
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
 	if r, _ := SessionRecording(env); r.OffSinceMs != 5 {
 		t.Errorf("%+v", r)
+	}
+}
+
+// Only the rule that the user overruled lets the session go on: not one that it
+// meets later, and not the same one made again.
+func TestOnInTheSessionAnswersOneRule(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	env.Session = "s"
+	on := func(dir string) bool {
+		t.Helper()
+		if err := followProjectRecording(env, []string{dir}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		r, _ := SessionRecording(env)
+		return r.Recording()
+	}
+	say := func(on bool) {
+		t.Helper()
+		if _, err := SetRecording(env, on, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !on(open) {
+		t.Fatal("off in the open project")
+	}
+
+	say(false)
+	say(true)
+	if on(private) {
+		t.Error("an `on` from before holds in a project that is not recorded")
+	}
+
+	say(true)
+	if !on(private) {
+		t.Error("`on` in the project does not hold")
+	}
+
+	setProject(t, private, true)
+	time.Sleep(2 * time.Millisecond)
+	setProject(t, private, false)
+	if on(private) {
+		t.Error("`on` holds over a rule that was made after it")
+	}
+}
+
+// `parley record off --project` in a session that said `on` before: the last
+// word holds, also when the project was on the list already.
+func TestTheProjectSaidAgainInTheSession(t *testing.T) {
+	env, private, _, _ := projectWorld(t)
+	env.Session = "s"
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SetRecording(env, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := SetProjectRecording(env, private, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if r, _ := SessionRecording(env); r.Recording() {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A hook that names no directory, no session, or only the open folders.
+func TestHooksThatSayLess(t *testing.T) {
+	env, private, open, started := projectWorld(t)
+	t.Chdir(open)
+	run(t, env, map[string]any{"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c1", "workspace_roots": []string{private}, "prompt": "p"})
+	run(t, env, map[string]any{"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c2", "workspace_roots": []string{open, private}, "prompt": "p"})
+	run(t, env, map[string]any{"hook_event_name": "preToolUse", "conversation_id": "c3", "workspace_roots": []string{private}, "cwd": open, "tool_name": "Read"})
+	if n := spooled(env, "c1") + spooled(env, "c2") + spooled(env, "c3"); n != 0 || *started != 0 {
+		t.Errorf("%d rows, %d daemons", n, *started)
+	}
+
+	run(t, env, map[string]any{"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c4", "workspace_roots": []string{open}, "prompt": "p"})
+	if spooled(env, "c4") != 1 {
+		t.Error("a session of another project is not recorded")
+	}
+
+	run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "cwd": private, "prompt": "p"})
+	if n := spooled(env, ""); n != 0 {
+		t.Errorf("%d rows of a hook with no session", n)
+	}
+}
+
+// Nobody can take the lock: the session is not recorded.
+func TestARuleThatCannotBeWrittenRecordsNothing(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	prompt := func(dir string) {
+		run(t, env, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": dir, "prompt": "p"})
+	}
+
+	prompt(open)
+	unlock, err := lockRecordMove()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer unlock()
+	prompt(private)
+	if n := spooled(env, "s"); n != 1 {
+		t.Errorf("%d rows, want the one from before", n)
+	}
+}
+
+// What the agent writes between `record off --project` in another terminal and
+// the session's next hook is not recorded either.
+func TestTheDaemonFollowsTheRuleAtOnce(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	env.Session = "s"
+	since := scope.RecordRule(private).SinceMs
+	row := func(ms int64) event.Event { return event.Event{TSMs: ms} }
+	w := watchRecording(env, private)
+	if w.skip(row(since-1)) || !w.skip(row(since)) {
+		t.Error("the daemon does not stop at the rule's time")
+	}
+
+	if watchRecording(env, open).skip(row(since)) {
+		t.Error("the daemon of another project stops")
+	}
+
+	// Once the user allows this session, the daemon goes on.
+	if err := followProjectRecording(env, []string{private}, time.UnixMilli(since)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SetRecording(env, true, time.UnixMilli(since+5)); err != nil {
+		t.Fatal(err)
+	}
+
+	if w.skip(row(since+6)) || !w.skip(row(since+1)) {
+		t.Error("after `parley record on` in the session")
+	}
+}
+
+// The session learns at its start if it is recorded.
+func TestTheSessionIsToldThatItIsNotRecorded(t *testing.T) {
+	dir := enroll.NewFakeDirectory()
+	defer dir.Close()
+	env, private, open, _ := projectWorld(t)
+	env.EnrollURL = dir.EnrollURL("laptop-agent")
+	told := func(session, cwd string) string {
+		e := env
+		e.Session = session
+		text, _ := run(t, e, map[string]any{"hook_event_name": "SessionStart", "session_id": session, "cwd": cwd, "source": "startup"}).HookSpecificOutput["additionalContext"].(string)
+		return text
+	}
+
+	// The first start enrolls this machine, the second one finds it enrolled.
+	for range 2 {
+		if got := told("a", private); !strings.Contains(got, "it is not being recorded (`parley record off --project` in ") {
+			t.Errorf("in the project: %s", got)
+		}
+	}
+
+	if got := told("b", open); !strings.Contains(got, "it is being recorded") {
+		t.Errorf("elsewhere: %s", got)
+	}
+}
+
+// `on` in one project that is not recorded says nothing about another one.
+func TestOnInTheSessionIsForThatProject(t *testing.T) {
+	env, private, open, _ := projectWorld(t)
+	setProject(t, open, false)
+	env.Session = "s"
+	if err := followProjectRecording(env, []string{private}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SetRecording(env, true, time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	for dir, want := range map[string]bool{private: true, open: false} {
+		if r, _ := RecordingIn(env, dir); r.Recording() != want {
+			t.Errorf("%s: recording %v", dir, r.Recording())
+		}
+	}
+}
+
+// With no agent session there is no switch to change, only the list.
+func TestTheProjectsRuleWithoutASession(t *testing.T) {
+	env, _, open, _ := projectWorld(t)
+	viewer := env
+	if viewer.Session = derivedSession(); !isViewer(viewer) {
+		t.Fatalf("%q is no viewer", viewer.Session)
+	}
+
+	for _, e := range []Env{env, viewer} {
+		if _, changed, err := SetProjectRecording(e, open, false, time.Now()); err != nil || !changed {
+			t.Errorf("%v %v", changed, err)
+		}
+
+		if _, err := os.Stat(recordingPath(e)); !os.IsNotExist(err) {
+			t.Errorf("a switch is written for session %q", e.Session)
+		}
+
+		setProject(t, open, true)
 	}
 }

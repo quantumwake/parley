@@ -351,9 +351,9 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	// A session whose recording is switched off spools nothing and starts
 	// no daemon (recording.go); everything else a hook does goes on.
-	recording := scope.RecordRule(in.CWD) == ""
+	recording := Recording{}.rule(hookDirs(in)) == ""
 	if in.SessionID != "" {
-		recording = moveErr == nil && followProjectRecording(env, in.CWD, time.Now()) == nil && readRecording(recordingPath(env)).Recording()
+		recording = moveErr == nil && followProjectRecording(env, hookDirs(in), time.Now()) == nil && readRecording(recordingPath(env)).Recording()
 	}
 
 	// The row is spooled before the daemon check below: a daemon that is
@@ -857,12 +857,7 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 			switchIdentity = fmt.Sprintf(" This profile acts as its one sign-in (`%s`); there are no other identities to switch to.", LoginHint(env))
 		}
 
-		recorded := "it is being recorded"
-		if r := readRecording(recordingPath(env)); env.Session != "" && !r.Recording() {
-			recorded = "it is not being recorded (" + r.WhyOff() + "), and the channels work as always"
-		}
-
-		line := fmt.Sprintf("parley: this session is enrolled as %q; %s. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, recorded, cmd, switchIdentity, idleLine(env, claude))
+		line := fmt.Sprintf("parley: this session is enrolled as %q; %s. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, recordedLine(env), cmd, switchIdentity, idleLine(env, claude))
 		if n > 0 {
 			line += fmt.Sprintf(" Inherited %d conversation(s) this identity already follows.", n)
 		}
@@ -943,7 +938,16 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		_ = SaveConfig(cfg)
 	}
 
-	return fmt.Sprintf("parley: enrolled this machine as %q with %s and verified the token exchange. Conversation capture is active.", res.Username, res.Directory)
+	return fmt.Sprintf("parley: enrolled this machine as %q with %s and verified the token exchange. This session: %s.", res.Username, res.Directory, recordedLine(env))
+}
+
+// recordedLine says if the session is recorded, and what turned it off.
+func recordedLine(env Env) string {
+	if r := readRecording(recordingPath(env)); env.Session != "" && !r.Recording() {
+		return "it is not being recorded (" + r.WhyOff() + "), and the channels work as always"
+	}
+
+	return "it is being recorded"
 }
 
 // idleLine says what reaches the session while it is idle.

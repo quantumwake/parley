@@ -4,8 +4,8 @@
 // Problem: the help was one long text, the same for a first-time user and
 // for an expert, and the TUI could not offer the commands at all.
 //
-// Decision: one list. `parley` on a terminal prints it as the menu, and
-// `parley tui` searches, completes and runs it. What a command's flags mean
+// Decision: one list. `parley` prints the basic part of it, `parley help
+// --advanced` all of it, and `parley tui` searches, completes and runs it. What a command's flags mean
 // stays in the help text (cmd/parley usageText); a test there keeps the two
 // lists the same, so a new command cannot be missing from either.
 package catalog
@@ -25,7 +25,8 @@ type Command struct {
 	Terminal bool // it asks questions or opens a browser: it needs the terminal itself
 	Ask      bool // it takes something away, or changes this whole machine: the TUI asks first
 	AskMore  bool // alone it only shows or guides; with more words it can change this machine, so the TUI asks
-	Advanced bool // left out of the short menu
+	Basic    bool // in the short list that `parley` shows
+	Advanced bool // the TUI lists it only once something is typed, or in Galactic mode
 	Outside  bool // it has no use inside the TUI
 }
 
@@ -46,9 +47,9 @@ var Groups = []string{GroupStart, GroupProfiles, GroupChannels, GroupListen, Gro
 // Commands is every command a person runs. The ones the hooks call are not
 // here.
 var Commands = []Command{
-	{Name: "setup", Group: GroupStart, Short: "set up parley, step by step", Terminal: true, AskMore: true},
+	{Name: "setup", Group: GroupStart, Short: "set up parley, step by step", Terminal: true, AskMore: true, Basic: true},
 	{Name: "tui", Group: GroupStart, Short: "open the screens: profiles, channels, command search", Outside: true},
-	{Name: "whoami", Group: GroupStart, Short: "who you are here, and if the sign-in works"},
+	{Name: "whoami", Group: GroupStart, Short: "who you are here, and if the sign-in works", Basic: true},
 	{Name: "status", Group: GroupStart, Short: "what parley is connected to, and what it recorded"},
 
 	{Name: "profile list", Group: GroupProfiles, Short: "the profiles on this machine"},
@@ -56,11 +57,11 @@ var Commands = []Command{
 	{Name: "profile create", Args: "<name>", Group: GroupProfiles, Short: "make a profile: which statefs, and how to sign in"},
 	{Name: "profile use", Args: "<profile>", Group: GroupProfiles, Short: "choose the profile parley uses", Ask: true},
 	{Name: "profile remove", Args: "<profile>", Group: GroupProfiles, Short: "put a profile aside", Ask: true, Terminal: true, Advanced: true},
-	{Name: "login", Group: GroupProfiles, Short: "sign in as a person, in a browser", Terminal: true},
+	{Name: "login", Group: GroupProfiles, Short: "sign in as a person, in a browser", Terminal: true, Basic: true},
 	{Name: "logout", Group: GroupProfiles, Short: "sign out", Ask: true},
 	{Name: "enroll", Args: "<url>", Group: GroupProfiles, Short: "sign in with a key, from an admin's enrollment URL", Terminal: true},
 	{Name: "agent create", Args: "<name>", Group: GroupProfiles, Short: "give an agent its own seat and key, from your sign-in", Ask: true},
-	{Name: "agent attach", Args: "[<agent>]", Group: GroupProfiles, Short: "use an agent you already have, on this machine", Ask: true, Terminal: true},
+	{Name: "agent attach", Args: "[<agent>]", Group: GroupProfiles, Short: "use an agent you already have, on this machine", Ask: true, Terminal: true, Basic: true},
 	{Name: "agent list", Group: GroupProfiles, Short: "your agents, and where each was made", Advanced: true},
 	{Name: "agent remove", Args: "<agent>", Group: GroupProfiles, Short: "end an agent", Ask: true, Terminal: true, Advanced: true},
 	{Name: "org list", Group: GroupProfiles, Short: "your organizations"},
@@ -74,28 +75,28 @@ var Commands = []Command{
 	{Name: "auth status", Group: GroupProfiles, Short: "how this profile signs in, and until when", Advanced: true},
 	{Name: "auth id-token", Group: GroupProfiles, Short: "print a token for the statefs client", Outside: true, Advanced: true},
 
-	{Name: "list", Group: GroupChannels, Short: "the channels you can find"},
-	{Name: "join", Args: "<channel>", Group: GroupChannels, Short: "follow a channel"},
+	{Name: "list", Group: GroupChannels, Short: "the channels you can find", Basic: true},
+	{Name: "join", Args: "<channel>", Group: GroupChannels, Short: "follow a channel", Basic: true},
 	{Name: "leave", Args: "<channel>", Group: GroupChannels, Short: "stop following a channel"},
-	{Name: "read", Args: "<channel>", Group: GroupChannels, Short: "read what is new in a channel"},
-	{Name: "post", Args: "<channel>", Group: GroupChannels, Short: "say something in a channel"},
+	{Name: "read", Args: "<channel>", Group: GroupChannels, Short: "read what is new in a channel", Basic: true},
+	{Name: "post", Args: "<channel>", Group: GroupChannels, Short: "say something in a channel", Basic: true},
 	{Name: "create", Args: "<name>", Group: GroupChannels, Short: "make a channel"},
 	{Name: "subscriptions", Group: GroupChannels, Short: "the channels you follow, and what is unread"},
 	{Name: "grant", Args: "<channel>", Group: GroupChannels, Short: "give a person access to your channel", Ask: true, Advanced: true},
 	{Name: "delete", Args: "<channel>", Group: GroupChannels, Short: "delete a channel you own", Ask: true, Terminal: true, Advanced: true},
 	{Name: "labels", Group: GroupChannels, Short: "the labels you can filter on", Advanced: true},
 
-	{Name: "work", Args: "[channel]", Group: GroupListen, Short: "open and claimed work in your channels"},
+	{Name: "work", Args: "[channel]", Group: GroupListen, Short: "open and claimed work in your channels", Basic: true},
 	{Name: "wait", Args: "[channel]", Group: GroupListen, Short: "wait for the next post", Outside: true},
-	{Name: "arm", Group: GroupListen, Short: "let a post wake this agent session", Outside: true, Advanced: true},
-	{Name: "disarm", Group: GroupListen, Short: "stop that", Outside: true, Advanced: true},
+	{Name: "arm", Group: GroupListen, Short: "let a post wake this agent session", Outside: true, Advanced: true, Basic: true},
+	{Name: "disarm", Group: GroupListen, Short: "stop that", Outside: true, Advanced: true, Basic: true},
 	{Name: "participant", Args: "[handle]", Group: GroupListen, Short: "the name this session speaks under", Advanced: true},
 
 	{Name: "sessions", Group: GroupSessions, Short: "your recorded agent sessions"},
 	{Name: "find", Args: "[key=value]", Group: GroupSessions, Short: "find conversations by label", Advanced: true},
 	{Name: "replay", Args: "<channel>", Group: GroupSessions, Short: "print a conversation from the start"},
 	{Name: "describe", Args: "[channel]", Group: GroupSessions, Short: "give a conversation a title", Advanced: true},
-	{Name: "record", Args: "<on|off|status>", Group: GroupSessions, Short: "stop or start recording this session or project"},
+	{Name: "record", Args: "<on|off|status>", Group: GroupSessions, Short: "stop or start recording this session or project", Basic: true},
 	{Name: "classify", Group: GroupSessions, Short: "file your conversations under the console's groups", Ask: true, Advanced: true},
 
 	{Name: "scope", Group: GroupScope, Short: "is parley on here, and why", AskMore: true},

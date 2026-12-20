@@ -62,6 +62,16 @@ func asksHelp(cmd string, args []string) bool {
 // starts "  parley <cmd>", with the indented lines under it. A command with
 // no entry gets the whole text.
 func helpLines(cmd string) string {
+	if own := ownHelp(cmd); own != "" {
+		return own
+	}
+
+	return usageText()
+}
+
+// ownHelp is helpLines without the whole text: "" for a command that has no
+// entry.
+func ownHelp(cmd string) string {
 	var out []string
 	in := false
 	for _, line := range strings.Split(usageText(), "\n") {
@@ -79,7 +89,7 @@ func helpLines(cmd string) string {
 	}
 
 	if len(out) == 0 {
-		return usageText()
+		return ""
 	}
 
 	return strings.Join(out, "\n") + "\n"

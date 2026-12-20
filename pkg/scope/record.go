@@ -1,72 +1,285 @@
 package scope
 
-// record.go is a project's recording rule: parley stays on there, and its
-// sessions are not recorded (`parley record off --project`).
+// record.go is the projects that this user does not record: parley stays on
+// there, and no session is recorded (`parley record off --project`).
 //
-// It is a file of its own, .parley-record, found by the same walk as
-// .parley-scope. With no file a session is recorded. A file that does not say
-// "on" counts as off, for the same reason as a project rule.
+// Decision: the list is the user's own file under ~/.parley, not a file in the
+// project. A file in the project goes away with `git clean` or a change of
+// branch, and recording would start again without a word; and a project that
+// somebody else wrote could say "on". The list can only turn recording off.
+//
+// A list that cannot be read counts as off everywhere: nobody can say which
+// project may be recorded.
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-// RecordFile is the recording rule's file name.
-const RecordFile = ".parley-record"
+// RecordList is the file that holds the list.
+func RecordList() string { return filepath.Join(profile.Home(), "unrecorded.json") }
 
-// RecordRule is the recording rule for dir: the file that says off, or "" when
-// sessions there are recorded.
-func RecordRule(dir string) (off string) {
-	if dir == "" {
-		dir, _ = os.Getwd()
-	}
-
-	if dir == "" {
-		return ""
-	}
-
-	path, ok := profile.ProjectFileFor(dir, RecordFile)
-	if !ok || RecordRuleOn(path) {
-		return ""
-	}
-
-	return path
+// NotRecorded is the entry that keeps a directory's sessions from being
+// recorded. The zero value is none.
+type NotRecorded struct {
+	Project string // its folder, or the list's own path when that cannot be read
+	SinceMs int64
 }
 
-// RecordRuleOn says whether a rule file lets sessions be recorded: it says on,
-// or it is gone.
-func RecordRuleOn(path string) bool {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return true
-	}
-
-	return fromFile(path, SourceProject).On
+// unrecorded is the list on disk: each project's folder, and since when.
+type unrecorded struct {
+	Projects map[string]int64 `json:"projects"`
 }
 
-// SetProjectRecord sets the recording rule of dir's project, at its root. On
-// removes the rule; it writes "on" only when another rule, of the main
-// checkout, would still say off.
-func SetProjectRecord(dir string, on bool) (path string, changed bool, err error) {
-	path = filepath.Join(profile.ProjectRoot(dir), RecordFile)
-	if !on {
-		return setRule(path, false, 0o644)
+func readUnrecorded() (unrecorded, error) {
+	u := unrecorded{}
+	b, err := os.ReadFile(RecordList())
+	if err == nil {
+		err = json.Unmarshal(b, &u)
 	}
 
-	before := RecordRule(dir)
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return path, false, err
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
 	}
 
-	if RecordRule(filepath.Dir(path)) != "" {
-		if _, _, err := setRule(path, true, 0o644); err != nil {
-			return path, false, err
+	if err != nil {
+		return u, fmt.Errorf("%s: %w", RecordList(), err)
+	}
+
+	if u.Projects == nil {
+		u.Projects = map[string]int64{}
+	}
+
+	return u, nil
+}
+
+func (u unrecorded) write() error {
+	b, err := json.MarshalIndent(u, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(profile.Home(), 0o700); err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(profile.Home(), ".unrecorded-*")
+	if err != nil {
+		return err
+	}
+
+	_, err = tmp.Write(append(b, '\n'))
+	err = errors.Join(err, tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), RecordList())
+	}
+
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+
+	return err
+}
+
+// RecordRule is what keeps a session in dir from being recorded: an entry for
+// dir, for a folder above it, or for the repository whose worktree it is in.
+func RecordRule(dir string) NotRecorded {
+	u, err := readUnrecorded()
+	if err != nil {
+		return NotRecorded{Project: RecordList()}
+	}
+
+	if len(u.Projects) == 0 {
+		return NotRecorded{}
+	}
+
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
+			return NotRecorded{Project: RecordList()}
 		}
 	}
 
-	return path, before != "", nil
+	projects := u.covering(dir)
+	if len(projects) == 0 {
+		return NotRecorded{}
+	}
+
+	return NotRecorded{Project: projects[0], SinceMs: u.Projects[projects[0]]}
+}
+
+// StillNotRecorded says whether the list still holds an entry.
+func StillNotRecorded(project string) bool {
+	u, err := readUnrecorded()
+	if err != nil {
+		return true
+	}
+
+	_, ok := u.Projects[project]
+	return ok
+}
+
+// SetProjectRecord puts dir's project on the list, or takes off it every entry
+// that covers dir. It answers the entries that it changed, and for "off" the
+// project also when it was there already. Call it under a lock.
+func SetProjectRecord(dir string, on bool, now time.Time) (projects []string, changed bool, err error) {
+	u, err := readUnrecorded()
+	if err != nil {
+		return nil, false, err
+	}
+
+	if on {
+		projects = u.covering(dir)
+		for _, p := range projects {
+			delete(u.Projects, p)
+		}
+
+		if len(projects) == 0 {
+			return nil, false, nil
+		}
+
+		return projects, true, u.write()
+	}
+
+	project := recordProject(dir)
+	if _, ok := u.Projects[project]; ok {
+		return []string{project}, false, nil
+	}
+
+	u.Projects[project] = now.UnixMilli()
+	return []string{project}, true, u.write()
+}
+
+// recordProject is the folder that stands for dir's project: the main checkout
+// for a linked worktree, which outlives the worktree, or the shared git folder
+// when there is no main checkout.
+func recordProject(dir string) string {
+	root := profile.ProjectRoot(dir)
+	common, linked := commonDir(root)
+	switch {
+	case !linked:
+		return root
+	case filepath.Base(common) == ".git":
+		return filepath.Dir(common)
+	}
+
+	return common
+}
+
+// covering is the entries that cover dir, sorted.
+func (u unrecorded) covering(dir string) []string {
+	places, repos := placesOf(dir)
+	var out []string
+	for project := range u.Projects {
+		common, _ := commonDir(project)
+		if slices.ContainsFunc(places, func(p string) bool { return samePath(p, project) }) ||
+			(common != "" && slices.ContainsFunc(repos, func(r string) bool { return samePath(r, common) })) {
+			out = append(out, project)
+		}
+	}
+
+	slices.Sort(out)
+	return out
+}
+
+// placesOf is dir and each folder above it, by the name it was given and by its
+// real one, and the same for the git folder of each repository on the way.
+func placesOf(dir string) (places, repos []string) {
+	for _, d := range []string{dir, realPath(dir)} {
+		for _, p := range upwards(d) {
+			places = append(places, p)
+			if common, _ := commonDir(p); common != "" {
+				repos = append(repos, common)
+				places = append(places, upwards(common)...)
+			}
+		}
+	}
+
+	slices.Sort(places)
+	slices.Sort(repos)
+	return slices.Compact(places), slices.Compact(repos)
+}
+
+func upwards(dir string) []string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+
+	out := []string{dir}
+	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
+		dir = parent
+		out = append(out, dir)
+	}
+
+	return out
+}
+
+// commonDir is the git folder that all worktrees of the checkout at root
+// share, "" when root is no checkout. linked says that root is a linked
+// worktree.
+func commonDir(root string) (dir string, linked bool) {
+	dotGit := filepath.Join(root, ".git")
+	fi, err := os.Stat(dotGit)
+	if err != nil {
+		return "", false
+	}
+
+	if fi.IsDir() {
+		return realPath(dotGit), false
+	}
+
+	b, err := os.ReadFile(dotGit)
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if err != nil || !ok {
+		return "", false
+	}
+
+	git := from(root, strings.TrimSpace(target))
+	// A linked worktree's folder is <shared>/worktrees/<name>. A submodule has
+	// a git folder of its own.
+	if up := filepath.Dir(git); filepath.Base(up) == "worktrees" {
+		return realPath(filepath.Dir(up)), true
+	}
+
+	return realPath(git), false
+}
+
+func from(base, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+
+	return filepath.Join(base, path)
+}
+
+func realPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+
+	return filepath.Clean(path)
+}
+
+// samePath is true for two names of one folder too, such as another case on a
+// Mac.
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+
+	if !strings.EqualFold(filepath.Base(a), filepath.Base(b)) {
+		return false
+	}
+
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }

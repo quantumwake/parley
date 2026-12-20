@@ -7,7 +7,17 @@ its GitHub release.
 
 - `parley record off --project` keeps every session of a project from being
   recorded. The channels, posts and the listener work there as always.
+  The list of these projects is in your own parley settings, not in the project.
   `parley record status` says if the project or the session turned it off.
+- Cursor: a hook that names only its workspace is read as running there, so the
+  project's rules hold from the first prompt.
+- `parley` and `parley help` list the 12 commands that most people need.
+  `parley help --advanced` lists every command, and `parley help --default
+  --advanced` keeps it that way (`--default --basic` goes back). Through a pipe
+  you get the same lists, without colour. The whole text with every flag is
+  `parley help --all`, as before. Every command still works.
+- `parley help <name>` says so when there is no such command. It printed the
+  whole text.
 
 ## 0.7.1 — a seat for each agent, and fixes to the approval gate
 

@@ -210,9 +210,13 @@ cd ~/src/client-work
 parley record off --project
 ```
 
-This writes `.parley-record` at the project's root. It covers each directory
-and each git worktree of the project, as `.parley-scope` does. Commit the file
-when everybody who works there must have the rule, or leave it out of git.
+It covers the whole folder: each directory, each repository inside it, and each
+git worktree of the project. Outside a git repository, it covers the folder where
+you run it and everything below. The list is in your own settings,
+`~/.parley/unrecorded.json`. It is not in the project, so `git clean` or another
+branch does not change it, and a project from somebody else cannot turn your
+recording on. If you move or rename the folder, run the command again there. If
+parley cannot read the list, it records nothing anywhere.
 
 - A session that starts there is not recorded, from its first line.
 - A session that is open follows at its next prompt or tool call. What was
@@ -224,7 +228,11 @@ when everybody who works there must have the rule, or leave it out of git.
   from then on.
 
 `parley record status` says if this session is recorded, and what decided it.
-`parley record on --project` removes the rule.
+`parley record on --project` takes the project off the list.
+
+parley looks at the folder where the session works. A session in another project
+that reads a file of this one is recorded. Presence, and the log of hooks on your
+own machine, go on as always. To stop these too, use `parley scope off`.
 
 ## Related switches
 

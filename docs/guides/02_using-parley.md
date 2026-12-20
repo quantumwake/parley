@@ -182,7 +182,11 @@ parley whoami
 ```
 
 `parley whoami` shows the account, the organization, and what chose them.
-`parley help` lists every command.
+`parley help` lists the commands that most people need. `parley help
+--advanced` lists every command. To see that list each time:
+`parley help --default --advanced`, and `parley help --default --basic` to go
+back. `parley help <command>` explains one command, and `parley help --all`
+is the whole text, with every flag.
 
 ### A key for a machine
 

@@ -72,12 +72,12 @@ func forgetChoice(env Env, cwd string, now time.Time) error {
 		return err // parley is off here: the recording stays off too
 	}
 
-	r.Chosen = false
+	r.Allowed, r.AllowedMs = "", 0
 	if err := writeJSONFile(path, r); err != nil {
 		return err
 	}
 
-	return r.putRule(env, cwd, now)
+	return r.putRule(env, []string{cwd}, now)
 }
 
 // requireRuleSession refuses a session that cannot have a rule, before

@@ -26,7 +26,8 @@ import (
 // A project can keep its sessions from being recorded (`parley record off
 // --project`, pkg/scope record.go). Each hook puts that rule into the
 // session's switch, so the same rule of time covers it. What the user says in
-// the session itself wins.
+// the session itself wins: "off" over everything, and "on" over the rule that
+// held when they said it.
 
 // Recording is one session's switch as stored.
 type Recording struct {
@@ -34,10 +35,13 @@ type Recording struct {
 	OffSinceMs int64 `json:"off_since_ms,omitempty"`
 	// Off are the periods it was off and was turned back on, [from, to).
 	Off [][2]int64 `json:"off,omitempty"`
-	// Chosen says the user set the switch in this session, so a project's rule
-	// does not move it. Rule is the project's rule file that turned it off.
-	Chosen bool   `json:"chosen,omitempty"`
-	Rule   string `json:"rule,omitempty"`
+	// Rule is the project on the user's list that turned it off, "" when the
+	// user did so in the session.
+	Rule string `json:"rule,omitempty"`
+	// Allowed is the project whose rule the user overruled in the session, and
+	// when. A rule that was made later holds again.
+	Allowed   string `json:"allowed,omitempty"`
+	AllowedMs int64  `json:"allowed_ms,omitempty"`
 
 	// The session can act for another profile for a time (recordmove.go).
 	// These are not the user's switch. Here says this profile holds the
@@ -106,12 +110,21 @@ func SetRecording(env Env, on bool, now time.Time) (changed bool, err error) {
 	defer unlock()
 	path := recordingPath(env)
 	r := readRecording(path)
+	overruled := r.Rule
+	if overruled == "" {
+		overruled = scope.RecordRule("").Project
+	}
+
 	changed = r.turn(on, now.UnixMilli())
-	if !changed && r.Chosen {
+	if !changed && overruled == "" {
 		return false, nil
 	}
 
-	r.Chosen, r.Rule = true, ""
+	r.Rule, r.Allowed, r.AllowedMs = "", "", 0
+	if on {
+		r.Allowed, r.AllowedMs = overruled, now.UnixMilli()
+	}
+
 	return changed, writeJSONFile(path, r)
 }
 
@@ -131,27 +144,52 @@ func (r *Recording) turn(on bool, ms int64) bool {
 	return true
 }
 
-// rule is the project's rule that keeps this session from being recorded when
-// its hook runs in dir, or "". A rule that turned the recording off holds
-// while its file says so, also when the session moves to another project: it
-// still holds what it read in the first one.
-func (r Recording) rule(dir string) string {
+// rule is the project whose rule keeps this session from being recorded when
+// its hook runs in dirs, or "". A rule that turned the recording off holds
+// while it is on the user's list, also when the session moves to another
+// project: it still holds what it read in the first one.
+func (r Recording) rule(dirs []string) string {
 	switch {
-	case r.Chosen || (r.OffSinceMs != 0 && r.Rule == ""):
-		return "" // the user's own word
-	case r.Rule != "" && !scope.RecordRuleOn(r.Rule):
+	case r.OffSinceMs != 0 && r.Rule == "":
+		return "" // the user's own "off"
+	case r.Rule != "" && scope.StillNotRecorded(r.Rule):
 		return r.Rule
 	}
 
-	return scope.RecordRule(dir)
+	if len(dirs) == 0 {
+		dirs = []string{""}
+	}
+
+	for _, dir := range dirs {
+		if n := scope.RecordRule(dir); n.Project != "" && !r.allows(n) {
+			return n.Project
+		}
+	}
+
+	return ""
 }
 
-// followProjectRecording puts the project's rule for dir into the session's
+// allows says that the user overruled n in this session.
+func (r Recording) allows(n scope.NotRecorded) bool {
+	return r.Allowed != "" && n.Project == r.Allowed && n.SinceMs <= r.AllowedMs
+}
+
+// hookDirs is every folder that a hook names.
+func hookDirs(in Input) []string {
+	dirs := slices.Clone(in.WorkspaceRoots)
+	if in.CWD != "" {
+		dirs = append(dirs, in.CWD)
+	}
+
+	return dirs
+}
+
+// followProjectRecording puts the project's rule for dirs into the session's
 // switch. An error means that nobody knows if the session may be recorded.
-func followProjectRecording(env Env, dir string, now time.Time) error {
+func followProjectRecording(env Env, dirs []string, now time.Time) error {
 	path := recordingPath(env)
 	r, err := loadRecording(path)
-	if err != nil || r.rule(dir) == r.Rule {
+	if err != nil || r.rule(dirs) == r.Rule {
 		return err
 	}
 
@@ -165,13 +203,13 @@ func followProjectRecording(env Env, dir string, now time.Time) error {
 		return err
 	}
 
-	return r.putRule(env, dir, now)
+	return r.putRule(env, dirs, now)
 }
 
-// putRule writes the project's rule for dir into the switch r, which was read
+// putRule writes the project's rule for dirs into the switch r, which was read
 // under the lock (lockRecordMove).
-func (r Recording) putRule(env Env, dir string, now time.Time) error {
-	rule, ms := r.rule(dir), now.UnixMilli()
+func (r Recording) putRule(env Env, dirs []string, now time.Time) error {
+	rule, ms := r.rule(dirs), now.UnixMilli()
 	if rule == r.Rule {
 		return nil // a hook beside this one did it
 	}
@@ -194,7 +232,7 @@ func RecordingIn(env Env, dir string) (Recording, error) {
 		return r, err
 	}
 
-	if rule := r.rule(dir); rule != r.Rule {
+	if rule := r.rule([]string{dir}); rule != r.Rule {
 		r.turn(rule == "", time.Now().UnixMilli())
 		r.Rule = rule
 	}
@@ -202,37 +240,60 @@ func RecordingIn(env Env, dir string) (Recording, error) {
 	return r, nil
 }
 
+// SetProjectRecording puts dir's project on the user's list of projects that
+// are not recorded, or takes it off. An agent session that asks follows at
+// once, also when it overruled the list before; every other one does at its
+// next hook.
+func SetProjectRecording(env Env, dir string, on bool, now time.Time) (projects []string, changed bool, err error) {
+	unlock, err := lockRecordMove()
+	if err != nil {
+		return nil, false, err
+	}
+
+	defer unlock()
+	projects, changed, err = scope.SetProjectRecord(dir, on, now)
+	if err != nil || agentSession(env) == "" {
+		return projects, changed, err
+	}
+
+	r, err := loadRecording(recordingPath(env))
+	if err != nil {
+		return projects, changed, err
+	}
+
+	if !on {
+		r.Allowed, r.AllowedMs = "", 0
+	}
+
+	return projects, changed, r.putRule(env, []string{dir}, now)
+}
+
 // WhyOff says in a few words what turned the recording off.
 func (r Recording) WhyOff() string {
 	if r.Rule != "" {
-		return "the project's rule " + r.Rule
+		if r.Rule == scope.RecordList() {
+			return "parley cannot read " + r.Rule
+		}
+
+		return "`parley record off --project` in " + r.Rule
 	}
 
 	return "`parley record off` in this session"
-}
-
-// FollowProjectRecording is the project's rule for the session at once, not at
-// its next hook.
-func FollowProjectRecording(env Env, dir string) error {
-	if err := requireSession(env); err != nil {
-		return err
-	}
-
-	return followProjectRecording(env, dir, time.Now())
 }
 
 // recordingWatch answers offAt for a long-lived process (the daemon),
 // reading the switch again only when its file changes.
 type recordingWatch struct {
 	path  string
+	dir   string // where the session started
 	mu    sync.Mutex
 	mtime time.Time
 	size  int64
 	rec   Recording
 }
 
-func watchRecording(env Env) *recordingWatch {
-	return &recordingWatch{path: recordingPath(env)}
+func watchRecording(env Env, dir string) *recordingWatch {
+	return &recordingWatch{path: recordingPath(env), dir: dir}
 }
 
 // load reads the switch when its file changed. Call with w.mu held.
@@ -272,5 +333,17 @@ func (w *recordingWatch) skip(e event.Event) bool {
 		ts = time.Now().UnixMilli()
 	}
 
-	return w.rec.offAt(ts)
+	return w.rec.offAt(ts) || w.ruledAt(ts)
+}
+
+// ruledAt says the project where the session started was on the user's list at
+// ts. The switch says so only from the session's next hook on, and what the
+// agent writes before that hook must stay out too.
+func (w *recordingWatch) ruledAt(ts int64) bool {
+	if w.dir == "" {
+		return false
+	}
+
+	n := scope.RecordRule(w.dir)
+	return n.Project != "" && ts >= n.SinceMs && !w.rec.allows(n)
 }

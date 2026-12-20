@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/quantumwake/parley/pkg/plugin"
@@ -50,10 +50,10 @@ func printRecording(w io.Writer, env plugin.Env, dir string) error {
 		return err
 	}
 
-	rule := scope.RecordRule(dir)
+	rule := scope.RecordRule(dir).Project
 	switch {
 	case r.Recording() && rule != "":
-		fmt.Fprintf(w, "recording on: `parley record on` in this session. The project's rule %s says off\n", rule)
+		fmt.Fprintf(w, "recording on: `parley record on` in this session. It is off for the other sessions in %s\n", rule)
 	case r.Recording():
 		fmt.Fprintln(w, "recording on")
 	case r.OffSinceMs <= 1:
@@ -66,12 +66,14 @@ func printRecording(w io.Writer, env plugin.Env, dir string) error {
 }
 
 func printProjectRecord(w io.Writer, dir string) {
-	if rule := scope.RecordRule(dir); rule != "" {
-		fmt.Fprintf(w, "recording off for this project: %s\n", rule)
-		return
+	switch rule := scope.RecordRule(dir).Project; rule {
+	case "":
+		fmt.Fprintln(w, "recording on for this project")
+	case scope.RecordList():
+		fmt.Fprintf(w, "recording off in every project: parley cannot read %s\n", rule)
+	default:
+		fmt.Fprintf(w, "recording off for every session in %s\n", rule)
 	}
-
-	fmt.Fprintln(w, "recording on for this project: no rule says off")
 }
 
 func recordSession(w io.Writer, env plugin.Env, dir string, on bool) error {
@@ -96,30 +98,24 @@ func recordSession(w io.Writer, env plugin.Env, dir string, on bool) error {
 	return nil
 }
 
-// recordProject sets the project's rule, and puts it into this session at
-// once. Another open session follows at its next hook.
+// recordProject puts the project on the user's list of projects that are not
+// recorded, or takes it off.
 func recordProject(w io.Writer, env plugin.Env, dir string, on bool) error {
-	path, changed, err := scope.SetProjectRecord(dir, on)
+	projects, changed, err := plugin.SetProjectRecording(env, dir, on, time.Now())
 	if err != nil {
 		return err
 	}
 
-	if env.Session != "" {
-		if err := plugin.FollowProjectRecording(env, dir); err != nil {
-			return err
-		}
-	}
-
-	root, still := filepath.Dir(path), scope.RecordRule(dir)
+	where := strings.Join(projects, " and ")
 	switch {
-	case on && still != "":
-		return fmt.Errorf("%s still says off. Remove it, or change it", still)
-	case !changed:
-		fmt.Fprintf(w, "no change: recording was already %s for %s\n", map[bool]string{true: scope.On, false: scope.Off}[on], root)
+	case on && !changed:
+		fmt.Fprintln(w, "no change: recording was already on for this project")
 	case on:
-		fmt.Fprintf(w, "recording on for the sessions in %s. What happened while it was off stays unrecorded.\n", root)
+		fmt.Fprintf(w, "recording on for the sessions in %s. What happened while it was off stays unrecorded.\n", where)
+	case !changed:
+		fmt.Fprintf(w, "no change: recording was already off for %s\n", where)
 	default:
-		fmt.Fprintf(w, "recording off for every session in %s (%s). Channels, posts and the listener work as always. An open session follows at its next prompt or tool call. What was recorded before stays. One session can still say `parley record on`.\n", root, path)
+		fmt.Fprintf(w, "recording off for every session in %s. Channels, posts and the listener work as always. An open session follows at its next prompt or tool call. What was recorded before stays. One session can still say `parley record on`.\n", where)
 	}
 
 	return nil

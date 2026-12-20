@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/quantumwake/parley/pkg/scope"
+	"github.com/quantumwake/parley/pkg/plugin"
 )
 
 func TestRecordForAProject(t *testing.T) {
@@ -21,13 +21,13 @@ func TestRecordForAProject(t *testing.T) {
 	t.Chdir(repo)
 	for _, step := range []struct{ args, want string }{
 		{"status", "recording on"},
-		{"status --project", "no rule says off"},
+		{"status --project", "recording on for this project"},
 		{"off --project", "recording off for every session in"},
 		{"off --project", "no change: recording was already off"},
-		{"status", "recording off from the start of this session: the project's rule"},
-		{"status --project", scope.RecordFile},
+		{"status", "recording off from the start of this session: `parley record off --project` in"},
+		{"status --project", "recording off for every session in"},
 		{"on", "recording on for this session"},
-		{"status", "in this session. The project's rule"},
+		{"status", "in this session. It is off for the other"},
 		{"off", "recording off for this session"},
 		{"on --project", "recording on for the sessions in"},
 		{"on --project", "no change: recording was already on"},
@@ -43,6 +43,33 @@ func TestRecordForAProject(t *testing.T) {
 	for _, args := range [][]string{nil, {"--project"}, {"pause"}, {"on", "off"}} {
 		if err := cmdRecord(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("parley record %v is taken", args)
+		}
+	}
+}
+
+// In a plain terminal there is no agent session to change, and the command
+// works all the same.
+func TestRecordForAProjectFromATerminal(t *testing.T) {
+	isolatedProfiles(t)
+	for _, v := range []string{"PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
+		t.Setenv(v, "")
+	}
+
+	t.Chdir(t.TempDir())
+	if env := plugin.EnvFromProcess(); env.Session != "" && !plugin.IsViewer(env) {
+		t.Fatalf("the test runs as session %q", env.Session)
+	}
+
+	for _, step := range []struct{ args, want string }{
+		{"off --project", "recording off for every session in"},
+		{"off --project", "no change"},
+		{"status --project", "recording off for every session in"},
+		{"on --project", "recording on for the sessions in"},
+		{"on --project", "no change"},
+	} {
+		var out bytes.Buffer
+		if err := cmdRecord(strings.Fields(step.args), &out); err != nil || !strings.Contains(out.String(), step.want) {
+			t.Errorf("parley record %s: %v\n%s", step.args, err, out.String())
 		}
 	}
 }
