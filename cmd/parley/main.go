@@ -68,14 +68,22 @@ func main() {
 		os.Exit(2)
 	}
 
-	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
+	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) || listWord(os.Args[1]) {
 		// Help that was asked for by name is the answer, so it goes to stdout.
 		asked, out := os.Args[min(2, len(os.Args)):], os.Stderr
+		if len(os.Args) > 1 && listWord(os.Args[1]) {
+			asked = os.Args[1:]
+		}
+
 		if len(asked) > 0 {
 			out = os.Stdout
 		}
 
-		cmdHelp(asked, out)
+		if err := cmdHelp(asked, out); err != nil {
+			termui.Error(os.Stderr, err)
+			os.Exit(2)
+		}
+
 		os.Exit(0)
 	}
 
@@ -199,7 +207,7 @@ func main() {
 		err = cmdUpgradeCheck(ctx)
 	default:
 		unknownCommand(os.Stderr, os.Args[1])
-		cmdHelp(nil, os.Stderr)
+		_ = cmdHelp(nil, os.Stderr)
 		os.Exit(2)
 	}
 
@@ -236,6 +244,8 @@ what it owns and shares, and private agent records.
 
 HELP
   parley help <command>         one command, for example: parley help profile create
+  parley help                   the commands that most people need   --advanced  every command, in groups
+                                  --default --advanced  make that your list; --default --basic  go back
   parley help --all             this text
 
 PROFILES (one installation each: directory, identities, data, network)
