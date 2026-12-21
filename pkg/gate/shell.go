@@ -50,6 +50,7 @@ type Word struct {
 	Splits  bool   // the shell can make several words of it: an expansion with no quotes, "$@", "$a[@]" in zsh, a brace
 	Quoted  bool   // a part of it was quoted or is an expansion, so it is no keyword
 	Lead    string // of a dynamic word: the text before its first expansion, which the shell does not change
+	Tail    string // of a dynamic word: the text after its last expansion
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -58,6 +59,7 @@ type rawSeg struct {
 	Words   []Word
 	Stdin   []string // here-document bodies and here-strings given to it
 	Piped   bool     // it reads the output of the command before it (a |)
+	Writes  bool     // its output goes to a file
 	ProcSub bool     // it has an argument <( ), >( ) or =( ): a file the gate cannot read
 	opening opening
 }
@@ -93,6 +95,7 @@ type wordState struct {
 	splits  bool
 	quoted  bool
 	lead    string
+	tailAt  int  // where the text after the last expansion starts
 	glob    bool // an unquoted * ? [ ] { } or a leading = (zsh): the shell can expand it
 }
 
@@ -101,7 +104,12 @@ type wordState struct {
 func (w *wordState) word() Word {
 	text := w.b.String()
 	glob := w.glob && text != "[" && text != "[[" && text != "]" && text != "]]" && text != "{" && text != "}"
-	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic, Lead: w.lead}
+	out := Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic, Lead: w.lead}
+	if w.dynamic {
+		out.Tail = text[w.tailAt:]
+	}
+
+	return out
 }
 
 // expand notes an expansion at this place of the word.
@@ -110,7 +118,7 @@ func (w *wordState) expand(splits bool) {
 		w.lead = w.b.String()
 	}
 
-	w.started, w.dynamic = true, true
+	w.started, w.dynamic, w.tailAt = true, true, w.b.Len()
 	w.splits = w.splits || splits
 	w.dynName = w.dynName || !strings.Contains(w.b.String(), "=")
 }
@@ -433,11 +441,23 @@ func (lx *lexer) redirect(w *wordState, seg *rawSeg, target *bool) error {
 		return lx.hereDoc(seg)
 	}
 
+	start := lx.i
 	lx.i++
 	lx.redirOp()
+	seg.Writes = seg.Writes || writesFile(lx.src[start:lx.i], lx.src[lx.i:])
 	*target = true
 	return nil
 }
+
+// writesFile says whether a redirection sends output to a file. after is the
+// text behind the operator: 2>&1 and >/dev/null write none.
+func writesFile(op, after string) bool {
+	after = strings.TrimLeft(after, " \t")
+	toStream := strings.HasSuffix(op, "&") && after != "" && strings.IndexByte("0123456789-", after[0]) >= 0
+	return strings.Contains(op, ">") && !toStream && !devNull.MatchString(after)
+}
+
+var devNull = regexp.MustCompile(`^/dev/null([\s;&|)]|$)`)
 
 // hereString reads the word after <<< as text given to the command.
 func (lx *lexer) hereString(seg *rawSeg) error {

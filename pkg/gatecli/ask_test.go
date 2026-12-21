@@ -55,6 +55,8 @@ func TestHookAsksOnlyWhereAPersonAnswers(t *testing.T) {
 		{"Claude Code, a new mode", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "other"}), false},
 		{"Claude Code, no mode", "claude", hookOf(askLine, false, m{"prompt_id": "p"}), false},
 		{"an old Claude Code", "claude", hookOf(askLine, false, m{"permission_mode": "default"}), false},
+		{"another event of Claude Code", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "default", "hook_event_name": "PermissionRequest"}), false},
+		{"Grok with no session", "grok", hookOf(askLine, true, m{"permissionMode": "default", "sessionId": ""}), false},
 		{"Codex", "codex", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with the Claude plugin", "claude", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with only its turn", "claude", hookOf(askLine, false, m{"prompt_id": "p", "turn_id": "t", "permission_mode": "default"}), false},

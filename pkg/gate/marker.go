@@ -107,7 +107,11 @@ func (f *FakeApprovals) Evidence(_ context.Context, channel, qid string, needs K
 // FakeRepos is Repos from fixed values, for tests.
 type FakeRepos struct {
 	Remotes map[string]string // remote name or URL to owner/name
+	Heads   map[string]string // directory to branch
 }
+
+// Branch answers from Heads.
+func (r FakeRepos) Branch(dir string) string { return r.Heads[dir] }
 
 // RemoteRepo answers from Remotes; "" is origin.
 func (r FakeRepos) RemoteRepo(_ string, remote string) (string, bool) {
@@ -143,7 +147,9 @@ type FakeGitHub struct {
 	Pulls   map[string]Pull // "owner/name#1"
 	Commits map[string]bool // "owner/name@<id>"
 	Main    map[string]string
-	Heads   map[string]string // "owner/name:branch"
+	Refs    map[string]string // "owner/name:heads/x" and "owner/name:tags/v1"
+	Issues  map[string]Issue  // "owner/name#1"
+	Runs    map[int]Run
 	Err     error
 }
 
@@ -157,9 +163,19 @@ func (f FakeGitHub) HasCommit(_ context.Context, repo, sha string) (bool, error)
 	return f.Commits[repo+"@"+sha], f.Err
 }
 
-// BranchHead answers from Heads.
-func (f FakeGitHub) BranchHead(_ context.Context, repo, branch string) (string, error) {
-	return f.Heads[repo+":"+branch], f.Err
+// Ref answers from Refs.
+func (f FakeGitHub) Ref(_ context.Context, repo, ref string) (string, error) {
+	return f.Refs[repo+":"+ref], f.Err
+}
+
+// Issue answers from Issues.
+func (f FakeGitHub) Issue(_ context.Context, repo string, n int) (Issue, error) {
+	return f.Issues[fmt.Sprintf("%s#%d", repo, n)], f.Err
+}
+
+// Run answers from Runs.
+func (f FakeGitHub) Run(_ context.Context, _ string, n int) (Run, error) {
+	return f.Runs[n], f.Err
 }
 
 // DefaultBranch answers from Main.

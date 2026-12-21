@@ -458,13 +458,14 @@ as the command names it:
 |---|---|
 | `git push origin --delete <branch>` or `git push origin :<branch>` | the branch name, without `refs/heads/` |
 | `gh pr close <n> -R owner/name` | `PR <n>` |
+| `gh issue close <n> -R owner/name` | `issue <n>` |
 | `gh release delete <tag> -R owner/name` | the tag |
 | `gh api -X DELETE repos/...` | the API path from `repos/`, with no leading `/` |
 
 The target is a name, not an object: one approval for the tag `v1.2.3`
-passes only `gh release delete v1.2.3` in that repo. Three deletes are refused
-also with an approval, because nobody can undo them: a repo, its main branch, and
-the tag of a release. A
+passes only `gh release delete v1.2.3` in that repo. Some deletes are refused
+also with an approval: a repo, its main branch, a tag, and the protection of a
+branch. A
 delete outside GitHub, for example of a statefs namespace, is not a gated
 command. Ask first, and act only when `parley approve check` says
 `approved: `.

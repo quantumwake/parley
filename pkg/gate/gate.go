@@ -50,6 +50,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -166,8 +167,12 @@ func Check(ctx context.Context, req Request, d Deps) Result {
 	}
 
 	for _, g := range found {
-		if g.op.Kind == Force {
-			return refuse("a force push needs the yes of your user at the terminal, and this CLI does not ask, or the command names an approval of Slack. Push a new commit, or ask your user to run it")
+		if g.op.Kind == Force || g.op.Kind == Rerun {
+			return refuse(g.op.What + " needs the yes of your user at the terminal, and this CLI does not ask, or the command names an approval of Slack. Ask your user to run it")
+		}
+
+		if why := isTag(ctx, g.op, d.GitHub); why != "" {
+			return refuse(g.op.What + ": " + why)
 		}
 	}
 
@@ -213,19 +218,96 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 		return nil, nil, err.Error() + "; write it plainly"
 	}
 
+	moved := false
 	for _, c := range cmds {
 		op := Classify(c, d.Repos)
+		if op.pushesHead {
+			op.Deny = headWhy(op.dir, moved, d.Repos)
+		}
+
+		moved = moved || movesHead(c)
 		switch {
 		case op.Deny != "":
 			return nil, nil, op.What + ": " + op.Deny
+		case op.Kind != "" && c.Repeats:
+			return nil, nil, op.What + ": watch runs the step again and again; run it alone"
 		case op.Kind != "":
 			found = append(found, gated{op: op, approval: c.Env[EnvApproval], channel: c.Env[EnvChannel]})
+		case len(found) > 0 && onlyShows(c):
 		default:
 			others = append(others, c.Program())
 		}
 	}
 
 	return found, others, ""
+}
+
+// onlyShows says whether a command behind a step can only show its result:
+// | tail -5, && echo done, || true.
+func onlyShows(c Simple) bool {
+	if c.Writes || c.Args[0].Dynamic || c.Args[0].Text != c.Program() {
+		return false
+	}
+
+	args := c.Args[1:]
+	for _, a := range args {
+		if a.Dynamic {
+			return false
+		}
+	}
+
+	switch c.Program() {
+	case "true", "cat":
+		return len(args) == 0
+	case "echo":
+		return true
+	case "head", "tail":
+		for _, a := range args {
+			if !showCount.MatchString(a.Text) {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return false
+}
+
+// showCount is a word of head or tail that names no file.
+var showCount = regexp.MustCompile(`^(-[nc]?[+-]?[0-9]*|[+-]?[0-9]+)$`)
+
+// staysOnBranch are the git commands that never change the branch that is
+// checked out.
+var staysOnBranch = words("add commit status diff log show fetch pull merge reset restore rev-parse push remote ls-files config")
+
+// movesHead says whether a command can change the branch that is checked out.
+func movesHead(c Simple) bool {
+	prog, args := c.Program(), c.Args[1:]
+	if prog == "gh" {
+		return len(args) > 1 && args[0].Text == "pr" && args[1].Text == "checkout"
+	}
+
+	for prog == "git" && len(args) > 0 && strings.HasPrefix(args[0].Text, "-") {
+		if (args[0].Text == "-C" || args[0].Text == "-c") && len(args) > 1 {
+			args = args[1:]
+		}
+
+		args = args[1:]
+	}
+
+	return prog == "git" && len(args) > 0 && !staysOnBranch[args[0].Text]
+}
+
+// headWhy says why HEAD may not be pushed from dir; "" when it may. moved says
+// that the line can change the branch before the push.
+func headWhy(dir string, moved bool, repos Repos) string {
+	branch := repos.Branch(dir)
+	if moved || branch == "" {
+		return "the gate cannot tell which branch HEAD is at that time. Write it out: git push -u <remote> HEAD:refs/heads/<branch>"
+	}
+
+	return plainBranch(branch)
 }
 
 // namesApproval says whether a command of the line names an approval of Slack.

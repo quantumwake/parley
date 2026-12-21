@@ -108,11 +108,14 @@ so there is no approval that an agent can write or use again.
 - **The text comes from the command and from GitHub**, and never from the agent:
   no title, no body, and no name with a space in it.
 - **GitHub must agree first.** For a merge the PR is open and its head is the
-  commit in the command. For a release the repo has the commit. For a delete the
-  branch is not the main one. If not, or if GitHub does not answer, the gate
+  commit in the command. For a release the repo has the commit, and the tag is
+  new or at that commit. For a delete of a branch the branch exists and is not the
+  main one. For a rerun the question shows the workflow, the branch and the commit. If not, or if GitHub does not answer, the gate
   refuses and does not ask.
-- **One step, alone on its line.** A yes counts for the whole line, so the line
-  holds nothing else but a `cd`: no second step, no loop, no `$(…)`.
+- **One step on its line.** A yes counts for the whole line, so the line holds
+  nothing else but a `cd` before the step, and behind it `tail`, `head`, `cat`,
+  `echo` or `true`, with no file: `… 2>&1 | tail -5`. No second step, no loop, no
+  `watch`, no `$(…)`.
 - **`PARLEY_APPROVAL` in front** means the way through Slack, as before.
 
 | CLI | Asks | Where from |
@@ -122,7 +125,16 @@ so there is no approval that an agent can write or use again.
 | Cursor | no | it asks only from `beforeShellExecution`, which parley does not use yet |
 | Codex | no | `ask` is not supported there: the command runs |
 
-In Claude Code an installed mod can answer in place of the person.
+Limits:
+
+- The owner's own settings can answer in place of the person in Claude Code: an
+  installed mod, a `PermissionRequest` hook, `--permission-prompt-tool`, or a
+  program that runs Claude Code through the SDK. A saved "always allow" rule does
+  not: with such a rule and nobody there, the command did not run (2.1.353).
+- A delete or a close names no commit: a branch can get a new commit after the
+  question.
+- A CLI of the future that sends the input of Claude Code and ignores `ask` would run
+  the command. Test each new CLI before a release.
 
 ### A force push
 
@@ -137,11 +149,19 @@ git push --force-with-lease=<branch>:<old commit> origin <new commit>:refs/heads
 say what they remove, so the gate refuses them. There is no approval in Slack for a
 force push: a CLI that does not ask refuses it.
 
+### A run that starts again
+
+`gh run rerun <n> -R O/N` asks, with or without `--failed`: a run can release or
+deploy. There is no approval in Slack for it.
+
 ### Never, also with a yes
 
-- a delete of a repo, of its main branch, or of the tag of a release;
-- a push to `main` or `master`, and a force push to the main branch, to a
-  `release*` or `v*` branch, or to a tag;
+- a delete of a repo, of its main branch, or of a tag; `git push --delete <name>`
+  is refused when GitHub has no branch of that name;
+- a delete of the protection of a branch or a tag, or of a ruleset;
+- a push to `main` or `master`, or to a branch that can start a release: `release`,
+  `release/…`, `release-1…` or `v1…`; a force push to one of them, to the main
+  branch of the repo or to a tag;
 - `kubectl` and `helm`, but for `parley kind`.
 
 ## What may run: an allow-list
@@ -151,26 +171,31 @@ subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
 `find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
 others. A command of `gh` or `git` runs with no approval only when it is on
 the safe list. `kubectl`, `helm` and `hub` never run. `curl`, `wget`,
-`http`, `https` and `xh` never run when a word names `github.com` or the gate
-cannot read the host: use `gh`.
+`http`, `https` and `xh` never run when a word names `github.com`: use `gh`. The
+table has the exceptions.
+
+A program in a directory that is a variable is read by its name:
+`"$HOME/bin/tool"` runs, and `"$HOME/bin/gh"` does not. `watch` gives its words to
+a shell, so the gate reads them as a script.
 
 A `gh` command that only reads may hold variables, `gh pr view "$N" -R "$R"`:
 whatever they are, it changes nothing.
 
 | Tool | Safe with no approval |
 |---|---|
-| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; `ls-remote`, `merge-tree`, `archive`; `-c` for a name, an email, `http.postBuffer` and a few more that start nothing; and one push form, also with `-q`: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
-| gh | reads, also with variables: pr view, list, diff, checks, status; issue view, list, status; run view, list, watch; release view, list; repo view, list; workflow view, list; secret list (names only). Written out: pr create, comment, checkout; issue create, comment; release and run download; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; auth status; `api` GET of `rate_limit` or a path under `repos/<owner>/<repo>/`, where a variable may stand after `repos/`, in double quotes |
+| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec that writes a tag, main or master; `tag` to list or delete locally; `config` to read; `remote` to list, update and prune; `submodule status`, `notes list`, `symbolic-ref <name>` and other reads; `ls-remote`, `merge-tree`, `archive`; `-c` for a name, an email, `http.postBuffer` and a few more that start nothing; and one push form, also with `-q`: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master or a release branch (above). `git push [-u] <remote> HEAD` too, when such a branch is checked out and no command of the line can change it. In both forms git does not use the remote's configured push refspecs (a test with a real git proves it). In front: `NO_COLOR`, `LC_*`, `TZ`, `GIT_TERMINAL_PROMPT` and the like, and an editor or a pager that is `true`, `:`, `cat` or `less`. |
+| gh | reads, also with variables: pr view, list, diff, checks, status; issue view, list, status; run view, list, watch; release view, list; repo view, list; workflow view, list; search; label, cache, variable, ruleset, gist, org and alias list; config get; secret list (names only); `status`; `help` and `--help`. Written out: pr ready, reopen; `pr review --comment`; pr create, comment, checkout; issue create, comment; release and run download; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; auth status; `api` GET of each path but `graphql`, where a variable may stand after the first part, in double quotes |
 | kubectl, helm | nothing; `parley kind <cluster> kubectl …` runs on a local kind cluster |
 | hub | nothing |
-| curl | a call whose host is written out and is not `github.com`; a variable may stand in the path, in the port of this machine, and in the value of `-o`, `-H`, `-d` and the like |
-| wget, http, https, xh | a call with literal words only, none of which names `github.com` |
+| curl | a call that is not to `github.com`. When the line can carry a credential (`-H`, `-u`, `-b`, `-K`, `-n`, `--cert` and the like), the host is written out; a variable may then stand in the path, in the port of this machine, and in a value. With no credential: also a download from `github.com/O/N/releases/download/` or `/archive/` |
+| wget | a call with literal words only, none of which names `github.com`; the same downloads as curl |
+| http, https, xh | a call with literal words only, none of which names `github.com` |
 
 | Kind | Commands a person can approve |
 |---|---|
 | merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
 | release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
-| delete | `gh pr close` without `--delete-branch`; `gh release delete` without `--cleanup-tag`; `gh api -X DELETE repos/O/N/…`; `git push <remote> --delete <branch>` or `:<branch>` |
+| delete | `gh pr close` without `--delete-branch`; `gh issue close`; `gh release delete` without `--cleanup-tag`; `gh api -X DELETE repos/O/N/…`; `git push <remote> --delete <branch>` or `:<branch>` |
 
 Notes on the approvable commands:
 
@@ -193,6 +218,7 @@ command names it:
 |---|---|---|
 | `git push <remote> --delete <branch>` or `<remote> :<branch>` | the name, without `refs/heads/` | `repo=acme/app,target=old-feature` |
 | `gh pr close <n> -R O/N` | `PR <n>` | `repo=acme/app,target=PR 42` |
+| `gh issue close <n> -R O/N` | `issue <n>` | `repo=acme/app,target=issue 5` |
 | `gh release delete <tag> -R O/N` | the tag | `repo=acme/app,target=v1.2.3` |
 | `gh api -X DELETE <path>` | the path from `repos/`: no leading `/`, no `?query`, no trailing `/` | `repo=acme/app,target=repos/acme/app/git/refs/heads/old-feature` |
 

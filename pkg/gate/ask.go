@@ -10,6 +10,7 @@ package gate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -21,8 +22,13 @@ type GitHub interface {
 	Pull(ctx context.Context, repo string, n int) (Pull, error)
 	// HasCommit says whether the repository has this commit.
 	HasCommit(ctx context.Context, repo, sha string) (bool, error)
-	// BranchHead is the newest commit of a branch.
-	BranchHead(ctx context.Context, repo, branch string) (string, error)
+	// Ref is the commit of a branch ("heads/x") or a tag ("tags/v1"); "" when
+	// there is none.
+	Ref(ctx context.Context, repo, ref string) (string, error)
+	// Issue is the state of an issue now.
+	Issue(ctx context.Context, repo string, n int) (Issue, error)
+	// Run is a run of a workflow.
+	Run(ctx context.Context, repo string, n int) (Run, error)
 	// DefaultBranch is the name of the main branch of the repository.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 }
@@ -32,6 +38,19 @@ type Pull struct {
 	State string // open or closed
 	Head  string // its newest commit
 	Base  string // the branch it goes into
+}
+
+// Issue is an issue on GitHub. A pull request is one too.
+type Issue struct {
+	State  string
+	IsPull bool
+}
+
+// Run is a run of a workflow on GitHub.
+type Run struct {
+	Workflow string // the name of its file
+	Branch   string
+	Head     string
 }
 
 var (
@@ -66,11 +85,12 @@ func askPerson(ctx context.Context, req Request, d Deps, found []gated, others [
 }
 
 func question(ctx context.Context, op Op, gh GitHub) (string, error) {
-	if op.What == "gh pr close" {
-		return closeQuestion(ctx, op, gh)
+	target := op.Target
+	if op.PR > 0 {
+		target = "" // "PR 42", made by the gate from the number
 	}
 
-	for _, name := range []string{op.Tag, op.Target, op.Repo, op.Run} {
+	for _, name := range []string{op.Tag, target, op.Repo, op.Run} {
 		if name != "" && !plainName.MatchString(name) {
 			return "", fmt.Errorf("the name %q is not a plain name, so your user is not asked", name)
 		}
@@ -87,6 +107,15 @@ func question(ctx context.Context, op Op, gh GitHub) (string, error) {
 		return releaseQuestion(ctx, op, gh)
 	case Force:
 		return forceQuestion(ctx, op, gh)
+	case Rerun:
+		return rerunQuestion(ctx, op, gh)
+	}
+
+	switch op.What {
+	case "gh pr close":
+		return closeQuestion(ctx, op, gh)
+	case "gh issue close":
+		return issueQuestion(ctx, op, gh)
 	}
 
 	return deleteQuestion(ctx, op, gh)
@@ -121,6 +150,32 @@ func closeQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 	return fmt.Sprintf("Close PR %d of %s, with no merge?", op.PR, op.Repo), nil
 }
 
+func issueQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
+	issue, err := gh.Issue(ctx, op.Repo, op.PR)
+	if err != nil {
+		return "", err
+	}
+
+	if issue.State != "open" || issue.IsPull {
+		return "", fmt.Errorf("%s has no open issue %d", op.Repo, op.PR)
+	}
+
+	return fmt.Sprintf("Close issue %d of %s?", op.PR, op.Repo), nil
+}
+
+func rerunQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
+	run, err := gh.Run(ctx, op.Repo, op.PR)
+	if err != nil {
+		return "", err
+	}
+
+	if !plainName.MatchString(run.Workflow) || !plainName.MatchString(run.Branch) || !headRe.MatchString(run.Head) {
+		return "", fmt.Errorf("the gate cannot tell what run %d of %s does", op.PR, op.Repo)
+	}
+
+	return fmt.Sprintf("Run the workflow %s of %s again (run %d, branch or tag %s, commit %s)?", run.Workflow, op.Repo, op.PR, run.Branch, run.Head), nil
+}
+
 func releaseQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 	ok, err := gh.HasCommit(ctx, op.Repo, op.Head)
 	if err != nil {
@@ -129,6 +184,18 @@ func releaseQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 
 	if !ok {
 		return "", fmt.Errorf("%s has no commit %s on GitHub", op.Repo, op.Head)
+	}
+
+	if op.What != "git tag" {
+		at, err := gh.Ref(ctx, op.Repo, "tags/"+op.Tag)
+		if err != nil {
+			return "", err
+		}
+
+		// GitHub keeps a tag that exists, whatever commit the command names.
+		if at != "" && !strings.EqualFold(at, op.Head) {
+			return "", fmt.Errorf("the tag %s of %s exists, at commit %s, and the command names %s", op.Tag, op.Repo, at, op.Head)
+		}
 	}
 
 	step := "Release"
@@ -152,7 +219,7 @@ func forceQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 		return "", fmt.Errorf("%s is the main branch of %s: it is never forced", main, op.Repo)
 	}
 
-	now, err := gh.BranchHead(ctx, op.Repo, op.Target)
+	now, err := gh.Ref(ctx, op.Repo, "heads/"+op.Target)
 	if err != nil {
 		return "", err
 	}
@@ -179,5 +246,27 @@ func deleteQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 		return "", fmt.Errorf("%s is the main branch of %s: it is never deleted here", main, op.Repo)
 	}
 
+	if why := isTag(ctx, op, gh); why != "" {
+		return "", errors.New(why)
+	}
+
 	return fmt.Sprintf("Delete %s in %s (%s)%s?", op.Target, op.Repo, op.What, op.Notes), nil
+}
+
+// isTag says why a push that deletes a name is refused: git deletes the tag of
+// that name when no branch has it. A tag can be a release, whatever its name.
+func isTag(ctx context.Context, op Op, gh GitHub) string {
+	if op.What != pushDeleteWhat || gh == nil {
+		return ""
+	}
+
+	at, err := gh.Ref(ctx, op.Repo, "heads/"+op.Target)
+	switch {
+	case err != nil:
+		return oneLine(err.Error())
+	case at == "":
+		return op.Repo + " has no branch " + op.Target + ". An agent never deletes a tag"
+	}
+
+	return ""
 }

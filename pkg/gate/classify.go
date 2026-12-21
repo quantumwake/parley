@@ -8,30 +8,15 @@ package gate
 // https and xh never run with a word that names github.com or is not
 // literal.
 //
-// Safe (read or local):
-//
-//	git     status log diff show branch add commit stash fetch pull rev-parse
-//	        worktree checkout switch merge rebase restore reset … (gitSafe);
-//	        tag to list; config to read; remote to list; push of one named
-//	        branch that is not main, master, release* or v*
-//	gh      pr view|list|create|diff|checks|comment|edit|status|checkout;
-//	        issue view|list|create|comment|status; run view|list|watch;
-//	        release view|list; repo view; workflow view|list; auth status;
-//	        api GET under repos/<owner>/<repo>/
-//
-// Approvable:
-//
-//	merge    gh pr merge; gh api -X PUT repos/O/N/pulls/N/merge -f sha=…
-//	release  gh release create|edit --target <commit>; gh api POST|PATCH
-//	         repos/O/N/releases; git tag <tag> <commit>; git push <remote>
-//	         <commit>:refs/tags/<tag>; gh workflow run -f tag= -f sha=
-//	delete   gh repo delete; gh release delete; gh api -X DELETE; git push
-//	         <remote> --delete <branch> or :<branch>
+// The lists are ghReads, ghSafe, gitSafe and gitSafeSubs, and what a person can
+// approve is a merge, a release, a delete, a close, a force push and a run that
+// starts again (docs/design/12_approval-gate.md has the forms).
 //
 // Never: kubectl and helm; a command name that is not a literal word; a
 // gated tool inside another command (find -exec, xargs, npx, trap, a quoted
 // script of another program); gh with GH_HOST, GH_REPO, a token in the env,
-// --hostname or a host other than github.com.
+// --hostname or a host other than github.com; a delete of a repo, of its main
+// branch, of a tag, or of the protection of a branch.
 
 import (
 	"path"
@@ -56,12 +41,17 @@ type Op struct {
 	Notes  string // what a question adds: a flag that changes what the step does
 	Old    string // force: the commit that the branch leaves
 	reads  bool   // it only reads, whatever its words are
+
+	pushesHead bool   // a push of the branch that is checked out in dir
+	dir        string // where it runs
 }
 
 // Repos tells the gate about the git repository of a directory.
 type Repos interface {
 	// RemoteRepo is owner/name of a remote (a name or a URL) seen from dir.
 	RemoteRepo(dir, remote string) (string, bool)
+	// Branch is the branch that is checked out in dir; "" when there is none.
+	Branch(dir string) string
 }
 
 // gatedTools are the programs the gate reads. A word that names one of
@@ -75,7 +65,53 @@ var readers = map[string]bool{
 	"man": true, "which": true, "whereis": true, "type": true, "cat": true, "ls": true, "head": true,
 	"tail": true, "wc": true, "sort": true, "uniq": true, "jq": true, "test": true, "[": true, "[[": true,
 	"gitleaks": true, // "gitleaks git" is its own command
+	"find":     true, // expand.go reads the command of its -exec apart
 }
+
+// installers are programs whose words after these commands are names of
+// packages.
+var installers = map[string]map[string]bool{
+	"brew": words("install reinstall upgrade info search list outdated deps home"),
+	"apt":  words("install show search list"), "apt-get": words("install"),
+	"go": words("install"),
+}
+
+// namesPackage says whether a gated tool's name in these words is a package or
+// the image of a container, and not a command.
+func namesPackage(prog string, args []Word) bool {
+	if len(args) == 0 || args[0].Dynamic {
+		return false
+	}
+
+	if installers[prog][args[0].Text] {
+		return true
+	}
+
+	if prog != "docker" && prog != "podman" || args[0].Text != "run" && args[0].Text != "pull" {
+		return false
+	}
+
+	// Only git: an image of kubectl or helm reaches a cluster. A push is refused.
+	image := false
+	for _, a := range args {
+		fields := strings.Fields(a.Text)
+		if len(fields) > 0 && gatedTools[path.Base(fields[0])] {
+			if image || !gitImage.MatchString(a.Text) {
+				return false
+			}
+
+			image = true
+		}
+
+		if strings.Contains(a.Text, "push") {
+			return false
+		}
+	}
+
+	return image
+}
+
+var gitImage = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[a-z0-9._-]+)*/git$`)
 
 // notSafe is the reason of a command that is not on the safe list.
 func notSafe(what string) Op {
@@ -97,10 +133,12 @@ func Classify(c Simple, repos Repos) Op {
 		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> " + prog + " <args>", What: prog}
 	case strings.HasPrefix(prog, "git-"):
 		return Op{Deny: "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>", What: prog}
+	case gatedTools[prog] && c.Args[0].Dynamic:
+		return Op{Deny: "the gate cannot tell which " + prog + " this is; run it by its name", What: prog}
 	case gatedTools[prog] && c.Added:
 		return Op{Deny: "xargs or find -exec adds words the gate cannot see", What: prog}
 	case (prog == "gh" || prog == "git") && foreignEnv(c.Env) != "":
-		return Op{Deny: "a variable in front of " + prog + " (" + foreignEnv(c.Env) + ") can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there", What: prog}
+		return Op{Deny: "a variable in front of " + prog + " (" + foreignEnv(c.Env) + ") can change what it runs or where it goes; only PARLEY_APPROVAL, PARLEY_CHANNEL and settings such as NO_COLOR=1, LC_ALL=C or GIT_EDITOR=true may stand there", What: prog}
 	case prog == "gh":
 		return classifyGH(args)
 	case prog == "git":
@@ -115,6 +153,10 @@ func Classify(c Simple, repos Repos) Op {
 		return Op{}
 	case prog == "parley" && len(args) > 0 && args[0].Text == "kind" && !args[0].Dynamic:
 		return Op{} // it runs kubectl and helm on a kind cluster only (pkg/kindrun), whatever its words are
+	}
+
+	if namesPackage(prog, args) {
+		return Op{}
 	}
 
 	return insideOther(prog, args)
@@ -142,8 +184,8 @@ func insideOther(prog string, args []Word) Op {
 // approval, or "".
 func foreignEnv(env map[string]Word) string {
 	var names []string
-	for k := range env {
-		if k != EnvApproval && k != EnvChannel {
+	for k, v := range env {
+		if k != EnvApproval && k != EnvChannel && !harmlessVar(k, v) {
 			names = append(names, k)
 		}
 	}
@@ -154,6 +196,27 @@ func foreignEnv(env map[string]Word) string {
 
 	sort.Strings(names)
 	return names[0]
+}
+
+// harmlessNames are variables that start no program and name no place.
+var harmlessNames = words("NO_COLOR CLICOLOR CLICOLOR_FORCE FORCE_COLOR GIT_TERMINAL_PROMPT GIT_OPTIONAL_LOCKS LANG LANGUAGE TZ TERM COLUMNS LINES " +
+	"GH_NO_UPDATE_NOTIFIER GH_PROMPT_DISABLED GH_FORCE_TTY")
+
+// programNames are variables that name an editor or a pager, and
+// harmlessPrograms are values of them that change nothing.
+var (
+	programNames     = words("GIT_EDITOR GIT_SEQUENCE_EDITOR GH_EDITOR EDITOR VISUAL PAGER GIT_PAGER GH_PAGER")
+	harmlessPrograms = map[string]bool{"": true, "true": true, ":": true, "cat": true, "less": true}
+)
+
+// harmlessVar says whether a variable with this value cannot change what a
+// program runs or where it goes.
+func harmlessVar(name string, value Word) bool {
+	if value.Dynamic {
+		return false
+	}
+
+	return harmlessNames[name] || strings.HasPrefix(name, "LC_") || programNames[name] && harmlessPrograms[value.Text]
 }
 
 // steering says whether a variable changes where gh or git goes or what
@@ -174,7 +237,11 @@ func classifyExport(prog string, args []Word) Op {
 	}
 
 	for _, a := range args {
-		name, _, _ := strings.Cut(a.Text, "=")
+		name, value, sets := strings.Cut(a.Text, "=")
+		if sets && harmlessVar(name, Word{Text: value, Dynamic: a.Dynamic}) {
+			continue
+		}
+
 		if a.Dynamic && !isName(name) {
 			return Op{Deny: "a variable with a dynamic name: it can change what gh or git run", What: prog}
 		}
@@ -310,7 +377,7 @@ func (p parsed) fields() map[string]string {
 // the gate must read their words.
 var ghSafe = map[string]bool{
 	"pr create": true, "pr comment": true, "pr checkout": true, "issue create": true, "issue comment": true,
-	"release download": true, "run download": true, "auth status": true,
+	"release download": true, "run download": true, "auth status": true, "pr ready": true, "pr reopen": true,
 }
 
 // ghReads are the gh commands that only read. None of their flags writes or
@@ -322,20 +389,43 @@ var ghReads = map[string]bool{
 	"run view": true, "run list": true, "run watch": true,
 	"release view": true, "release list": true, "repo view": true, "repo list": true,
 	"workflow view": true, "workflow list": true, "secret list": true,
+	"search code": true, "search commits": true, "search issues": true, "search prs": true, "search repos": true,
+	"label list": true, "cache list": true, "variable list": true, "variable get": true, "gist list": true, "gist view": true,
+	"ruleset list": true, "ruleset view": true, "ruleset check": true, "org list": true, "alias list": true,
+	"config get": true, "config list": true,
+}
+
+// ghGroups are the groups of gh whose --help the gate lets through. The name of
+// an extension is not one: it would start the extension.
+var ghGroups = words("pr issue run release repo workflow secret api auth search label cache variable gist ruleset org alias config status project browse")
+
+// ghHelp says whether gh only prints its help: gh help …, gh pr --help,
+// gh pr merge --help.
+func ghHelp(args []Word) bool {
+	if args[0].Text == "help" {
+		return true
+	}
+
+	last := args[len(args)-1].Text
+	return len(args) <= 3 && (last == "--help" || last == "-h") && ghGroups[args[0].Text] &&
+		(len(args) == 2 || !args[1].Dynamic && !strings.HasPrefix(args[1].Text, "-"))
 }
 
 var (
 	ghPRMerge = newFlags("-R --repo -b --body -F --body-file -t --subject -A --author-email --match-head-commit")
-	ghPRClose = newFlags("-R --repo -c --comment")
-	ghRelease = newFlags("-R --repo --target -n --notes -F --notes-file -t --title --discussion-category --notes-start-tag --tag --latest")
+	ghClosing = newFlags("-R --repo -c --comment -r --reason")
+	ghReview  = newFlags("-R --repo -b --body -F --body-file")
+	ghRerun   = newFlags("-R --repo -j --job")
+	ghRelease = newFlags("-R --repo --target -n --notes -F --notes-file -t --title --discussion-category --notes-start-tag --tag")
 	ghAPI     = newFlags("-X --method -f -F --field --raw-field -H --header --input -q --jq -t --template --hostname -p --preview --cache")
 	ghWFRun   = newFlags("-R --repo -r --ref -f -F --raw-field --field")
 	ghEdit    = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -m --milestone --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer --add-project --remove-project")
 	ghOther   = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -H --head -a --assignee -l --label -m --milestone -L --limit -s --state -S --search -q --jq -T --template --json -A --author -i --interval")
 
-	prURLRe   = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)/?$`)
+	prURLRe   = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/([0-9]+)/?$`)
 	apiRepoRe = regexp.MustCompile(`^repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/.*)?$`)
-	apiLead   = regexp.MustCompile(`^/?repos/`)
+	apiLead   = regexp.MustCompile(`^/?(repos|user|users|orgs|search|gists|notifications)[/?]`)
+	apiGuards = regexp.MustCompile(`^/(branches/.+/protection|rulesets|tags/protection)(/|$)`)
 	apiMerge  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/([0-9]+)/merge$`)
 	apiRels   = regexp.MustCompile(`^repos/([^/]+/[^/]+)/releases(/[0-9]+)?$`)
 	pathSeg   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -391,7 +481,15 @@ func ghWords(args []Word) Op {
 		return notSafe("gh " + args[0].Text)
 	}
 
+	if ghHelp(args) {
+		return Op{}
+	}
+
 	group := args[0].Text
+	if group == "status" {
+		return ghNoHost(Op{What: "gh status"}, ghOther.parse(args[1:]))
+	}
+
 	if group == "api" {
 		return ghAPICall(ghAPI.parse(args[1:]))
 	}
@@ -402,6 +500,10 @@ func ghWords(args []Word) Op {
 		t := args[i].Text
 		switch {
 		case (t == "-R" || t == "--repo") && i+1 < len(args):
+			if args[i+1].Splits {
+				return Op{What: "gh " + group, Deny: splitsWhy}
+			}
+
 			repoWords = append(repoWords, args[i], args[i+1])
 			i++
 		case strings.HasPrefix(t, "-R") || strings.HasPrefix(t, "--repo="):
@@ -430,7 +532,13 @@ func ghCommand(group, sub string, rest []Word) Op {
 	case "gh pr merge":
 		return ghMerge(ghPRMerge.parse(rest))
 	case "gh pr close":
-		return ghClose(ghPRClose.parse(rest))
+		return ghClose(what, ghClosing.parse(rest))
+	case "gh issue close":
+		return ghClose(what, ghClosing.parse(rest))
+	case "gh pr review":
+		return ghComment(ghReview.parse(rest))
+	case "gh run rerun":
+		return ghRunAgain(ghRerun.parse(rest))
 	case "gh release create", "gh release edit":
 		return ghReleaseWrite(sub, ghRelease.parse(rest))
 	case "gh release delete":
@@ -525,6 +633,10 @@ func ghMerge(p parsed) Op {
 		return op
 	}
 
+	if p.has("--disable-auto") {
+		return deny(op, "--disable-auto merges nothing; ask your user to do it")
+	}
+
 	if p.dynamic("--match-head-commit") {
 		return deny(op, "the repo or the head is not literal")
 	}
@@ -586,10 +698,10 @@ func namePR(op Op, p parsed) Op {
 	return op
 }
 
-// ghClose closes a pull request. A person approves it as a delete of "PR <n>",
-// a target that no branch and no tag can have as a name.
-func ghClose(p parsed) Op {
-	op := ghNoHost(Op{Kind: Delete, What: "gh pr close"}, p)
+// ghClose closes a pull request or an issue. A person approves it as a delete
+// of "PR <n>" or "issue <n>": no branch and no tag can have such a name.
+func ghClose(what string, p parsed) Op {
+	op := ghNoHost(Op{Kind: Delete, What: what}, p)
 	if op.Deny != "" {
 		return op
 	}
@@ -605,6 +717,63 @@ func ghClose(p parsed) Op {
 	}
 
 	op.Target = "PR " + strconv.Itoa(op.PR)
+	if what == "gh issue close" {
+		op.Target = "issue " + strconv.Itoa(op.PR)
+	}
+
+	return op
+}
+
+// ghComment is a review that only comments. An approval of a pull request and a
+// request for changes are for a person.
+func ghComment(p parsed) Op {
+	op := ghNoHost(Op{What: "gh pr review"}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	if _, why := repoFlag(p, false); why != "" {
+		return deny(op, why)
+	}
+
+	if !p.has("-c", "--comment") {
+		return deny(op, "an agent reviews only with --comment; an approval is for a person")
+	}
+
+	for name := range p.flags {
+		if !ghReviewFlags[name] {
+			return deny(op, "the flag "+name+" is not allowed on a review: an agent only comments")
+		}
+	}
+
+	return op
+}
+
+// ghRunAgain starts a run again. A run can release or deploy, so a person
+// decides, and sees which workflow it is.
+func ghRunAgain(p parsed) Op {
+	op := ghNoHost(Op{Kind: Rerun, What: "gh run rerun"}, p)
+	if op.Deny != "" {
+		return op
+	}
+
+	repo, why := repoFlag(p, true)
+	if why != "" {
+		return deny(op, why)
+	}
+
+	for name := range p.flags {
+		if !ghRerunFlags[name] {
+			return deny(op, "the flag "+name+" is not allowed here; start the run again, or its failed jobs with --failed")
+		}
+	}
+
+	if len(p.pos) != 1 || !isDigits(p.pos[0].Text) {
+		return deny(op, "name the run by its number")
+	}
+
+	op.PR, _ = strconv.Atoi(p.pos[0].Text)
+	op.Repo = repo
 	return op
 }
 
@@ -674,6 +843,8 @@ const (
 	neverRepo = "an agent never deletes a repo, also with an approval; ask your user to do it on GitHub"
 	neverTag  = "an agent never deletes the tag of a release, also with an approval; ask your user to do it"
 	neverMain = "a delete of main or master is never allowed"
+
+	neverGuard = "an agent never removes the protection of a branch or a tag, also with an approval; ask your user to do it on GitHub"
 )
 
 // releaseTag is a tag such as v1.2.3, or a ref below refs/tags.
@@ -774,18 +945,19 @@ func ghAPICall(p parsed) Op {
 	}
 
 	if path := p.pos[0]; path.Dynamic && method == "GET" && apiLead.MatchString(path.Lead) {
-		return Op{} // a read below repos/, wherever the variable points
+		return Op{} // a read, wherever the variable points
 	} else if path.Dynamic {
-		return deny(what, "write the API path out. A read may hold a variable after repos/, in double quotes: gh api \"repos/acme/app/pulls/$N\"")
+		return deny(what, "write the API path out. A read may hold a variable after its first part, in double quotes: gh api \"repos/acme/app/pulls/$N\"")
+	}
+
+	// A GET reads, whatever its path is. Only a graphql call can write.
+	if raw := strings.ToLower(p.pos[0].Text); method == "GET" && !strings.Contains(raw, "://") && !strings.Contains(raw, "graphql") {
+		return Op{}
 	}
 
 	endpoint, why := apiPath(p.pos[0].Text)
 	if why != "" {
 		return deny(what, why)
-	}
-
-	if endpoint == "rate_limit" && method == "GET" {
-		return Op{}
 	}
 
 	if endpoint == "graphql" {
@@ -821,6 +993,8 @@ func ghAPIDelete(endpoint, repo string) Op {
 		return deny(op, neverTag)
 	case isRef && (ref == "heads/main" || ref == "heads/master"):
 		return deny(op, neverMain)
+	case apiGuards.MatchString(rest):
+		return deny(op, neverGuard)
 	}
 
 	return op
@@ -874,6 +1048,31 @@ var gitSafe = map[string]bool{
 	"format-patch": true, "am": true, "rev-list": true, "name-rev": true, "diff-tree": true,
 	"ls-remote": true, "merge-tree": true, "archive": true, "commit-tree": true, "write-tree": true, "diff-index": true,
 	"diff-files": true, "range-diff": true, "cherry": true, "count-objects": true, "patch-id": true, "stripspace": true,
+	"fsck": true, "gc": true, "show-branch": true, "whatchanged": true, "verify-commit": true, "verify-tag": true, "check-ref-format": true,
+}
+
+// gitSafeSubs are the git commands of which only some subcommands are safe.
+var gitSafeSubs = map[string]map[string]bool{
+	"submodule": words("status summary"), "notes": words("list show"), "sparse-checkout": words("list"),
+	"update-index": words("--refresh --really-refresh"),
+}
+
+// gitSafeSub says whether git sub rest is a safe form of a command that is not
+// safe in each form.
+func gitSafeSub(sub string, rest []Word) bool {
+	for len(rest) > 0 && (rest[0].Text == "-q" || rest[0].Text == "--quiet" || rest[0].Text == "--short") {
+		rest = rest[1:]
+	}
+
+	if len(rest) == 0 || rest[0].Dynamic {
+		return false
+	}
+
+	if sub == "symbolic-ref" { // with one name it reads, with two it writes
+		return len(rest) == 1 && !strings.HasPrefix(rest[0].Text, "-")
+	}
+
+	return gitSafeSubs[sub][rest[0].Text]
 }
 
 // gitSettings are the settings that -c may give: none of them names a program,
@@ -887,6 +1086,10 @@ func plainSetting(w Word) bool {
 	name = strings.ToLower(name)
 	if !ok || w.DynName || w.Splits {
 		return false
+	}
+
+	if name == "core.editor" || name == "sequence.editor" || name == "core.pager" {
+		return !w.Dynamic && harmlessPrograms[value]
 	}
 
 	return gitSettings[name] || !w.Dynamic && value == "false" && (name == "commit.gpgsign" || name == "tag.gpgsign")
@@ -941,6 +1144,10 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 		return gitRemote(rest)
 	}
 
+	if gitSafeSub(sub.Text, rest) {
+		return Op{}
+	}
+
 	if !gitSafe[sub.Text] {
 		return notSafe("git " + sub.Text)
 	}
@@ -962,6 +1169,7 @@ var gitExecFlags = map[string][]string{
 	"commit": {"-S", "--gpg-sign"},
 	"merge":  {"-S", "--gpg-sign", "-s", "--strategy"},
 	"bisect": {"run"},
+	"init":   {"--template"},
 
 	"ls-remote":   {"--upload-pack", "--exec"},
 	"archive":     {"--remote", "--exec"},
@@ -969,6 +1177,8 @@ var gitExecFlags = map[string][]string{
 	"diff-index":  {"--ext-diff"},
 	"diff-files":  {"--ext-diff"},
 	"range-diff":  {"--ext-diff"},
+	"diff-tree":   {"--ext-diff"},
+	"whatchanged": {"--ext-diff"},
 }
 
 // gitRunsNothing denies a safe git command whose words would make git run
@@ -988,12 +1198,23 @@ func gitRunsNothing(sub string, rest []Word) Op {
 		}
 
 		url := strings.Contains(w.Text, "://") || strings.Contains(w.Text, "@")
-		if (sub == "fetch" || sub == "pull") && i > 0 && strings.Contains(w.Text, ":") && !strings.HasPrefix(w.Text, "-") && !url {
-			return Op{What: what, Deny: "a " + sub + " refspec with a destination (" + w.Text + ") writes a ref; fetch without one"}
+		if (sub == "fetch" || sub == "pull") && i > 0 && strings.Contains(w.Text, ":") && !strings.HasPrefix(w.Text, "-") && !url && !(sub == "fetch" && fetchesToBranch(w)) {
+			return Op{What: what, Deny: "a " + sub + " refspec with a destination (" + w.Text + ") can write a tag or main; fetch without one, or to a new branch"}
 		}
 	}
 
 	return Op{}
+}
+
+// fetchesToBranch says whether a refspec writes a branch of a remote, or a
+// local branch that is not protected: pull/31/head:pr31.
+func fetchesToBranch(w Word) bool {
+	_, dst, _ := strings.Cut(w.Text, ":")
+	if w.Dynamic && !strings.HasSuffix(w.Tail, ":"+dst) {
+		return false
+	}
+
+	return strings.HasPrefix(dst, "refs/remotes/") || plainBranch(strings.TrimPrefix(dst, "refs/heads/")) == "" && !releaseTag.MatchString(dst)
 }
 
 // shortened says whether word is the flag written with fewer letters: git reads
@@ -1038,7 +1259,7 @@ func gitRemote(rest []Word) Op {
 		return Op{}
 	case len(rest) == 1 && (rest[0].Text == "-v" || rest[0].Text == "--verbose"):
 		return Op{}
-	case rest[0].Text == "get-url" || rest[0].Text == "show":
+	case rest[0].Text == "get-url" || rest[0].Text == "show" || rest[0].Text == "update" || rest[0].Text == "prune":
 		return Op{}
 	}
 
@@ -1071,14 +1292,22 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 }
 
 // ghCloseFlags are the flags of a close.
-var ghCloseFlags = words("-R --repo -c --comment")
+var ghCloseFlags = words("-R --repo -c --comment -r --reason")
+
+// ghReviewFlags are the flags of a review that only comments, and ghRerunFlags
+// those of a run that starts again.
+var (
+	ghReviewFlags = words("-R --repo -c --comment -b --body -F --body-file")
+	ghRerunFlags  = words("-R --repo --failed -d --debug")
+)
 
 // pushFlags are the flags of a safe or an approved push.
 var pushFlags = words("-u --set-upstream -d --delete -q --quiet -v --verbose -n --dry-run --progress --no-progress --porcelain")
 
 // gitPushOp allows one form with no approval:
 // `git push [-u] <remote> <src>:refs/heads/<branch>`, the target written in
-// full, for a branch that is not main, master, release*, v* or HEAD. With an
+// full, for a branch that is not main, master, HEAD or one of startsRelease,
+// or HEAD alone, when gate.go finds that such a branch is checked out. With an
 // explicit target, git does not use the remote's configured push refspecs.
 // A tag push and a delete can be approved. Everything else is denied.
 func gitPushOp(p parsed, dir string, repos Repos) Op {
@@ -1098,7 +1327,7 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 	}
 
 	if len(p.pos) != 2 {
-		return deny(what, "name the remote and one refspec: git push -u <remote> HEAD:refs/heads/<branch>")
+		return deny(what, "name the remote and one refspec. "+pushForm)
 	}
 
 	remote, spec := p.pos[0].Text, p.pos[1].Text
@@ -1121,9 +1350,14 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 		return pushTag(src, strings.TrimPrefix(dst, "refs/tags/"), repo)
 	}
 
+	if spec == "HEAD" { // git pushes it to the branch of the same name
+		what.pushesHead, what.dir = true, dir
+		return what
+	}
+
 	branch, full := strings.CutPrefix(dst, "refs/heads/")
 	if !colon || !full || src == "" {
-		return deny(what, "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full")
+		return deny(what, pushForm)
 	}
 
 	if why := plainBranch(branch); why != "" {
@@ -1132,6 +1366,12 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 
 	return Op{}
 }
+
+// pushForm is how to write a push that needs no approval.
+const pushForm = "Push only as git push -u <remote> HEAD, or git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"
+
+// startsRelease is a branch that a workflow of a release can listen to.
+var startsRelease = regexp.MustCompile(`^(v[0-9].*|release|release/.*|release-[0-9].*)$`)
 
 // forceForm is the one form of a force push that the person can approve. It
 // names both commits, and git refuses it when the branch is at another one.
@@ -1166,15 +1406,17 @@ func plainBranch(b string) string {
 		return "a push to " + b + " names no PR; merge the PR with gh pr merge --match-head-commit"
 	case strings.HasPrefix(lower, "refs/") || strings.HasPrefix(lower, "tags/") || strings.HasPrefix(lower, "heads/") || strings.HasPrefix(lower, "remotes/"):
 		return "git reads " + b + " as a ref, not a branch name"
-	case strings.HasPrefix(lower, "release") || strings.HasPrefix(lower, "v"):
-		return "a branch named release* or v* can start a release; ask your user to push it"
+	case startsRelease.MatchString(lower):
+		return "the branch " + b + " can start a release; ask your user to push it"
 	}
 
 	return ""
 }
 
+const pushDeleteWhat = "git push --delete"
+
 func pushDelete(target, repo string, twice bool) Op {
-	op := Op{Kind: Delete, What: "git push --delete", Repo: repo, Target: strings.TrimPrefix(target, "refs/heads/")}
+	op := Op{Kind: Delete, What: pushDeleteWhat, Repo: repo, Target: strings.TrimPrefix(target, "refs/heads/")}
 	lower := strings.ToLower(op.Target)
 	switch {
 	case twice:

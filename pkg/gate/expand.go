@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -26,15 +27,33 @@ type Simple struct {
 	// does not see: xargs reads them from its input, find -exec puts in the
 	// names of files.
 	Added bool
+	// Repeats says that watch runs it again and again.
+	Repeats bool
+	// Writes says that its output goes to a file.
+	Writes bool
 }
 
-// Program is the base name of the program, or "" when it is not known.
+// plainProgram is the last part of a path that names a program.
+var plainProgram = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
+
+// Program is the base name of the program, or "" when it is not known. The
+// directory may be a variable: "$HOME/bin/tool" is tool.
 func (s Simple) Program() string {
-	if len(s.Args) == 0 || s.Args[0].Dynamic {
+	if len(s.Args) == 0 {
 		return ""
 	}
 
-	base := path.Base(strings.ReplaceAll(s.Args[0].Text, `\`, "/"))
+	text := s.Args[0].Text
+	if s.Args[0].Dynamic {
+		i := strings.LastIndexByte(s.Args[0].Tail, '/')
+		if i < 0 || !plainProgram.MatchString(s.Args[0].Tail[i+1:]) {
+			return ""
+		}
+
+		text = s.Args[0].Tail[i+1:]
+	}
+
+	base := path.Base(strings.ReplaceAll(text, `\`, "/"))
 	return strings.TrimSuffix(strings.ToLower(base), ".exe")
 }
 
@@ -156,7 +175,7 @@ var wrappers = map[string]string{
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "fish": true}
 
 func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth int) ([]Simple, string, error) {
-	cmd := Simple{Env: env, Args: words, Dir: dir}
+	cmd := Simple{Env: env, Args: words, Dir: dir, Writes: seg.Writes}
 	prog := cmd.Program()
 	switch {
 	case prog == "cd" || prog == "pushd":
@@ -193,6 +212,16 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 
 	if len(rest) == 0 {
 		return nil, dir, nil
+	}
+
+	// watch gives its words to a shell, as one script.
+	if prog == "watch" && !rest[0].Dynamic {
+		cmds, _, err := evalCmd(rest, wdir, env, depth)
+		for i := range cmds {
+			cmds[i].Repeats = true
+		}
+
+		return cmds, dir, err
 	}
 
 	// A wrapper's own directory (env -C) is for the command it runs only.
@@ -237,11 +266,11 @@ func commandsInVars(cmd Simple, depth int) []Simple {
 
 	var out []Simple
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
-		if !holdsCommand(name) {
+		value := vars[name]
+		if !holdsCommand(name) || harmlessVar(name, value) {
 			continue
 		}
 
-		value := vars[name]
 		cmds, err := parseIn(value.Text, cmd.Dir, nil, depth+1)
 		if err != nil {
 			// It cannot be read: a gated tool at its start is enough.

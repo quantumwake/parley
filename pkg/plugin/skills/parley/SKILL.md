@@ -112,7 +112,7 @@ use Slack.
 
 The target of a delete is the name as the command writes it, with the repo:
 the branch name for `git push origin --delete <branch>` (no `refs/heads/`),
-the tag for `gh release delete <tag> -R owner/name`, `PR <n>` for `gh pr close`, and the path from `repos/`
+the tag for `gh release delete <tag> -R owner/name`, `PR <n>` for `gh pr close`, `issue <n>` for `gh issue close`, and the path from `repos/`
 for `gh api -X DELETE`. The gate never allows a delete of a repo, of its main
 branch or of the tag of a release: your user does that. A delete outside
 GitHub, for example of a statefs namespace, is not a gated command: ask
@@ -134,7 +134,7 @@ Rules:
 - The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. The rules above still apply to every command you run, the gate or not.
 - The gate allows only a short safe list of `gh` and `git` commands with no
   approval: reads, local work and `gh pr create`. Push a feature branch in
-  one form only: `git push -u origin HEAD:refs/heads/<branch>`. Write each
+  these forms only: `git push -u origin HEAD`, or `git push -u origin HEAD:refs/heads/<branch>`. Write each
   command plainly: no variable in front of `gh` or `git`, no
   `$( )` as the command name, no `xargs`, `npx` or `find -exec` around
   them, and short flags apart (`-y -R x`). A `gh` command that only reads may

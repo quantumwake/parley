@@ -10,13 +10,17 @@ its GitHub release.
   answer yes or no in the CLI. The question names the repo, the PR or tag, and
   the commit, which the gate checks on GitHub first. Slack stays the way when you
   are away, and for Codex and Cursor.
-- An agent never deletes a repo, its main branch or the tag of a release, also
-  with an approval.
-- The gate lets more plain reads run: `gh pr view "$N" -R "$R"`, `gh run watch`
-  of a variable, `git ls-remote`, `git archive`, `git push -q`, and `curl` with a
-  variable in the path.
-- `gh pr close` asks you too, and so does a force push to a branch that is not the
-  main one, when it names the old and the new commit. Both were refused before.
+- An agent never deletes a repo, its main branch, a tag, or the protection of a
+  branch, also with an approval.
+- Closing a PR or an issue, starting a run again, and a force push to a branch that
+  is not the main one ask you too. A force push must name the old and the new
+  commit. All four were refused before.
+- The gate stops less normal work. These run now: `git push -u origin HEAD`,
+  `gh pr view "$N" -R "$R"`, `gh run watch` of a variable, `gh search`,
+  `gh api user`, `gh pr ready`, `gh pr review --comment`, `git ls-remote`,
+  `git fetch origin pull/31/head:pr31`, `GIT_EDITOR=true git rebase --continue`,
+  `curl "$BASE_URL/health"`, `"$HOME/bin/tool"`, and pushes to a branch such as
+  `vendor-update`.
 - The gate reads more of a command line.
 
 ## 0.8.1 — kubectl and helm on a local kind cluster

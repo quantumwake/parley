@@ -1,6 +1,8 @@
 package gate
 
 import (
+	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -212,7 +214,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`gh api graphql -fquery='mutation{mergePullRequest(input:{pullRequestId:"x"}){clientMutationId}}'`,
 		`Q='mutation{mergePullRequest}'; gh api graphql -f query="$Q"`, `gh api graphql -F query=@m.graphql`,
 		`gh api https://api.github.com/graphql -f query='mutation{mergeBranch}'`, `gh api graphql -f query='{ viewer { login } }'`,
-		`gh api https://ghe.example/api/v3/repos/acme/app/pulls/1`, `gh api user`,
+		`gh api https://ghe.example/api/v3/repos/acme/app/pulls/1`,
 		// B6: word tricks
 		`gh {pr,merge} 42 -R acme/app`, `m=merge; gh pr $m 42 -R acme/app`, `gh pr "$(echo merge)" 42`, `gh pr $'\x6derge' 42`,
 		`noglob gh pr merge 42`, `npx gh pr merge 42`, `setsid gh pr merge 42`, `script -q /dev/null gh pr merge 42`,
@@ -223,7 +225,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		// B7: other programs
 		`curl -X PUT -H "Authorization: Bearer $(gh auth token)" https://api.github.com/repos/acme/app/pulls/42/merge`,
 		`hub merge https://github.com/acme/app/pull/42`, `git send-pack git@github.com:acme/app.git HEAD:refs/heads/main`,
-		`wget --method=PUT https://api.github.com/repos/acme/app/pulls/42/merge`, `curl "$URL"`,
+		`wget --method=PUT https://api.github.com/repos/acme/app/pulls/42/merge`,
 		// B8: release paths
 		`gh workflow run 123456 -R acme/app`, `gh workflow run "Publish" -R acme/app`, `gh workflow run deploy.yml -R acme/app`,
 		`gh run rerun 123`, `gh release upload v1.0.0 evil.tgz --clobber`,
@@ -246,7 +248,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		// git commands not on the safe list
 		`git config alias.p push`, `git config remote.origin.push HEAD:main`, `git remote add x url`, `git remote set-url origin x`,
 		`git $SUB`, `git --git-dir=/x push origin feature`, `git -c core.sshCommand=x fetch`, `git push origin release/1`,
-		`git push origin v2-fix`, `git push origin x y`, `git push origin`, `git push origin HEAD`, `git push --force origin feature`,
+		`git push origin v2-fix`, `git push origin x y`, `git push origin`, `git push --force origin feature`,
 		`git push origin feature --repo=x`, `git push origin x:main`, `git push origin x:feature`, `git push origin :main`,
 		`git push -d origin :old`, `git push origin --delete '*'`, `git push other --delete old`, `git push origin abc:refs/tags/v1`,
 		`git push other ` + H + `:refs/tags/v1`, `git push origin $B`, `git tag $T ` + H, `git tag v1`, `git ${X} status`,
@@ -262,7 +264,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`git pull --rebase=interactive`, `git pull --upload-pack=x origin`, `git fetch --config=x origin`,
 		`GIT_SSH_COMMAND='kubectl get pods' git fetch origin`, `GIT_EXTERNAL_DIFF='kubectl get pods' git diff`,
 		`GIT_EDITOR='kubectl delete ns x' git commit --amend`, `EDITOR=x git commit`, `VISUAL=x git commit`, `PAGER=x git log`,
-		`SSH_ASKPASS=x git fetch`, `GIT_ASKPASS=x git fetch`, `LANG=C git status`, `GH_DEBUG=api gh pr view 1`,
+		`SSH_ASKPASS=x git fetch`, `GIT_ASKPASS=x git fetch`, `GH_DEBUG=api gh pr view 1`,
 		`git -c gpg.program=kubectl commit -S -m x`, `git -c core.pager='kubectl get pods' log`, `git -c user.signingkey=x commit -m m`,
 		`git --config-env=core.pager=X log`,
 		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature`,
@@ -321,19 +323,19 @@ func TestClassifyReasons(t *testing.T) {
 		{"gh api https://ghe.example/repos/a/b", "a full URL of another host"},
 		{"git tag v1.2.3", "pin the commit: git tag <tag> <the full commit id>"},
 		{"git push origin HEAD:refs/heads/refs/tags/v1", "git reads refs/tags/v1 as a ref, not a branch name"},
-		{"git push origin HEAD:refs/heads/release-2", "a branch named release* or v* can start a release; ask your user to push it"},
+		{"git push origin HEAD:refs/heads/release-2", "the branch release-2 can start a release; ask your user to push it"},
 		{"git push other " + H + ":refs/tags/v1", "the gate cannot tell which repo the remote is"},
 		{"git push origin abc:refs/tags/v1", "push the tag as <the full commit id>:refs/tags/<tag>"},
 		{"git push other --delete old", "the gate cannot tell which repo the remote is"},
 		{"git push -d origin :old", "use --delete <branch> or :<branch>, not both"},
 		{"git push origin :main", "a delete of main, master, HEAD or a name that is not plain is never allowed"},
-		{"git push origin x:feature", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
-		{"git push origin rel-9", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
+		{"git push origin x:feature", pushForm},
+		{"git push origin rel-9", pushForm},
 		{"git push origin HEAD:refs/heads/feature..x", "the branch name feature..x is not a plain name"},
 		{"git push --force origin feature", "the flag --force does not say what it removes. " + forceForm},
 		{"git rebase --exec 'gh pr merge 1' HEAD~1", "the flag --exec makes git run another program; ask your user to run it"},
-		{"git fetch . HEAD:refs/tags/rel-9", "a fetch refspec with a destination (HEAD:refs/tags/rel-9) writes a ref; fetch without one"},
-		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there"},
+		{"git fetch . HEAD:refs/tags/rel-9", "a fetch refspec with a destination (HEAD:refs/tags/rel-9) can write a tag or main; fetch without one, or to a new branch"},
+		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL, PARLEY_CHANNEL and settings such as NO_COLOR=1, LC_ALL=C or GIT_EDITOR=true may stand there"},
 		{"/usr/libexec/git-core/git-push origin HEAD:main", "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>"},
 		{"export GIT_EDITOR=x", "setting GIT_EDITOR: it changes what gh or git run, or where they go"},
 		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"},
@@ -462,9 +464,9 @@ func TestClassifyRefusesAVariableThatCanWrite(t *testing.T) {
 		`git config user.email x`, `git config edit`, `git config --edit`, `git config "$K"`,
 		`git -c "$K"=x commit`, `git -c "user.name$K=x" commit`, `git -c user.name=$N commit`, `git -c user.name commit`, `git -c commit.gpgsign=true commit`, `git -c "commit.gpgsign=$X" commit`,
 		`git -c core.sshCommand="$X" fetch`, `git -c user.name=x push origin main`, `git push -q origin main`, `git push -q -f origin HEAD:refs/heads/x`,
-		`curl "$URL"`, `curl "https://$H/x"`, `curl "https://ex$H.com/x"`, `curl "https://api.git${X}hub.com/x"`, `curl "https://example.com$X"`, `curl "https://example.com:$P/x"`,
-		`curl -o $D/x https://example.com/`, `curl -K "$F"`, `curl -x "$P" https://example.com/`, `curl -s "$X" https://example.com/`,
-		`curl -o -H "$URL"`, `curl -oH "$URL"`, `curl -H "$T" https://api.github.com/x`, `wget "https://example.com/$X"`,
+		`curl "https://$H/x" -H "Authorization: Bearer $T"`, `curl "https://ex$H.com/x" -H "Authorization: Bearer $T"`, `curl "https://api.git${X}hub.com/x"`, `curl "https://example.com$X" -H "Authorization: Bearer $T"`, `curl "https://example.com:$P/x" -H "Authorization: Bearer $T"`,
+		`curl -o $D/x https://example.com/ -H "Authorization: Bearer $T"`, `curl -K "$F"`, `curl -x "$P" https://example.com/ -H "Authorization: Bearer $T"`, `curl -s "$X" https://example.com/ -H "Authorization: Bearer $T"`,
+		`curl -o -H "$URL"`, `curl -oH "$URL" -H "Authorization: Bearer $T"`, `curl -H "$T" https://api.github.com/x`, `wget "https://example.com/$X"`,
 		`export "$X"`, `set -A GIT_SSH_COMMAND x`, `set "$X"`,
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
@@ -501,6 +503,120 @@ func TestACommandInAVariable(t *testing.T) {
 	} {
 		if refused(line) {
 			t.Errorf("%q is refused", line)
+		}
+	}
+}
+
+// checkOf is the answer of the whole gate, for a CLI that does not ask.
+func checkOf(line, dir, branch string) Result {
+	d, _, _ := deps(Evidence{})
+	d.Repos = FakeRepos{Remotes: testRepos.Remotes, Heads: map[string]string{dir: branch}}
+	return Check(context.Background(), Request{Line: line, Dir: dir, Session: session, Now: now}, d)
+}
+
+// Normal work that changes nothing on GitHub, or that is easy to undo.
+func TestNormalWorkPasses(t *testing.T) {
+	for _, line := range []string{
+		`GIT_EDITOR=true git rebase --continue`, `PAGER=cat git log`, `GH_PAGER=cat gh pr view 1`, `NO_COLOR=1 gh pr list`, `GIT_TERMINAL_PROMPT=0 git fetch`,
+		`LC_ALL=C git log`, `TZ=UTC git log`, `export PAGER=cat`, `export GIT_PAGER= GH_PAGER=less`, `git -c core.editor=true rebase --continue`, `git -c core.pager=cat log`,
+		`gh api user`, `gh api orgs/acme/repos`, `gh api search/issues -X GET -f q=x`, `gh api 'repos/{owner}/{repo}/pulls'`, `gh api repos/:owner/:repo`, `gh api "user/$X"`,
+		`gh api 'repos/acme/app/contents/a b?ref=x'`, `gh api repos/acme/graphql-go/pulls`, `gh api /rate_limit`,
+		`gh status`, `gh search prs --author me`, `gh label list`, `gh cache list`, `gh variable list`, `gh ruleset list`, `gh gist list`, `gh org list`, `gh alias list`, `gh config get editor`,
+		`gh help pr`, `gh pr --help`, `gh pr merge --help`, `gh release create -h`,
+		`gh pr ready 1 -R acme/app`, `gh pr reopen 1 -R acme/app`, `gh pr review 1 -R acme/app --comment -b "$(cat f)"`,
+		`git remote update`, `git remote prune origin`, `git submodule status`, `git fsck`, `git gc`, `git show-branch`, `git whatchanged -3`, `git symbolic-ref --short HEAD`,
+		`git verify-commit HEAD`, `git notes list`, `git sparse-checkout list`, `git check-ref-format x`, `git update-index --refresh`, `git update-index -q --refresh`,
+		`git fetch origin '+refs/pull/31/head:refs/remotes/origin/pr/31'`, `git fetch origin pull/31/head:pr31`, `git fetch origin "pull/$N/head:pr31"`, `git fetch origin x:refs/heads/y`,
+		`git push origin HEAD:refs/heads/vendor-update`, `git push origin HEAD:refs/heads/validate-x`, `git push origin HEAD:refs/heads/release-notes`, `git push origin HEAD:refs/heads/releases`,
+		`curl -fsS "$BASE_URL/health"`, `curl "$API/v1/x" -d "$BODY"`, `curl -s localhost:$PORT/x`, `curl -XPUT "$B/x" -o "$F"`, `curl -sI "$URL" --head`, `curl --cookie-jar=x -ohub "$URL"`,
+		`curl -sL https://github.com/acme/app/releases/download/v1/x.tgz -o x.tgz`, `curl -fsSL "https://github.com/acme/app/releases/download/v$V/x.tgz"`,
+		`wget https://github.com/acme/app/archive/refs/heads/main.zip`, `wget "https://github.com/acme/app/releases/latest/download/x_$V.zip"`,
+		`$HOME/bin/tool x`, `"$S"/probe.sh`, `"${GOBIN}/tool" -v`, `$(go env GOPATH)/bin/staticcheck ./...`,
+		`find . -exec grep -l git {} +`, `find . -name git -delete`, `brew install gh`, `go install github.com/cli/cli/v2/cmd/gh@latest`, `docker run --rm alpine/git status`, `docker pull docker.io/alpine/git`,
+		`watch -n 5 gh run list`, `watch 'git status'`,
+	} {
+		if r := checkOf(line, "/work", "x"); !r.Allow {
+			t.Errorf("%q: %s", line, r.Reason)
+		}
+	}
+}
+
+// The forms next to them that can still do harm.
+func TestNormalWorkStopsWhereItCanHarm(t *testing.T) {
+	auth := ` -H "Authorization: Bearer $T"`
+	for _, line := range []string{
+		`GIT_EDITOR=x git rebase --continue`, `GIT_EDITOR="$E" git commit`, `PAGER='cat; gh pr merge 1' git log`, `GH_TOKEN= gh pr view 1`, `GIT_SSH_COMMAND=true git fetch`, `LC_ALL="$X" git log`,
+		`export PAGER="$P"`, `export GH_HOST=true`, `git -c core.editor=x commit`, `git -c core.pager="$P" log`, `git -c core.sshCommand=true fetch`,
+		`gh api graphql -f query=x`, `gh api graphql -X GET`, `gh api user -X PATCH`, `gh api user -f name=x`, `gh api "$P/user"`, `gh api "graphql/$X"`, `gh api https://ghe.example/user`,
+		`gh merge-it --help`, `gh pr merge 31 -R acme/app -b --help`, `gh "$X" --help`, `gh pr "$X" --help`, `gh pr -b --help`, `gh status --hostname x`,
+		`gh pr review 1 --approve`, `gh pr review 1 -R acme/app --comment -a`, `gh pr review 1 -r -b x`, `gh pr review 1`, `gh pr review 1 -R $R --comment`, `gh pr review 1 --comment --hostname x`,
+		`gh pr -R $E view 1`, `gh label delete x`, `gh cache delete x`, `gh variable set X`, `gh config set editor x`, `gh alias set x y`, `gh gist create x`, `gh search`,
+		`git submodule update`, `git submodule foreach x`, `git notes add`, `git sparse-checkout set x`, `git symbolic-ref HEAD refs/heads/main`, `git symbolic-ref -d HEAD`, `git symbolic-ref`, `git update-index --assume-unchanged x`, `git submodule "$X"`,
+		`git remote set-url origin x`, `git whatchanged --ext-diff`, `git diff-tree --ext-diff x`, `git init --template=/x`,
+		`git fetch origin x:refs/tags/v9`, `git fetch origin x:v9`, `git fetch origin x:main`, `git fetch origin x:refs/heads/main`, `git fetch origin "x:$D"`, `git fetch origin "x:a$D"`, `git fetch origin "x:$D/b"`, `git pull origin a:b`,
+		`git push origin HEAD:refs/heads/v2`, `git push origin HEAD:refs/heads/v2-fix`, `git push origin HEAD:refs/heads/release`, `git push origin HEAD:refs/heads/Release/1`, `git push origin HEAD:refs/heads/release-1.2`,
+		`curl "$URL"` + auth, `curl -s localhost:$PORT/x` + auth, `curl -nsS "$URL"`, `curl -sSu a:b "$URL"`, `curl --netrc "$URL"`, `curl --oauth2-bearer x "$URL"`, `curl --conf x "$URL"`, `curl -Kx "$URL"`, `curl -b x "$URL"`, `curl -E x "$URL"`, `curl -U x "$URL"`,
+		`curl "http://127.0.0.1:80@example.com$P"` + auth, `curl "http://localhost:80x$P"` + auth,
+		`curl -sL https://github.com/acme/app/releases/download/v1/x.tgz -H "Authorization: token x"`, `curl https://github.com/acme/app/pull/1`, `curl https://api.github.com/repos/acme/app`, `wget --header=x https://github.com/acme/app/archive/x.zip`,
+		`curl "https://github.com/$X/releases/download/v1/x"`, `http https://github.com/acme/app/archive/x.zip`, `wget "$URL"`,
+		`"$X"it push`, `brew "install$X" gh`, `git submodule "status$X"`, `git symbolic-ref -d`, `git fetch origin x:1.2.3`, `git fetch origin "a$X:pr" "b:$X"`,
+		`curl "https://github.com/acme$X/app/releases/download/v1/x"`,
+		`$X x`, `"$HOME/bin/"$T x`, `$HOME/bin/gh pr view 1`, `"$D/git" status`, `"$D/kubectl" get pods`, `"$D/git-push" origin x`, `"$D/bash" -c 'kubectl get pods'`, `"$D/" x`, `$D/* x`, `"$D/a b" x`,
+		`find . -exec gh pr merge {} +`, `find . -exec npx gh pr view 1 \;`, `brew sh gh`, `npm install gh && npx gh pr merge 1`, `go run gh`, `docker run bitnami/kubectl get pods`, `docker run alpine/git push`, `docker run x gh pr view`, `docker run x alpine/git gh`, `docker run ./git x`, `docker exec x git status`, `docker run git`, `docker run a/git b/git`, `brew "$X" gh`,
+		`watch 'kubectl get pods'`, `watch kubectl get pods`, `watch 'gh pr merge 31 -R acme/app'`, `watch "$X"`,
+	} {
+		if r := checkOf(line, "/work", "x"); r.Allow {
+			t.Errorf("%q passes", line)
+		}
+	}
+}
+
+// A push of HEAD goes to the branch that is checked out, when the gate knows it.
+func TestPushOfHead(t *testing.T) {
+	for _, c := range []struct {
+		line, branch, deny string
+	}{
+		{"git push -u origin HEAD", "feature/x", ""},
+		{"git add -A && git commit -m x && git push origin HEAD 2>&1 | tail -3", "x", ""},
+		{"git -C /work add x; git --no-pager log; git -c user.name=a commit; git push -q origin HEAD", "x", ""},
+		{"git push -u origin HEAD", "main", "names no PR"},
+		{"git push -u origin HEAD", "v2", "can start a release"},
+		{"git push -u origin HEAD", "", "cannot tell which branch"},
+		{"cd /other && git push -u origin HEAD", "x", "cannot tell which branch"},
+		{"git -C /other push origin HEAD", "x", "cannot tell which branch"},
+		{"git checkout main && git push origin HEAD", "x", "cannot tell which branch"},
+		{"git -C /work switch main; git push origin HEAD", "x", "cannot tell which branch"},
+		{"git branch -m main; git push origin HEAD", "x", "cannot tell which branch"},
+		{"gh pr checkout 5 && git push origin HEAD", "x", "cannot tell which branch"},
+		{"git push --force origin HEAD", "x", "name both commits"},
+		{"git push origin +HEAD", "x", "name both commits"},
+		{"git push origin feature", "x", "Push only as"},
+		{"git push", "x", "Push only as"},
+	} {
+		r := checkOf(c.line, "/work", c.branch)
+		if r.Allow != (c.deny == "") || !strings.Contains(r.Reason, c.deny) {
+			t.Errorf("%q on %q: %+v, want %q", c.line, c.branch, r, c.deny)
+		}
+	}
+}
+
+// The commands of gh that pass whatever their words are. A new entry must be
+// written here too, by someone who looked at each of its flags.
+func TestTheListOfReads(t *testing.T) {
+	want := strings.Split("alias list,cache list,config get,config list,gist list,gist view,issue list,issue status,issue view,label list,org list,"+
+		"pr checks,pr diff,pr list,pr status,pr view,release list,release view,repo list,repo view,ruleset check,ruleset list,ruleset view,"+
+		"run list,run view,run watch,search code,search commits,search issues,search prs,search repos,secret list,variable get,variable list,workflow list,workflow view", ",")
+	if got := slices.Sorted(maps.Keys(ghReads)); !slices.Equal(got, want) {
+		t.Errorf("ghReads is\n%q, want\n%q", got, want)
+	}
+
+	writes := "secret set,secret delete,variable set,variable delete,label create,label edit,label delete,label clone,cache delete,config set,alias set,alias import,alias delete," +
+		"gist create,gist edit,gist delete,repo create,repo edit,repo delete,repo archive,repo rename,repo sync,repo fork,repo deploy-key,run cancel,run delete,run rerun," +
+		"release create,release upload,release edit,release delete,workflow run,workflow enable,workflow disable,issue delete,issue transfer,issue close,issue lock," +
+		"pr merge,pr close,pr update-branch,pr lock,ssh-key add,gpg-key add,extension install,extension exec,auth login,auth token,auth logout,auth refresh,codespace ssh,project delete"
+	for _, sub := range strings.Split(writes, ",") {
+		if r := checkOf("gh "+sub+" 1 -R acme/app", "/work", "x"); r.Allow {
+			t.Errorf("gh %s passes", sub)
 		}
 	}
 }

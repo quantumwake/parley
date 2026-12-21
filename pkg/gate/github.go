@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 )
 
@@ -61,15 +62,58 @@ func (g GHProgram) HasCommit(ctx context.Context, repo, sha string) (bool, error
 	return strings.EqualFold(doc.SHA, sha), err
 }
 
-// BranchHead reads the newest commit of a branch.
-func (g GHProgram) BranchHead(ctx context.Context, repo, branch string) (string, error) {
-	var doc struct {
+// Ref reads the commit of a branch ("heads/x") or a tag ("tags/v1"). It asks
+// for the list of refs that start with the name, because GitHub answers an
+// empty list, and no error, when there is none.
+func (g GHProgram) Ref(ctx context.Context, repo, ref string) (string, error) {
+	var refs []struct {
+		Ref    string `json:"ref"`
 		Object struct {
-			SHA string `json:"sha"`
+			SHA  string `json:"sha"`
+			Type string `json:"type"`
 		} `json:"object"`
 	}
-	err := g.read(ctx, "repos/"+repo+"/git/ref/heads/"+branch, &doc)
-	return doc.Object.SHA, err
+	if err := g.read(ctx, "repos/"+repo+"/git/matching-refs/"+ref, &refs); err != nil {
+		return "", err
+	}
+
+	for _, r := range refs {
+		switch {
+		case r.Ref != "refs/"+ref:
+		case r.Object.Type == "commit":
+			return r.Object.SHA, nil
+		default: // a tag with a text of its own: GitHub follows it to the commit
+			var doc struct {
+				SHA string `json:"sha"`
+			}
+			err := g.read(ctx, "repos/"+repo+"/commits/"+ref, &doc)
+			return doc.SHA, err
+		}
+	}
+
+	return "", nil
+}
+
+// Issue reads an issue.
+func (g GHProgram) Issue(ctx context.Context, repo string, n int) (Issue, error) {
+	var doc struct {
+		State string          `json:"state"`
+		Pull  json.RawMessage `json:"pull_request"`
+	}
+	err := g.read(ctx, fmt.Sprintf("repos/%s/issues/%d", repo, n), &doc)
+	return Issue{State: doc.State, IsPull: len(doc.Pull) > 0}, err
+}
+
+// Run reads a run of a workflow.
+func (g GHProgram) Run(ctx context.Context, repo string, n int) (Run, error) {
+	var doc struct {
+		Path   string `json:"path"`
+		Branch string `json:"head_branch"`
+		SHA    string `json:"head_sha"`
+	}
+	err := g.read(ctx, fmt.Sprintf("repos/%s/actions/runs/%d", repo, n), &doc)
+	file, _, _ := strings.Cut(doc.Path, "@")
+	return Run{Workflow: path.Base(file), Branch: doc.Branch, Head: doc.SHA}, err
 }
 
 // DefaultBranch reads the main branch of a repository.
