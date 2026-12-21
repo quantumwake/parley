@@ -46,6 +46,7 @@ func TestHookAsksOnlyWhereAPersonAnswers(t *testing.T) {
 		ask        bool
 	}{
 		{"Claude Code", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "default"}), true},
+		{"Claude Code 2.1.353 sends its model too", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "auto", "model": "m", "effort": m{"level": "high"}, "context_window": m{}, "tool_use_id": "toolu_1"}), true},
 		{"Claude Code, auto mode", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "auto"}), true},
 		{"Claude Code, plan mode", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "plan"}), true},
 		{"Claude Code, a sub-agent", "claude", hookOf(askLine, false, m{"prompt_id": "p", "permission_mode": "acceptEdits", "agent_id": "a"}), true},
@@ -57,7 +58,6 @@ func TestHookAsksOnlyWhereAPersonAnswers(t *testing.T) {
 		{"Codex", "codex", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with the Claude plugin", "claude", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with only its turn", "claude", hookOf(askLine, false, m{"prompt_id": "p", "turn_id": "t", "permission_mode": "default"}), false},
-		{"Codex with only its model", "claude", hookOf(askLine, false, m{"prompt_id": "p", "model": "gpt", "permission_mode": "default"}), false},
 		{"Cursor", "cursor", hookOf(askLine, false, m{"conversation_id": "c", "permission_mode": "default"}), false},
 		{"Cursor with the Claude plugin", "claude", hookOf(askLine, false, m{"prompt_id": "p", "conversation_id": "c", "permission_mode": "default"}), false},
 		{"Cursor's version", "claude", hookOf(askLine, false, m{"prompt_id": "p", "cursor_version": "2", "permission_mode": "default"}), false},
@@ -72,7 +72,7 @@ func TestHookAsksOnlyWhereAPersonAnswers(t *testing.T) {
 		exit := Main([]string{"check", "--hook", c.host}, g.io)
 		out := g.stdout.String()
 		if c.ask {
-			want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Merge PR 31 of acme/app into main, at commit ` + gHead + `?"}}` + "\n"
+			want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"parley gate asks you: Merge PR 31 of acme/app into main, at commit ` + gHead + `?"}}` + "\n"
 			if exit != 0 || out != want || g.stderr.Len() > 0 {
 				t.Errorf("%s: exit %d %q %q", c.name, exit, out, g.stderr.String())
 			}

@@ -1,6 +1,6 @@
 # The approval gate
 
-Status: built, not released.
+Status: released since 0.7.0. The question at the terminal is built and not released.
 
 **Problem.** Nothing checked an approval. An agent could run `gh pr merge`
 with no approval. An approval named no repo, PR or commit. It stayed good
@@ -8,8 +8,9 @@ for 24 hours and could be used again. A free-text instruction from Slack
 could read as an approval, and nobody could revoke one.
 
 **Decision.** parley checks each shell command of an agent before it runs.
-A merge, a release or a delete runs only with a fresh, unused approval from
-the Slack gateway, for that exact target, asked by the same session.
+A merge, a release or a delete runs only after a person said yes to that exact
+step: at the terminal, in the question of the agent CLI, or in Slack, with a
+fresh, unused approval that the same session asked for.
 kubectl and helm never run, except through `parley kind` on a local kind
 cluster.
 
@@ -20,6 +21,14 @@ is not stopped by it. The boundary is on GitHub: see "Phase 2" below.
 ## In plain words
 
 An agent wants to merge PR 42 of `acme/app` at commit `154bec2…`.
+
+**The person is at the terminal** (Claude Code and Grok). The agent runs
+`gh pr merge 42 -R acme/app --merge --match-head-commit 154bec2…`. The gate
+checks on GitHub that the PR is open and at that commit, and the CLI asks:
+*"parley gate asks you: Merge PR 42 of acme/app into main, at commit
+154bec2…?"* Yes runs this command one time. No stops it.
+
+**The person is away, or the CLI does not ask.** The approval comes from Slack:
 
 1. It asks, and names the action in fields:
 
@@ -87,6 +96,40 @@ Every other answer denies: refused, revoked, chosen, an unknown word, no
 answer, an error. An instruct post never approves: the judge reads only
 `post.decision` and `post.answer` rows of the gateway.
 
+## The question at the terminal
+
+The hook answers `ask`, and the CLI shows its own prompt. parley stores nothing,
+so there is no approval that an agent can write or use again.
+
+- **The CLI must be known to ask.** A CLI that does not know `ask` runs the
+  command. So the gate looks at the input of the hook, not at the name in the
+  hook command: Codex loads the hooks of a Claude plugin too. Every other CLI,
+  and every other mode, gets the refusal.
+- **The text comes from the command and from GitHub**, and never from the agent:
+  no title, no body, and no name with a space in it.
+- **GitHub must agree first.** For a merge the PR is open and its head is the
+  commit in the command. For a release the repo has the commit. For a delete the
+  branch is not the main one. If not, or if GitHub does not answer, the gate
+  refuses and does not ask.
+- **One step, alone on its line.** A yes counts for the whole line, so the line
+  holds nothing else but a `cd`: no second step, no loop, no `$(…)`.
+- **`PARLEY_APPROVAL` in front** means the way through Slack, as before.
+
+| CLI | Asks | Where from |
+|---|---|---|
+| Claude Code | in the modes default, acceptEdits, plan and auto. Not with skipped permissions or dontAsk | its documents; with `-p` and nobody there the command does not run (tested with 2.1.353) |
+| Grok | in each mode | its guide: only a person answers the prompt of a hook |
+| Cursor | no | it asks only from `beforeShellExecution`, which parley does not use yet |
+| Codex | no | `ask` is not supported there: the command runs |
+
+In Claude Code an installed mod can answer in place of the person.
+
+### Never, also with a yes
+
+- a delete of a repo, of its main branch, or of the tag of a release;
+- a force push, and a push to `main` or `master`;
+- `kubectl` and `helm`, but for `parley kind`.
+
 ## What may run: an allow-list
 
 The gate reads every command of a line: the commands of `;`, `&&`, `|`,
@@ -94,22 +137,26 @@ subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
 `find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
 others. A command of `gh` or `git` runs with no approval only when it is on
 the safe list. `kubectl`, `helm` and `hub` never run. `curl`, `wget`,
-`http`, `https` and `xh` never run when a word names `github.com` or is not
-literal: use `gh`.
+`http`, `https` and `xh` never run when a word names `github.com` or the gate
+cannot read the host: use `gh`.
+
+A `gh` command that only reads may hold variables, `gh pr view "$N" -R "$R"`:
+whatever they are, it changes nothing.
 
 | Tool | Safe with no approval |
 |---|---|
-| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; and one push form: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
-| gh | pr view, list, create, diff, checks, comment, status, checkout; issue view, list, create, comment, status; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; run view, list, watch; release view, list; repo view; workflow view, list; auth status; `api` GET of a path under `repos/<owner>/<repo>/` |
+| git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec with a destination; `tag` to list or delete locally; `config` to read; `remote` to list; `ls-remote`, `merge-tree`, `archive`; `-c` for a name, an email, `http.postBuffer` and a few more that start nothing; and one push form, also with `-q`: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master, release*, v* or HEAD. With a full target git does not use the remote's configured push refspecs (a test with a real git proves it). |
+| gh | reads, also with variables: pr view, list, diff, checks, status; issue view, list, status; run view, list, watch; release view, list; repo view, list; workflow view, list; secret list (names only). Written out: pr create, comment, checkout; issue create, comment; release and run download; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; auth status; `api` GET of `rate_limit` or a path under `repos/<owner>/<repo>/`, where a variable may stand after `repos/`, in double quotes |
 | kubectl, helm | nothing; `parley kind <cluster> kubectl …` runs on a local kind cluster |
 | hub | nothing |
-| curl, wget, http, https, xh | a call with literal words only, none of which names `github.com` |
+| curl | a call whose host is written out and is not `github.com`; a variable may stand in the path, in the port of this machine, and in the value of `-o`, `-H`, `-d` and the like |
+| wget, http, https, xh | a call with literal words only, none of which names `github.com` |
 
 | Kind | Commands a person can approve |
 |---|---|
 | merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
 | release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
-| delete | `gh repo delete`; `gh release delete`; `gh api -X DELETE repos/…`; `git push <remote> --delete <branch>` or `:<branch>` |
+| delete | `gh release delete` without `--cleanup-tag`; `gh api -X DELETE repos/O/N/…`; `git push <remote> --delete <branch>` or `:<branch>` |
 
 Notes on the approvable commands:
 
@@ -132,16 +179,10 @@ command names it:
 |---|---|---|
 | `git push <remote> --delete <branch>` or `<remote> :<branch>` | the name, without `refs/heads/` | `repo=acme/app,target=old-feature` |
 | `gh release delete <tag> -R O/N` | the tag | `repo=acme/app,target=v1.2.3` |
-| `gh repo delete O/N` | `owner/name` | `repo=acme/app,target=acme/app` |
 | `gh api -X DELETE <path>` | the path from `repos/`: no leading `/`, no `?query`, no trailing `/` | `repo=acme/app,target=repos/acme/app/git/refs/heads/old-feature` |
 
-The target is a name, not an object. One approval for `v1.2.3` in
-`acme/app` passes each delete of that name in that repo:
-`gh release delete v1.2.3` with or without `--cleanup-tag` (which deletes
-the tag too), `git push origin --delete v1.2.3` and `git push origin
-:v1.2.3`. In the same way, `target=acme/app` passes `gh repo delete
-acme/app` and a delete of a branch named `acme/app`. Slack shows the same
-text to the person.
+The target is a name, not an object: an approval for `old` in `acme/app` passes
+each delete of that name there. Slack shows the same text to the person.
 
 A delete outside GitHub, for example of a statefs namespace, is not a
 gated command: the gate does not see it. Ask first, and act only when
@@ -299,6 +340,9 @@ parley runs the real gate on the fixture. `evals/RESULTS.md` has each run.
 
 ## Decisions
 
+- The person answers in the CLI's own question. Rejected: `parley approve <pr>`
+  typed by the person. parley would store that yes in a file, the agent runs as
+  the same user, and it can write each file that the person can write.
 - Agents reach a local kind cluster with `parley kind`, which runs the command.
   Rejected: the gate reads `kubectl --kubeconfig <file>`. The file and the words
   can change between the check and the run, and a script is not seen.

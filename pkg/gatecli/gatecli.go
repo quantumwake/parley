@@ -155,7 +155,6 @@ type hookInput struct {
 	PermissionModeCamel string `json:"permissionMode"`
 	PromptID            string `json:"prompt_id"`      // Claude Code
 	TurnID              string `json:"turn_id"`        // Codex
-	Model               string `json:"model"`          // Codex
 	CursorVersion       string `json:"cursor_version"` // Cursor
 }
 
@@ -235,7 +234,7 @@ func hookReply(host string, g IO, r gate.Result) int {
 
 	if r.Ask {
 		writeJSONLine(g.Stdout, map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": r.Reason,
+			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "parley gate asks you: " + r.Reason,
 		}})
 		return 0
 	}

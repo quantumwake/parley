@@ -5,6 +5,18 @@ its GitHub release.
 
 ## Unreleased
 
+- **The approval gate asks you at the terminal.** In Claude Code and Grok, an
+  agent that wants to merge, release or delete runs the exact command, and you
+  answer yes or no in the CLI. The question names the repo, the PR or tag, and
+  the commit, which the gate checks on GitHub first. Slack stays the way when you
+  are away, and for Codex and Cursor.
+- An agent never deletes a repo, its main branch or the tag of a release, also
+  with an approval.
+- The gate lets more plain reads run: `gh pr view "$N" -R "$R"`, `gh run watch`
+  of a variable, `git ls-remote`, `git archive`, `git push -q`, and `curl` with a
+  variable in the path.
+- The gate reads more of a command line.
+
 - `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
   kind cluster, and on no other. An agent can use it: the approval gate still
   refuses a plain `kubectl` or `helm`, because that can reach production.

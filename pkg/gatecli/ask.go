@@ -23,7 +23,7 @@ func (in hookInput) asker(host string) string {
 	switch {
 	case host != "claude" && host != "grok":
 		return ""
-	case in.TurnID != "" || in.Model != "" || in.ConversationID != "" || in.CursorVersion != "":
+	case in.TurnID != "" || in.ConversationID != "" || in.CursorVersion != "":
 		return "" // Codex or Cursor
 	case in.HookEventNameCamel != "" && in.SessionIDCamel != "":
 		return "grok" // it also runs the hooks of a Claude plugin

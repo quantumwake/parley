@@ -6,6 +6,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -84,7 +85,7 @@ func runGH(ctx context.Context, path string) ([]byte, error) {
 
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
-		return nil, fmt.Errorf("gh: %s", oneLine(string(exit.Stderr)))
+		return nil, errors.New(oneLine(string(exit.Stderr)))
 	}
 
 	return out, err
