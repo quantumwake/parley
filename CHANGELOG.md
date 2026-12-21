@@ -3,6 +3,47 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.1 — sign in, and give a project or a session its own agent
+
+- **`parley login` is a guide now.** On a terminal it signs you in, then asks who
+  acts in your agent sessions (a new agent, one that you have, or your own account)
+  and where: this project, this terminal session, or all agents on this machine. It
+  shows what it will do and waits for your yes. The flags `--agent`, `--own-account`,
+  `--project`, `--session` and `--default` answer the questions, and the yes is still
+  yours. `--no-guide` only signs in. In a script or an agent session it works as before.
+- **A profile for one terminal session.** Every agent that you start in that terminal
+  uses it, and another terminal does not. `parley profile use <name> --session` at a
+  prompt does this too from now on. A choice that you made there with an earlier
+  version keeps its meaning: it is for your own commands only. A new choice in the same
+  terminal takes its place.
+- `parley setup` asks the same questions, with one summary and one yes for all of it.
+  Before, the profile that you signed in with was the machine default without a
+  question. Now that is a choice.
+- **Who a project, a terminal or the whole machine acts as is for a person at a
+  terminal to say.** This is the rule for `parley login`, `parley setup`, `parley tui`
+  and `parley profile use`. An agent chooses for its own session only, with
+  `parley profile use <name> --session`. A script sets `PARLEY_PROFILE`, or makes the
+  default with `parley profile create <name> --use`.
+- `parley tui` asks where a new profile is used, with the same three choices. Before,
+  a first run made it the machine default without a question.
+- Before you say yes, `parley login` and `parley setup` say when a new agent takes the
+  place of another one: the new one does not see the channels of the old one until you
+  give them.
+- `parley login` in a project that has an agent signs in the person who made it, not
+  the agent. On a machine with no profile it makes the one for statefs.io.
+- `parley agent create` and `parley agent attach` take `--project`, `--session` and
+  `--default`, and sign you in first when that is necessary. When a step fails, the
+  seat, the key and the profile are removed again.
+- The directory decides who can make agents. parley shows its answer, and does not say
+  any more that you must be an admin. When an organization limits how many agents one
+  person can make, parley shows the limit and how to end one.
+- An agent that is made for one session ends when it is not used for 7 days. You can
+  still read its channels and recordings. The session is told what happened, and what
+  to do.
+- parley keeps `.parley-profile` out of your git commits when these commands or
+  `parley profile use <name> --project` write it. A file that git tracks already stays
+  tracked: take it out with `git rm --cached .parley-profile`.
+
 ## 0.9.0 — the approval gate asks you at the terminal
 
 - **The approval gate asks you at the terminal.** In Claude Code and Grok, an

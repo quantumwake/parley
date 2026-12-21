@@ -219,7 +219,7 @@ func TestAgentAttachLeavesAnOldKeyAlone(t *testing.T) {
 
 	for what, run := range map[string]func() error{
 		"attach": func() error { _, err := attach(t, env, nil, "bot-1"); return err },
-		"create": func() error { return agentCreate(context.Background(), env, []string{"bot-1"}, &bytes.Buffer{}) },
+		"create": func() error { return agentCreate(context.Background(), env, []string{"bot-1"}, nil, &bytes.Buffer{}) },
 	} {
 		if err := run(); err == nil || !strings.Contains(err.Error(), "already has a profile bot-1 (") || len(d.tokens) != 0 || !slices.Equal(profile.List(), []string{"sso"}) {
 			t.Errorf("%s: %v; %d tokens, profiles %v", what, err, len(d.tokens), profile.List())

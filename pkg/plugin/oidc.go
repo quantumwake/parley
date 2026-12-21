@@ -142,6 +142,22 @@ func RequireSignIn(env Env) error {
 	return nil
 }
 
+// SignInNeeded says whether only a new `parley login` helps env's profile: it
+// holds no sign-in, or the provider ended it. It renews an id_token that is
+// about to expire, as every command does.
+func SignInNeeded(ctx context.Context, env Env) (bool, error) {
+	c, err := OIDCClient(env)
+	if err != nil {
+		return false, err
+	}
+
+	if _, err = c.IDToken(ctx); SignInLost(err) {
+		return true, nil
+	}
+
+	return false, err
+}
+
 // idTokenExit3 is how the statefs client reports `parley auth id-token`
 // exiting oidcauth.ExitSignInRequired: it keeps only the exit status and
 // the command's stderr, as text.

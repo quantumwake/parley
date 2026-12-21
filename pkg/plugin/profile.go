@@ -34,6 +34,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/netfence"
+	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
@@ -146,7 +147,7 @@ func selectProfile() (profile.Selection, error) { return selectProfileWith(true)
 // --profile: without it, it is the profile the session acts for on its
 // own (actas.go).
 func selectProfileWith(useFlag bool) (profile.Selection, error) {
-	in := profile.Inputs{Env: os.Getenv("PARLEY_PROFILE"), Session: SessionFromEnv()}
+	in := profile.Inputs{Env: os.Getenv("PARLEY_PROFILE"), Session: SessionFromEnv(), Terminal: startedIn()}
 	if f := profileFlag.Load(); f != nil && useFlag {
 		in.Flag = *f
 	}
@@ -161,6 +162,23 @@ func selectProfileWith(useFlag bool) (profile.Selection, error) {
 		}
 	}
 
+	return profile.Select(in)
+}
+
+// startedIn is where this process may have been started: the terminal session
+// of the agent is one of them. Tests replace it.
+var startedIn = procsession.Above
+
+// ThisTerminal is the session of the terminal that a person is at. An agent
+// that starts there later finds a profile pinned to it. ok is false when
+// parley cannot tell. Tests replace it.
+var ThisTerminal = procsession.Terminal
+
+// ProfileHere is the profile for an agent that starts now in this terminal and
+// this directory. --profile and PARLEY_PROFILE of this command do not count.
+func ProfileHere() (profile.Selection, error) {
+	in := profile.Inputs{Terminal: startedIn()}
+	in.CWD, _ = os.Getwd()
 	return profile.Select(in)
 }
 

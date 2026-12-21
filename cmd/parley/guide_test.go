@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,9 @@ func guideWorld(t *testing.T) (do setupActions, did *[]string) {
 	t.Helper()
 	isolatedProfiles(t)
 	t.Cleanup(func() { plugin.SetProfileFlag("") })
+	old := hasTerminal
+	hasTerminal = func() bool { return true }
+	t.Cleanup(func() { hasTerminal = old })
 	did = &[]string{}
 	note := func(s string) { *did = append(*did, s) }
 	return setupActions{
@@ -36,8 +40,10 @@ func guideWorld(t *testing.T) (do setupActions, did *[]string) {
 		Create: func(args []string) error { note("create " + strings.Join(args, " ")); return nil },
 		Login:  func(context.Context, *prompt) error { note("login"); return nil },
 		Enroll: func(_ context.Context, url string) error { note("enroll " + url); return nil },
-		Agent:  func(_ context.Context, _ *prompt, name string) error { note("agent " + name); return nil },
-		Attach: func(context.Context, *prompt) error { note("attach"); return nil },
+		Seat: func(ctx context.Context, _ *prompt, name string, first *setupFirst) error {
+			note("seat " + name + ": " + strings.Join(first.lines, "; "))
+			return first.do(ctx)
+		},
 	}, did
 }
 
@@ -50,23 +56,21 @@ func runGuide(t *testing.T, do setupActions, typed string) (out, asked string, e
 }
 
 func TestGuidedSetup(t *testing.T) {
-	const mine = "https://directory.example.com"
+	const mine, hooks = "https://directory.example.com", "add its hooks and skill to each agent CLI it finds"
 	for _, c := range []struct {
 		name, typed string
 		did         []string
 		on          bool
 		next        string
 	}{
-		{"every default: statefs.io, a login, a new agent, all sessions", "\n\n\n\n\n",
-			[]string{"hosts, parley on", "create statefs-io --directory " + defaultDirectory + " --auth oidc --use", "login", "agent my-agents"}, true, "parley whoami"},
-		{"statefs.ai cannot be chosen, and is asked again", "3\n2\n" + mine + "\n3\n1\n1\n",
-			[]string{"hosts, parley on", "create directory-example-com --directory " + mine + " --auth oidc --use", "login"}, true, "parley whoami"},
-		{"a key at my own statefs, projects only", "2\nnot a url\n" + mine + "\n4\n" + mine + "/enroll#en_abc\n2\n1\n",
-			[]string{"hosts, parley off", "create directory-example-com-key --directory " + mine + " --auth keypair --use", "enroll " + mine + "/enroll#en_abc"}, false, "parley enable --project"},
-		{"no sign-in now, sessions only", "1\n5\n3\n1\n",
+		{"every default: statefs.io, a login, all sessions", "\n\n\n",
+			[]string{"create statefs-io --directory " + defaultDirectory + " --auth oidc", "login", "seat statefs-io: be on for all sessions on this machine; " + hooks, "hosts, parley on"}, true, "parley whoami"},
+		{"statefs.ai cannot be chosen, and is asked again", "3\n2\n" + mine + "\n1\n1\n",
+			[]string{"create directory-example-com --directory " + mine + " --auth oidc", "login", "seat directory-example-com: be on for all sessions on this machine; " + hooks, "hosts, parley on"}, true, "parley whoami"},
+		{"a key at my own statefs, projects only", "2\nnot a url\n" + mine + "\n2\n" + mine + "/enroll#en_abc\n2\n",
+			[]string{"seat directory-example-com-key: be off, except in projects you turn on; " + hooks + "; enroll a key at " + mine, "hosts, parley off", "create directory-example-com-key --directory " + mine + " --auth keypair", "enroll " + mine + "/enroll#en_abc"}, false, "parley enable --project"},
+		{"no sign-in now, sessions only", "1\n3\n3\n1\n",
 			[]string{"hosts, parley off"}, false, "parley scope on --session"},
-		{"a login, then an agent that is there", "1\n2\n1\n1\n",
-			[]string{"hosts, parley on", "create statefs-io --directory " + defaultDirectory + " --auth oidc --use", "login", "attach"}, true, "parley whoami"},
 		{"the last answer is no", "1\n3\n2\n2\n", nil, true, "nothing changed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -103,7 +107,7 @@ func TestGuidedSetupWithoutAnAnswerChangesNothing(t *testing.T) {
 		"gone before the yes":          "1\n3\n2\n",
 		"three wrong answers":          "9\nx\n0\n",
 		"three times statefs.ai":       "3\n3\n3\n",
-		"a link for another directory": "1\n4\n" + strings.Repeat("https://other.example.com/enroll#en_secret\n", 3),
+		"a link for another directory": "1\n2\n" + strings.Repeat("https://other.example.com/enroll#en_secret\n", 3),
 	} {
 		t.Run(name, func(t *testing.T) {
 			do, did := guideWorld(t)
@@ -151,6 +155,13 @@ func TestGuidedSetupNeedsATerminal(t *testing.T) {
 	if !errors.Is(err, errSetupNeedsTerminal) || len(*did) != 0 {
 		t.Fatalf("err = %v, did %v", err, *did)
 	}
+
+	// An agent that has one must not answer for the person.
+	t.Setenv("CLAUDECODE", "1")
+	_, asked, err := runGuide(t, do, "\n\n\n\n\n")
+	if !errors.Is(err, plugin.ErrActAsRefused) || len(*did) != 0 || asked != "" || !scope.Machine().On {
+		t.Fatalf("in an agent session: %v, did %v, asked %q", err, *did, asked)
+	}
 }
 
 // A machine that is set up already is asked first, and keeping its profile
@@ -175,14 +186,14 @@ func TestGuidedSetupKeepsTheProfileInUse(t *testing.T) {
 	}
 }
 
-// A sign-in that fails says so: parley is set up, and not signed in.
+// A sign-in that fails says so, and nothing is set up.
 func TestGuidedSetupSaysWhenTheSignInFails(t *testing.T) {
-	do, _ := guideWorld(t)
+	do, did := guideWorld(t)
 	failed := errors.New("the code expired")
 	do.Login = func(context.Context, *prompt) error { return failed }
-	out, _, err := runGuide(t, do, "\n\n\n\n\n")
-	if !errors.Is(err, failed) || !strings.Contains(err.Error(), "not signed in") || out != "" {
-		t.Fatalf("err = %v, out = %q", err, out)
+	out, _, err := runGuide(t, do, "\n\n\n")
+	if !errors.Is(err, failed) || !strings.Contains(err.Error(), "not signed in") || out != "" || slices.ContainsFunc(*did, func(s string) bool { return strings.HasPrefix(s, "hosts") }) {
+		t.Fatalf("err = %v, out = %q, did %v", err, out, *did)
 	}
 }
 
@@ -337,5 +348,49 @@ func TestCtrlCEndsAQuestion(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: the question stayed", name)
 		}
+	}
+}
+
+// parley setup has one summary and one yes, for the machine and for the agent.
+func TestGuidedSetupHasOneYes(t *testing.T) {
+	for name, c := range map[string]struct {
+		typed, chosen string
+		did           int
+	}{
+		"yes": {"1\nbot\n1\n1\n", "bot", 1},
+		"no":  {"1\nbot\n1\n2\n", "sso", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, d, shop := inShop(t)
+			did := 0
+			said, err := guide(t, seatGuide{env: env, setup: &setupFirst{lines: []string{"be on"}, do: func(context.Context) error {
+				did++
+				if len(d.seats) != 0 {
+					t.Error("the agent came first")
+				}
+
+				return nil
+			}}}, c.typed)
+			if (c.did == 0) != errors.Is(err, errSaidNo) || (c.did == 1 && err != nil) || did != c.did || chosenIn(t, "", shop) != c.chosen {
+				t.Errorf("%v, did %d, acts as %s\n%s", err, did, chosenIn(t, "", shop), said)
+			}
+
+			has(t, said, "parley will:\n  - be on\n  - make the agent bot")
+			if strings.Count(said, "Go ahead?") != 1 || strings.Contains(said, "Restart") {
+				t.Errorf("it says:\n%s", said)
+			}
+		})
+	}
+
+	// A place that has its agent keeps it, and the machine is still set up.
+	env, _, _ := inShop(t)
+	if _, err := create(t, env, "red", "--project"); err != nil {
+		t.Fatal(err)
+	}
+
+	did := false
+	said, err := guide(t, seatGuide{env: env, setup: &setupFirst{lines: []string{"be on"}, do: func(context.Context) error { did = true; return nil }}}, "1\n")
+	if err != nil || !did || strings.Contains(said, "Who acts") {
+		t.Errorf("%v, did %v\n%s", err, did, said)
 	}
 }

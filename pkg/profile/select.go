@@ -15,12 +15,13 @@ type Source string
 // The ladder, first match wins. It mirrors the identity ladder: the most
 // specific choice beats the broadest, and nothing chosen means legacy.
 const (
-	SourceFlag    Source = "--profile"
-	SourceEnv     Source = "PARLEY_PROFILE"
-	SourceSession Source = "session pin"
-	SourceProject Source = "project pin (" + ProjectFile + ")"
-	SourceDefault Source = "machine default (~/.parley/default)"
-	SourceLegacy  Source = "legacy (no profile chosen)"
+	SourceFlag     Source = "--profile"
+	SourceEnv      Source = "PARLEY_PROFILE"
+	SourceSession  Source = "session pin"
+	SourceTerminal Source = "terminal pin"
+	SourceProject  Source = "project pin (" + ProjectFile + ")"
+	SourceDefault  Source = "machine default (~/.parley/default)"
+	SourceLegacy   Source = "legacy (no profile chosen)"
 )
 
 // ProjectFile pins a working directory to a profile.
@@ -38,10 +39,11 @@ func (s Selection) Legacy() bool { return s.Name == "" || s.Name == Legacy }
 
 // Inputs are what the ladder reads besides the files under Home.
 type Inputs struct {
-	Flag    string // --profile
-	Env     string // PARLEY_PROFILE
-	Session string // this process's session id
-	CWD     string // the working directory a project pin is read from
+	Flag     string   // --profile
+	Env      string   // PARLEY_PROFILE
+	Session  string   // this process's session id
+	Terminal []string // the sessions this process may have been started in, the nearest first
+	CWD      string   // the working directory a project pin is read from
 }
 
 // Select walks the ladder:
@@ -49,9 +51,11 @@ type Inputs struct {
 //  1. --profile
 //  2. PARLEY_PROFILE
 //  3. the session pin, ~/.parley/sessions/<sid>/profile
-//  4. .parley-profile in cwd, or inside a git repository in a parent up to its root
-//  5. ~/.parley/default
-//  6. legacy
+//  4. the pin of the terminal session that this process was started in,
+//     ~/.parley/sessions/<sid>/terminal-profile
+//  5. .parley-profile in cwd, or inside a git repository in a parent up to its root
+//  6. ~/.parley/default
+//  7. legacy
 //
 // A rung that names a profile wins even if that profile does not exist:
 // the caller then refuses to act rather than falling through to another
@@ -69,6 +73,17 @@ func Select(in Inputs) (Selection, error) {
 	if path := SessionPinPath(in.Session); path != "" {
 		if v, ok, err := readPin(path); err != nil || ok {
 			return pinned(v, SourceSession, path, err)
+		}
+	}
+
+	for _, id := range in.Terminal {
+		path := terminalPinPath(id)
+		if path == "" {
+			continue
+		}
+
+		if v, ok, err := readPin(path); err != nil || ok {
+			return pinned(v, SourceTerminal, path, err)
 		}
 	}
 
@@ -143,6 +158,29 @@ func ProjectRoot(cwd string) string {
 	}
 
 	return dir
+}
+
+// PinDir is the directory a project pin for cwd goes in: where the pin that
+// applies now is, else the root of the git repository, else cwd. For a linked
+// worktree it is the root of the main checkout, whose pin covers them all.
+func PinDir(cwd string) string {
+	if path, ok := ProjectFileFor(cwd, ProjectFile); ok {
+		return filepath.Dir(path)
+	}
+
+	root := ProjectRoot(cwd)
+	if main := mainWorktree(filepath.Join(root, ".git")); main != "" {
+		return main
+	}
+
+	return root
+}
+
+// IsMainCheckout says that dir is the root of a repository with linked
+// worktrees. A project pin there is for all of them.
+func IsMainCheckout(dir string) bool {
+	trees, err := os.ReadDir(filepath.Join(dir, ".git", "worktrees"))
+	return err == nil && len(trees) > 0
 }
 
 // skipCheckout is a repository root whose project files are not read.
@@ -292,6 +330,12 @@ func DefaultPinPath() string { return filepath.Join(Home(), "default") }
 // id that could not be a directory name.
 func SessionPinPath(session string) string { return SessionFile(session, "profile") }
 
+// terminalPinPath is the choice for the agents of a terminal session. It is a
+// file of its own: the session pin of a tab, which parley 0.9.0 wrote too, is
+// for the person's own commands there, and an agent that runs in the tab must
+// not change who it is when parley is updated.
+func terminalPinPath(session string) string { return SessionFile(session, "terminal-profile") }
+
 // SessionFile is ~/.parley/sessions/<sid>/<name>, or "" for a session id
 // that could not be a directory name.
 func SessionFile(session, name string) string {
@@ -345,6 +389,29 @@ func PinSession(session, name string) error {
 	}
 
 	return writeAtomic(path, []byte(name+"\n"), 0o600)
+}
+
+// PinTerminal makes a terminal session use name: the agents that are started in
+// it, and the person's own commands, whose earlier pin there ends.
+func PinTerminal(session, name string) error {
+	path := terminalPinPath(session)
+	if path == "" {
+		return errors.New("profile use --session: no usable session id")
+	}
+
+	if err := checkUsable(name); err != nil {
+		return err
+	}
+
+	if err := writeAtomic(path, []byte(name+"\n"), 0o600); err != nil {
+		return err
+	}
+
+	if err := os.Remove(SessionPinPath(session)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(err, os.Remove(path))
+	}
+
+	return nil
 }
 
 // PinProject makes cwd use name (all harnesses that run there).

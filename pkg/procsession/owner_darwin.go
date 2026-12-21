@@ -25,6 +25,16 @@ func startTime(pid int) (string, bool) {
 	return fmt.Sprintf("%d.%06d", t.Sec, t.Usec), true
 }
 
+// parentOf is the parent of a process, 0 when it cannot be read.
+func parentOf(pid int) int {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
+		return 0
+	}
+
+	return int(k.Eproc.Ppid)
+}
+
 // ttyName is the device name of the process's controlling terminal
 // (ttys003), found by its device number among /dev/ttys*.
 func ttyName(pid int) string {

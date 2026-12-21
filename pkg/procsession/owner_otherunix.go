@@ -6,6 +6,8 @@ package procsession
 // so a reused pid could be taken for an earlier owner.
 func startTime(int) (string, bool) { return "", false }
 
+func parentOf(int) int { return 0 }
+
 func ttyName(int) string { return "" }
 
 // platformMachineID is not read on this OS: the hostname stands in.

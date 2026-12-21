@@ -41,7 +41,7 @@ import (
 var valueFlags = map[string]bool{}
 
 func init() {
-	for _, f := range strings.Fields(`access allow-host amends as auth caps claim client-id cwd decide description diff dir directory
+	for _, f := range strings.Fields(`access agent allow-host amends as auth caps claim client-id cwd decide description diff dir directory
 		done-when edition evidence-kind evidence gate-timeout-ms gate goal identity idle judge kind label limit
 		flow issuer listen mark mode name network not-checked objective on-unreachable out outcome owner part-of
 		passphrase-file pick q redirect-port refused-by refused-who reply-to scopes session-id shipped-in stage state statefs-ai
@@ -290,9 +290,10 @@ func profileShow(args []string) error {
 	return nil
 }
 
-func profileCreate(args []string) error {
+// newProfile makes the profile that the arguments ask for. use is --use.
+func newProfile(args []string) (f profile.File, use bool, err error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New("profile create needs a name: parley profile create <name> (sign in at statefs.io), or parley profile create <name> --directory URL [--auth oidc|keypair] [--tenant T] [--network loopback|private|any]")
+		return f, false, errors.New("profile create needs a name: parley profile create <name> (sign in at statefs.io), or parley profile create <name> --directory URL [--auth oidc|keypair] [--tenant T] [--network loopback|private|any]")
 	}
 
 	name, args := args[0], args[1:]
@@ -305,7 +306,7 @@ func profileCreate(args []string) error {
 	ai := fs.String("statefs-ai", "", "turn statefs.ai on for this profile with this API URL (default: off)")
 	edition := fs.String("edition", "", "oss or statefs.ai (recorded; oss refuses --statefs-ai)")
 	envOverride := fs.Bool("allow-env-override", false, "let STATEFS_* from the environment override this profile")
-	use := fs.Bool("use", false, "make it the machine default as well")
+	useIt := fs.Bool("use", false, "make it the machine default as well")
 	authKind := fs.String("auth", profile.AuthOIDC, "oidc (parley login; the default) or keypair (parley enroll)")
 	issuer := fs.String("issuer", "", "oidc: the identity provider's issuer URL (default: the one the directory lists)")
 	clientID := fs.String("client-id", "", "oidc: the public client_id, never a secret (default: the directory's)")
@@ -313,11 +314,11 @@ func profileCreate(args []string) error {
 	scopes := fs.String("scopes", "offline_access", "oidc: comma-separated scopes; openid is always sent, offline_access is what lets a long wait refresh unattended")
 	redirectPort := fs.Int("redirect-port", 0, "oidc: a fixed loopback port for a provider that needs an exact redirect URI")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return f, false, err
 	}
 
 	if fs.NArg() > 0 {
-		return fmt.Errorf("profile create: unexpected %q", fs.Arg(0))
+		return f, false, fmt.Errorf("profile create: unexpected %q", fs.Arg(0))
 	}
 
 	given := map[string]bool{}
@@ -336,10 +337,10 @@ func profileCreate(args []string) error {
 
 	scope, err := chooseScope(*network, *directory)
 	if err != nil {
-		return err
+		return f, false, err
 	}
 
-	f := profile.File{
+	f = profile.File{
 		Version:          profile.Version,
 		Name:             name,
 		Edition:          *edition,
@@ -364,41 +365,46 @@ func profileCreate(args []string) error {
 			fmt.Fprintf(os.Stderr, "note: %s lists no sign-in provider this machine can use (%v); the profile enrolls a key instead (parley enroll). For a sign-in, pass --auth oidc with --issuer and --client-id.\n", f.Directory, err)
 			*authKind, *scopes = profile.AuthKeypair, ""
 		default:
-			return err
+			return f, false, err
 		}
 	}
 
 	if f.Auth, err = authFlags(*authKind, *issuer, *clientID, *flow, *scopes, *redirectPort); err != nil {
-		return err
+		return f, false, err
 	}
 
 	if *ai != "" {
 		f.StatefsAI = &profile.StatefsAI{API: strings.TrimRight(*ai, "/")}
 	}
 
-	if err := profile.Create(f); err != nil {
+	return f, *useIt, profile.Create(f)
+}
+
+func profileCreate(args []string) error {
+	f, use, err := newProfile(args)
+	if err != nil {
 		return err
 	}
 
-	paths := profile.PathsFor(name)
+	paths := profile.PathsFor(f.Name)
 	if p := newPrinter(os.Stdout); p.Styled() {
-		return profileCreated(p, f, paths, *use)
+		return profileCreated(p, f, paths, use)
 	}
 
-	fmt.Printf("created profile %s (%s)\ndirectory: %s\nnetwork:   %s\nstatefs.ai: %s\n", name, paths.Config, orNone(f.Directory), scopeOf(f), onOff(f.StatefsAI != nil))
-	if *use {
-		if err := profile.UseDefault(name); err != nil {
+	fmt.Printf("created profile %s (%s)\ndirectory: %s\nnetwork:   %s\nstatefs.ai: %s\n", f.Name, paths.Config, orNone(f.Directory), scopeOf(f), onOff(f.StatefsAI != nil))
+	if use {
+		if err := profile.UseDefault(f.Name); err != nil {
 			return err
 		}
-		fmt.Printf("machine default is now %s\n", name)
+		fmt.Printf("machine default is now %s\n", f.Name)
 	}
 
 	if f.UsesOIDC() {
-		fmt.Printf("auth:      oidc, %s (client %s, flow %s)\nnext: parley --profile %s login\n", f.Auth.Issuer, f.Auth.ClientID, flowOf(f.Auth.Flow), name)
+		fmt.Printf("auth:      oidc, %s (client %s, flow %s)\nnext: parley --profile %s login\n", f.Auth.Issuer, f.Auth.ClientID, flowOf(f.Auth.Flow), f.Name)
 		return nil
 	}
 
-	fmt.Printf("next: parley --profile %s enroll '<enrollment url>'\n", name)
+	fmt.Printf("next: parley --profile %s enroll '<enrollment url>'\n", f.Name)
 	return nil
 }
 
@@ -532,17 +538,34 @@ func profileUse(args []string) error {
 	name, args := args[0], args[1:]
 	fs := flag.NewFlagSet("profile use", flag.ContinueOnError)
 	session := fs.Bool("session", false, "this session only")
-	sessionID := fs.String("session-id", plugin.SessionFromEnv(), "session id for --session")
+	sessionID := fs.String("session-id", "", "session id for --session (default: this session, or this terminal session and the agents that you start in it)")
 	project := fs.Bool("project", false, "this working directory ("+profile.ProjectFile+")")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	// An agent chooses for its own session only. The rest is for a person.
+	host := plugin.HostSessionFromEnv()
+	if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
+		if err := atTerminal("the profile of a project, a terminal or this machine"); err != nil {
+			return err
+		}
+	}
+
 	if *session {
-		if *sessionID == "" {
+		here := agentPlace{session: true, sessionID: *sessionID}
+		if id, ok := plugin.ThisTerminal(); here.sessionID == "" && ok && host == "" {
+			here.sessionID, here.terminal = id, true
+		}
+
+		if here.sessionID == "" {
+			here.sessionID = plugin.SessionFromEnv()
+		}
+
+		if here.sessionID == "" {
 			return errors.New("profile use --session: no session id (Claude, Grok, Codex, Cursor, or PARLEY_SESSION; or pass --session-id, or use --project)")
 		}
-		if err := profile.PinSession(*sessionID, name); err != nil {
+		if err := here.put(name); err != nil {
 			return err
 		}
 		fmt.Printf("this session uses profile %s\n", name)
@@ -553,7 +576,7 @@ func profileUse(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := profile.PinProject(cwd, name); err != nil {
+		if err := (agentPlace{project: true, dir: cwd}).put(name); err != nil {
 			return err
 		}
 		fmt.Printf("this project uses profile %s (%s)\n", name, profile.ProjectFile)

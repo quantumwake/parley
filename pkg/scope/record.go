@@ -286,6 +286,51 @@ func commonDir(root string) (dir string, linked bool) {
 	return realPath(git), false
 }
 
+// InGit is true when root is the root of a checkout.
+func InGit(root string) bool {
+	git, _ := commonDir(root)
+	return git != ""
+}
+
+// ExcludeFromGit keeps a file of the checkout at root out of commits: it adds
+// the name to info/exclude in the git folder, which is this machine's own and
+// not part of the repository. It does nothing outside a checkout.
+func ExcludeFromGit(root, name string) error {
+	git, _ := commonDir(root)
+	if git == "" {
+		return nil
+	}
+
+	path := filepath.Join(git, "info", "exclude")
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	for line := range strings.Lines(string(b)) {
+		if strings.TrimSpace(line) == name {
+			return nil
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+
+	line := name + "\n"
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		line = "\n" + line
+	}
+
+	_, err = f.WriteString(line)
+	return errors.Join(err, f.Close())
+}
+
 func from(base, path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)

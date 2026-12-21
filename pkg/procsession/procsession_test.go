@@ -1,8 +1,11 @@
 package procsession
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -127,5 +130,74 @@ func TestDescribeAndDisplay(t *testing.T) {
 	o = Owner{PID: 77, How: HowParent}
 	if o.Display() != "proc:77" || !strings.Contains(o.Describe(), "start time unknown") {
 		t.Fatalf("%q / %q", o.Display(), o.Describe())
+	}
+}
+
+// An agent that is started in a terminal tab runs its commands without a
+// terminal. They still find the tab, and a tab beside it is another one.
+func TestTheTerminalIsFoundFromBelow(t *testing.T) {
+	if os.Getenv("PROCSESSION_SAY") != "" {
+		if os.Getenv("PROCSESSION_SAY") == "blind" {
+			Above = func() []string { return nil }
+		}
+
+		id, ok := Terminal()
+		fmt.Printf("terminal=%s,%v above=%s\n", id, ok, strings.Join(Above(), ","))
+		return
+	}
+
+	script, err := exec.LookPath("script")
+	if err != nil || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
+		t.Skip("no terminal to make here")
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// In one tab: a command at the prompt, then one that an "agent" starts in
+	// a session of its own, without the terminal.
+	say := "'" + self + "' -test.run '^TestTheTerminalIsFoundFromBelow$'"
+	how := "1"
+	tab := func() (at, below string) {
+		t.Helper()
+		inner := say + `; perl -e 'use POSIX; if (!fork) { setsid(); exec @ARGV } wait' ` + say
+		args := []string{"-q", "/dev/null", "/bin/sh", "-c", inner}
+		if runtime.GOOS == "linux" {
+			args = []string{"-qec", inner, "/dev/null"}
+		}
+
+		cmd := exec.Command(script, args...)
+		cmd.Env = append(os.Environ(), "PROCSESSION_SAY="+how)
+		cmd.Stdin = strings.NewReader("")
+		out, _ := cmd.CombinedOutput()
+		said := regexp.MustCompile(`terminal=\S* above=\S*`).FindAllString(string(out), -1)
+		if len(said) != 2 {
+			t.Fatalf("it said %q", out)
+		}
+
+		return said[0], said[1]
+	}
+
+	at, below := tab()
+	id, ok := strings.CutPrefix(at, "terminal=")
+	id, rest, _ := strings.Cut(id, ",")
+	if !ok || !strings.HasPrefix(rest, "true") {
+		t.Fatalf("at the prompt: %s", at)
+	}
+
+	if !strings.HasPrefix(below, "terminal=,false") || !strings.Contains(below, id) {
+		t.Errorf("the agent's command does not find %s: %s", id, below)
+	}
+
+	if _, other := tab(); strings.Contains(other, id) {
+		t.Errorf("another tab finds %s", id)
+	}
+
+	// A choice that nothing below could find must not be offered.
+	how = "blind"
+	if at, _ := tab(); !strings.Contains(at, ",false") {
+		t.Errorf("it offers a terminal that it does not find: %s", at)
 	}
 }

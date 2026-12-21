@@ -249,7 +249,7 @@ func resumeIn(cwd, command, id string) string {
 		return fmt.Sprintf("cannot resume: its directory %s no longer exists (session %s)", cwd, id)
 	}
 
-	return fmt.Sprintf("cd %s && %s", shellQuote(cwd), command)
+	return fmt.Sprintf("cd %s && %s", ShellQuote(cwd), command)
 }
 
 // validSessionID accepts what a Claude Code session id looks like. The id is
@@ -496,7 +496,8 @@ func startedAt(m store.Namespace) time.Time {
 	return time.Time{}
 }
 
-func shellQuote(s string) string {
+// ShellQuote is s as one word of a shell command.
+func ShellQuote(s string) string {
 	for _, r := range s {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '/' || r == '.' || r == '_' || r == '-') {
 			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

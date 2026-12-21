@@ -35,8 +35,9 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	fs := flag.NewFlagSet("agent attach", flag.ContinueOnError)
 	as := fs.String("as", "", "the name of the profile that holds the key (default: the agent's name)")
 	capsFlag := fs.String("caps", "", "what the new key may do: some of read,write,own (default: what the agent's other keys may do)")
-	use := fs.Bool("use", false, "make the agent's profile this machine's default")
-	if err := fs.Parse(rest); err != nil {
+	var place agentPlace
+	place.flags(fs)
+	if err := fs.Parse(joinSession(rest)); err != nil {
 		return err
 	}
 
@@ -46,11 +47,24 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return fmt.Errorf("agent attach: unexpected %q", fs.Arg(0))
 	}
 
-	if err := agentPerson(env, "agent attach"); err != nil {
+	if err := personProfile(env, "agent attach"); err != nil {
+		return err
+	}
+
+	if err := place.check("agent attach"); err != nil {
 		return err
 	}
 
 	if err := atTerminal("a new key for an agent"); err != nil {
+		return place.forPerson(err, env, "agent attach", args)
+	}
+
+	env, err := signedIn(ctx, env, p, out)
+	if err != nil {
+		return fmt.Errorf("agent attach: %w", err)
+	}
+
+	if err := hasOrg(env, "agent attach"); err != nil {
 		return err
 	}
 
@@ -76,7 +90,7 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		}
 
 		fmt.Fprintf(out, "this machine has a key of %s already, in profile %s\n", agent, prof)
-		return useAgent(prof, *use, out)
+		return place.putAndSay(prof, out)
 	}
 
 	prof := *as
@@ -112,12 +126,17 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return err
 	}
 
-	if err := enrollInto(ctx, env, prof, caps, token); err != nil {
-		return fmt.Errorf("%w%s", notAttached(ctx, env, agent, prof, token, err), strayKey(ctx, env, agent, prof, keys, kerr))
+	_, err = enrollAgent(ctx, prof, caps, token)
+	if err == nil {
+		err = ctx.Err() // stopped while the last step ran
 	}
 
-	if err := useAgent(prof, *use, out); err != nil {
-		return err
+	if err == nil {
+		err = place.putAndSay(prof, out)
+	}
+
+	if err != nil {
+		return undoAttach(ctx, env, agent, prof, token, keys, kerr, err)
 	}
 
 	fmt.Fprintf(out, "this machine now has its own key of %s (%s). The keys on other machines still work\n", agent, strings.Join(caps, ","))
@@ -156,7 +175,7 @@ func whichAgent(agents []plugin.AgentSeat, here map[string]string, me, name stri
 
 	choices := make([]choice, 0, len(mine))
 	for _, a := range mine {
-		label := a.Username + ", made " + madeAt(a.CreatedAt)
+		label := plainText(a.Username) + ", made " + madeAt(a.CreatedAt)
 		if on := a.Labels["made_on"]; on != "" {
 			label += " on " + plainText(on)
 		}
@@ -217,7 +236,7 @@ func attachRefusal(agent string, err error) error {
 	case errors.Is(err, plugin.ErrNoAccounts):
 		return fmt.Errorf("agent attach: this directory cannot do this from a person's sign-in. %s", askForURL)
 	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
-		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in, in an organization that you are an admin of. %s", agent, de.Message, askForURL)
+		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in. %s", plainText(agent), de.Message, askForURL)
 	}
 
 	return fmt.Errorf("agent attach: %w", err)
@@ -231,20 +250,42 @@ func endKeyToken(ctx context.Context, env plugin.Env, token string) {
 	_ = plugin.EndAgentKeyToken(ctx, env, token)
 }
 
-// notAttached ends the token, and puts the new profile aside when it holds no
-// key.
-func notAttached(ctx context.Context, env plugin.Env, agent, prof, token string, err error) error {
+// undoAttach takes back what agentAttach made: the token, the new key and the
+// profile. The agent and its other keys stay. What cannot be undone is named.
+func undoAttach(ctx context.Context, env plugin.Env, agent, prof, token string, before []plugin.AgentKey, berr, err error) error {
 	endKeyToken(ctx, env, token)
+	left := ""
 	if holdsKey(prof, agent) {
-		return fmt.Errorf("agent attach: this machine has its key of %s, in profile %s, but the check after it failed: %w\nTry: parley --profile %s whoami", agent, prof, err, prof)
+		left = endNewKey(ctx, env, agent, prof)
+	} else {
+		left = strayKey(ctx, env, agent, before, berr)
 	}
 
-	said := "The empty profile is put aside. You can run the command again"
-	if _, rerr := profile.Remove(prof, time.Now()); rerr != nil {
-		said = fmt.Sprintf("The empty profile %s stays: %v", prof, rerr)
+	return fmt.Errorf("agent attach: %w\n%s%s You can run the command again", err, asideProfile(env, prof), left)
+}
+
+// endNewKey revokes the key that the profile holds: the one with its
+// fingerprint, so never a key of another machine. It answers what is left.
+func endNewKey(ctx context.Context, env plugin.Env, agent, prof string) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
+	defer cancel()
+	id, err := identityfile.Read(profile.PathsFor(prof).IdentityPath(profile.File{}))
+	if err != nil {
+		return " " + agent + " has one more key at the directory now. An admin can end it in the console."
 	}
 
-	return fmt.Errorf("agent attach: %w\n%s", err, said)
+	print := plugin.KeyFingerprint(id.PublicKey)
+	keys, err := plugin.AgentKeys(ctx, env, agent)
+	i := slices.IndexFunc(keys, func(k plugin.AgentKey) bool { return print != "" && k.Fingerprint == print })
+	if err == nil && i >= 0 {
+		err = plugin.EndAgentKey(ctx, env, agent, keys[i].ID)
+	}
+
+	if err != nil || i < 0 {
+		return fmt.Sprintf(" parley could not end the new key of %s (fingerprint %s). An admin can end it in the console.", agent, print)
+	}
+
+	return " The new key is ended."
 }
 
 // holdsKey says whether the profile has a key of this agent.
@@ -266,21 +307,17 @@ func keyWorks(ctx context.Context, env plugin.Env, prof string) error {
 
 // strayKey says when the directory took the new key although this machine does
 // not hold it: its answer was lost.
-func strayKey(ctx context.Context, env plugin.Env, agent, prof string, before []plugin.AgentKey, err error) string {
-	if holdsKey(prof, agent) {
-		return ""
-	}
-
+func strayKey(ctx context.Context, env plugin.Env, agent string, before []plugin.AgentKey, err error) string {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
 	defer cancel()
 	now, nerr := plugin.AgentKeys(ctx, env, agent)
 	if err != nil || nerr != nil {
-		return ". parley could not see if the directory kept a key that no machine holds"
+		return " parley could not see if the directory kept a key that no machine holds."
 	}
 
 	for _, k := range now {
 		if !slices.ContainsFunc(before, func(b plugin.AgentKey) bool { return b.ID == k.ID }) {
-			return ". " + agent + " has one more key at the directory now (" + k.ID + "), and this machine does not hold it. An admin can end it in the console"
+			return " " + agent + " has one more key at the directory now (" + k.ID + "), and this machine does not hold it. An admin can end it in the console."
 		}
 	}
 

@@ -32,21 +32,28 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 )
 
 // cmdLogin is `parley login`: run the profile's flow, store the sign-in,
 // then settle the organization it acts in (settleOrg) and learn its seat.
+// For a person at a terminal it is a guide (seatguide.go): it also asks who
+// acts in the agent sessions, and where.
 func cmdLogin(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in link instead of opening a browser (flow pkce_loopback)")
 	org := fs.String("org", "", "the organization (tenant slug) to act in when the account holds several; remembered in the profile")
-	if err := fs.Parse(args); err != nil {
+	noGuide := fs.Bool("no-guide", false, "only sign in: ask nothing about agents")
+	var given seatAnswers
+	given.flags(fs)
+	if err := fs.Parse(joinSession(args)); err != nil {
 		return err
 	}
 
@@ -54,14 +61,41 @@ func cmdLogin(ctx context.Context, args []string) error {
 		return fmt.Errorf("login: unexpected %q", fs.Arg(0))
 	}
 
+	if err := given.check("login"); err != nil {
+		return err
+	}
+
+	if *noGuide && given.any() {
+		return errors.New("login: --no-guide goes with none of --agent, --own-account, --project, --session and --default")
+	}
+
 	opts := []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}
 	if *noBrowser {
 		opts = append(opts, oidcauth.WithOpener(func(string) error { return errors.New("--no-browser") }))
 	}
 
-	env := plugin.EnvFromProcess()
-	if err := login(ctx, env, opts, strings.TrimSpace(*org), promptFromTerminal(), os.Stdout); err != nil {
+	env, p := plugin.EnvFromProcess(), promptFromTerminal()
+	guide, err := guides(p, *noGuide, given)
+	if err != nil {
+		return err // before the sign-in: the answers cannot be used
+	}
+
+	if guide {
+		if env, err = personHere(ctx, env, p); err != nil {
+			return err
+		}
+	}
+
+	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
+		if guide {
+			return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
+		}
+
 		return err
+	}
+
+	if guide {
+		return seatGuide{env: reread(env), p: p, out: os.Stdout, given: given}.run(ctx)
 	}
 
 	if p := newPrinter(os.Stdout); p.Styled() {
@@ -74,6 +108,96 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// personHere is the profile that a person at a terminal signs in with. Where an
+// agent acts, or no profile is chosen, it is their own one for that directory,
+// and it is made when there is none. A profile that the command names (or
+// PARLEY_PROFILE) is taken as it is. The machine's default never changes.
+func personHere(ctx context.Context, env plugin.Env, p *prompt) (plugin.Env, error) {
+	named := env.Profile.Source == profile.SourceFlag || env.Profile.Source == profile.SourceEnv
+	if env.Refused != nil || plugin.UsesOIDC(env) || named {
+		return env, nil
+	}
+
+	// With no directory chosen, any profile of a person counts: a parley setup
+	// that was stopped leaves one. Only a machine with none gets statefs.io.
+	directory, names := env.Directory, personProfiles(env.Directory)
+	if directory == "" {
+		directory = defaultDirectory
+	}
+
+	if len(names) > 1 {
+		if same := inOrg(names, env.Tenant); len(same) > 0 {
+			names = same
+		}
+	}
+
+	name := ""
+	switch {
+	case len(names) == 1:
+		name = names[0]
+	case len(names) > 1 && p == nil:
+		return env, fmt.Errorf("login: this machine has several profiles of a person: %s. Say which one: parley --profile <name> login", strings.Join(names, ", "))
+	case len(names) > 1:
+		choices := make([]choice, len(names))
+		for i, n := range names {
+			choices[i].Label = n
+		}
+
+		i, err := p.choose("Which profile do you sign in with?", choices)
+		if err != nil {
+			return env, err
+		}
+
+		name = names[i]
+	default:
+		var exists bool
+		if name, exists = profileFor(directory, profile.AuthOIDC); !exists {
+			if err := makePerson([]string{name, "--directory", directory, "--auth", profile.AuthOIDC}); err != nil {
+				return env, err
+			}
+		}
+	}
+
+	plugin.SetProfileFlag(name)
+	return reread(env), nil
+}
+
+// guides says whether a sign-in goes on with the questions: only where a person
+// can answer them. An agent session, and a script, only sign in.
+func guides(p *prompt, noGuide bool, given seatAnswers) (bool, error) {
+	person := atTerminal("a choice of who acts in the agent sessions")
+	switch {
+	case person != nil && given.any():
+		return false, person
+	case p == nil && given.any():
+		return false, errNobodyToAsk
+	}
+
+	return !noGuide && person == nil && p != nil, nil
+}
+
+// makePerson makes a person's profile. Tests replace it.
+var makePerson = quietProfile
+
+// quietProfile is `parley profile create` without its next steps: the guide
+// that calls it takes them.
+func quietProfile(args []string) error {
+	f, _, err := newProfile(args)
+	if err == nil {
+		fmt.Fprintf(os.Stderr, "made the profile %s for %s\n", f.Name, f.Directory)
+	}
+
+	return err
+}
+
+// inOrg are the profiles that act in the organization.
+func inOrg(names []string, org string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		f, _, err := profile.Load(n)
+		return err != nil || org == "" || f.Tenant != org
+	})
 }
 
 // login is `parley login` after its flags, and the TUI's sign-in

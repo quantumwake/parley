@@ -234,3 +234,45 @@ func TestAnAccentInTheName(t *testing.T) {
 		t.Errorf("the other name gets out of the project (%v)", err)
 	}
 }
+
+// git itself does not see the file any more, from the checkout and from its
+// linked worktree, and what the person wrote in the list stays.
+func TestExcludeFromGit(t *testing.T) {
+	dir := t.TempDir()
+	main, tree := filepath.Join(dir, "main"), filepath.Join(dir, "tree")
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	git(t, main, "init", "-q")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "one")
+	git(t, main, "worktree", "add", "-q", tree)
+	list := filepath.Join(main, ".git", "info", "exclude")
+	if err := os.WriteFile(list, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, root := range []string{tree, main, main} {
+		if err := ExcludeFromGit(root, ".parley-profile"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if b, _ := os.ReadFile(list); string(b) != "mine\n.parley-profile\n" {
+		t.Errorf("the list is %q", b)
+	}
+
+	for _, root := range []string{main, tree} {
+		if err := os.WriteFile(filepath.Join(root, ".parley-profile"), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if out, err := exec.Command("git", "-C", root, "status", "--porcelain").CombinedOutput(); err != nil || len(out) != 0 {
+			t.Errorf("git sees %q (%v)", out, err)
+		}
+	}
+
+	if err := ExcludeFromGit(dir, ".parley-profile"); err != nil || InGit(dir) || !InGit(tree) {
+		t.Errorf("outside a checkout: %v", err)
+	}
+}

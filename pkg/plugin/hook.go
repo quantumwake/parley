@@ -830,6 +830,10 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		return "parley: " + err.Error() + ". Nothing is sent or recorded with it."
 	}
 
+	if ended := sessionSeatNotice(ctx, env); ended != "" {
+		return ended
+	}
+
 	if who, ok := enrolledAs(env); ok {
 		if env.Directory == "" && fileStore(env) == "" {
 			return fmt.Sprintf("parley: enrolled as %q but no directory is configured; run `parley enroll` again or set STATEFS_DIRECTORY. Capture is off.", who)
