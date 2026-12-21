@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/agentaccess"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/scope"
 )
 
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 	}
 
 	guard := closeTheMachine()
+	profile.SkipThisCheckout()
 	probeTheRealWay()
 	presenceSpawn = func(Env, string, string) error { return nil }
 	// No test reads this machine's ~/.parley/scope: parley is on for every
