@@ -14,7 +14,8 @@ its GitHub release.
 - **A profile for one terminal session.** Every agent that you start in that terminal
   uses it, and another terminal does not. `parley profile use <name> --session` at a
   prompt does this too from now on. A choice that you made there with an earlier
-  version keeps its meaning: it is for your own commands only.
+  version keeps its meaning: it is for your own commands only. A new choice in the same
+  terminal takes its place.
 - `parley setup` asks the same questions, with one summary and one yes for all of it.
   Before, the profile that you signed in with was the machine default without a
   question. Now that is a choice.

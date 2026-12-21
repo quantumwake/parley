@@ -76,7 +76,8 @@ parley login
 
 After the sign-in it asks who acts there: a new agent, one that you have, or your own account. Then it
 asks where: this project, this terminal session, or all agents on this machine. Press Enter on each
-question for a new agent in this project. Other projects and sessions do not change.
+question for a new agent in this project. When all agents on this machine use one agent already, Enter
+keeps that one here, and nothing changes: choose "A new agent" for one of its own.
 
 Your own sign-in stays in its own profile. An agent sees the channels that it makes, and the ones
 that you give it with `parley grant`.

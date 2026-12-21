@@ -84,7 +84,7 @@ parley profile create statefs-io --use
 parley login
 ```
 
-It then asks who acts in your agent sessions, and where: press Enter for a new agent that is used in this project. To only sign in: `parley login --no-guide`.
+It then asks who acts in your agent sessions, and where: press Enter for a new agent that is used in this project. When this machine has an agent for everything already, Enter keeps that one. To only sign in: `parley login --no-guide`.
 
 **Check who you are**
 
