@@ -58,6 +58,8 @@ func TestHookAsksOnlyWhereAPersonAnswers(t *testing.T) {
 		{"Codex", "codex", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with the Claude plugin", "claude", hookOf(askLine, false, m{"turn_id": "t", "model": "gpt", "permission_mode": "default"}), false},
 		{"Codex with only its turn", "claude", hookOf(askLine, false, m{"prompt_id": "p", "turn_id": "t", "permission_mode": "default"}), false},
+		{"Grok's input in the hook of Codex", "codex", hookOf(askLine, true, m{"permissionMode": "default"}), false},
+		{"Grok's input in the hook of Cursor", "cursor", hookOf(askLine, true, m{"permissionMode": "default"}), false},
 		{"Cursor", "cursor", hookOf(askLine, false, m{"conversation_id": "c", "permission_mode": "default"}), false},
 		{"Cursor with the Claude plugin", "claude", hookOf(askLine, false, m{"prompt_id": "p", "conversation_id": "c", "permission_mode": "default"}), false},
 		{"Cursor's version", "claude", hookOf(askLine, false, m{"prompt_id": "p", "cursor_version": "2", "permission_mode": "default"}), false},

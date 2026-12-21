@@ -72,7 +72,7 @@ func TestClassifySafeList(t *testing.T) {
 		`git add -A`, `git add *.go`, `git commit -m "fix helm chart"`, `git commit -m "$(cat <<'EOF'
 It's done
 EOF
-)"`, `git stash`, `git fetch origin`, `git pull`, `git rev-parse HEAD`, `git worktree add ../x`,
+)"`, `git stash`, `git fetch origin`, `git pull`, `git pull --rebase`, `git rev-parse HEAD`, `git worktree add ../x`,
 		`git checkout -b feature`, `git switch main`, `git merge feature`, `git rebase main`,
 		`git tag`, `git tag -l`, `git tag --list 'v*'`, `git tag -d old`, `git config --get user.name`, `git config --list`,
 		`git remote`, `git remote -v`, `git remote get-url origin`, `git -C /x status`, `git --no-pager log`,
@@ -454,13 +454,13 @@ func TestClassifyRefusesAVariableThatCanWrite(t *testing.T) {
 		`gh pr view "$(gh pr merge 1)"`, `gh pr comment "$N" -b x`, `gh pr $V 1`, `gh $G view 1`, `gh pr view 1; gh pr merge "$N"`,
 		`gh api "repos/acme/app/pulls/$N/merge" -X PUT`, `gh api "repos/acme/app/pulls/$N" -f state=closed`, `gh api "repos/acme/app/pulls/$N" --input x`,
 		`gh api "repos/acme/app/git/refs/$N" -X DELETE`, `gh api "repos/acme/app/pulls/$N" -X "$M"`, `gh api "repos/acme/app/pulls/$N" "$M"`,
-		`gh api repos/acme/app/pulls/$N`, `gh api "$P"`, `gh api "$H/repos/acme/app"`, `gh api "https://ghe.example/repos/$N"`, `gh api "graphql$X"`,
+		`gh api repos/acme/app/pulls/$N`, `gh api "$P"`, `gh api "$H/repos/acme/app"`, `gh api "https://ghe.example/repos/$N"`, `gh api "graphql$X"`, `gh api "/${H}repos/acme/app"`,
 		`gh api "repos/acme/app/pulls/$N" "--$M"=PUT`, `gh api rate_limit -X POST`, `gh api rate_limit -f a=b`, `gh repo clone acme/app`,
 		`git ls-remote --exec=x origin`, `git archive --exec=x HEAD`, `git commit-tree -Skey x`, `git diff-index --ext-diff HEAD`,
 		`git config user.email x`, `git config edit`, `git config --edit`, `git config "$K"`,
-		`git -c "$K"=x commit`, `git -c user.name=$N commit`, `git -c user.name commit`, `git -c commit.gpgsign=true commit`, `git -c "commit.gpgsign=$X" commit`,
+		`git -c "$K"=x commit`, `git -c "user.name$K=x" commit`, `git -c user.name=$N commit`, `git -c user.name commit`, `git -c commit.gpgsign=true commit`, `git -c "commit.gpgsign=$X" commit`,
 		`git -c core.sshCommand="$X" fetch`, `git -c user.name=x push origin main`, `git push -q origin main`, `git push -q -f origin HEAD:refs/heads/x`,
-		`curl "$URL"`, `curl "https://$H/x"`, `curl "https://api.git${X}hub.com/x"`, `curl "https://example.com$X"`, `curl "https://example.com:$P/x"`,
+		`curl "$URL"`, `curl "https://$H/x"`, `curl "https://ex$H.com/x"`, `curl "https://api.git${X}hub.com/x"`, `curl "https://example.com$X"`, `curl "https://example.com:$P/x"`,
 		`curl -o $D/x https://example.com/`, `curl -K "$F"`, `curl -x "$P" https://example.com/`, `curl -s "$X" https://example.com/`,
 		`curl -o -H "$URL"`, `curl -oH "$URL"`, `curl -H "$T" https://api.github.com/x`, `wget "https://example.com/$X"`,
 		`export "$X"`, `set -A GIT_SSH_COMMAND x`, `set "$X"`,

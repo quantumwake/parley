@@ -738,7 +738,7 @@ func ghAPICall(p parsed) Op {
 		method = "GET"
 	}
 
-	if path := p.pos[0]; path.Dynamic && method == "GET" && !path.Splits && apiLead.MatchString(path.Lead) {
+	if path := p.pos[0]; path.Dynamic && method == "GET" && apiLead.MatchString(path.Lead) {
 		return Op{} // a read below repos/, wherever the variable points
 	} else if path.Dynamic {
 		return deny(what, "write the API path out. A read may hold a variable after repos/, in double quotes: gh api \"repos/acme/app/pulls/$N\"")

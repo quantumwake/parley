@@ -97,7 +97,7 @@ func TestAskRefuses(t *testing.T) {
 	// A tag in a checkout that names no repo.
 	d, _, _ := deps(Evidence{})
 	d.GitHub, d.Repos = askGitHub, FakeRepos{}
-	if r := Check(context.Background(), Request{Line: "git tag v1 " + head, CanAsk: true, Now: now}, d); r.Ask || r.Allow {
+	if r := Check(context.Background(), Request{Line: "git tag v1 " + head, CanAsk: true, Now: now}, d); r.Ask || !strings.Contains(r.Reason, "cannot tell which repo") {
 		t.Errorf("a tag of no repo: %+v", r)
 	}
 }
