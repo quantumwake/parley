@@ -101,7 +101,7 @@ func realSetupActions() setupActions {
 		},
 		Enroll: func(ctx context.Context, url string) error { return cmdEnroll(ctx, []string{url}) },
 		Seat: func(ctx context.Context, p *prompt) error {
-			return seatGuide{env: plugin.EnvFromProcess(), p: p, out: os.Stdout, machine: true}.run(ctx)
+			return seatGuide{env: plugin.EnvFromProcess(), p: p, out: os.Stdout, setup: true}.run(ctx)
 		},
 	}
 }

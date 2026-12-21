@@ -290,10 +290,10 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
                                 profile remembers, or --org SLUG (asked on a terminal when several);
                                 with none it says how to create or join one.
                                 On a terminal it then asks who acts in your agent sessions (a new agent,
-                                one that you have, or your own account) and where (this project, or one
-                                session). The machine default does not change. The flags answer for you:
-                                --agent NAME or --own-account, --project or --session ID;
-                                --no-guide  only sign in
+                                one that you have, or your own account) and where: this project, this
+                                terminal session, or all agents on this machine (the default). The flags
+                                answer for you: --agent NAME or --own-account; --project, --session
+                                (with an ID: that agent session) or --default;   --no-guide  only sign in
   parley logout                 forget the sign-in and revoke it at the provider; the next command
                                 needs parley login again (exit 3). A running parley wait in that
                                 profile stops at its next request (exit 3); one running when the
@@ -309,17 +309,17 @@ organization, which the profile's tenant remembers)
   parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
   parley org invite             (an admin) invite a person into this organization; prints the link
                                 and code once   [--email E] [--admin] [--uses N]
-  parley agent create <name>    (an admin of an organization made from an account) give an agent its own
-                                seat and key, from your sign-in: no enrollment URL. It makes a profile
+  parley agent create <name>    give an agent its own seat and key, from your sign-in: no enrollment
+                                URL. The directory decides if you may. It makes a profile
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
-                                --use  make it the default   --project  use it in this project only
-                                --session [--session-id ID]  use it in one agent session only; such an
-                                agent ends when the session does not use it for 7 days
+                                --project  use it in this project   --default (or --use)  on this machine
+                                --session  use it in this terminal session only (--session-id ID: in that
+                                agent session); such an agent ends when it is not used for 7 days
                                 It signs you in first when that is necessary
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
-                                 [--use | --project | --session [--session-id ID]]
+                                 [--project | --session [--session-id ID] | --default]
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
@@ -525,8 +525,9 @@ EXAMPLES
   parley replay 'my-agent/myrepo#ecd9b945' --diff ~/.claude/projects/.../<session>.jsonl
   parley delete parley-test-2002 --identity manage
 
-Profile:   --profile, else PARLEY_PROFILE, else a session pin, else ./.parley-profile,
-           else ~/.parley/default, else legacy (the paths below)
+Profile:   --profile, else PARLEY_PROFILE, else a session pin, else the pin of the terminal session
+           that the agent was started in, else ./.parley-profile, else ~/.parley/default, else legacy
+           (the paths below)
 Directory: STATEFS_DIRECTORY, else ~/.statefs-ai/config.json, else the enrolled default
 Identity:  a command's --identity, else STATEFS_KEY_FILE, else PARLEY_IDENTITY, else a session pin,
            else ./.parley-identity, else the config, else ~/.statefs/identity; every command, the

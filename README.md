@@ -66,7 +66,7 @@ It asks a few questions, and changes nothing until you confirm:
 1. **Which statefs:** statefs.io, or your organization's own. statefs.ai is not available yet.
 2. **How to sign in:** log in as a person, or use a key that your organization's admin issued for agents.
 3. **Which agent sessions parley is on for:** all of them, only in projects you turn on, or only in sessions you turn on.
-4. **Who acts in your agent sessions, and where:** an agent of its own is the first choice. It is used in this project, in one session, or on the whole machine.
+4. **Who acts in your agent sessions, and where:** an agent of its own is the first choice. It is used in this project, in this terminal session, or by all agents on this machine.
 
 The next two sections do the same one command at a time.
 
@@ -84,7 +84,7 @@ parley profile create statefs-io --use
 parley login
 ```
 
-It then asks who acts in your agent sessions, and where: press Enter for a new agent that is used in this project only. To only sign in: `parley login --no-guide`.
+It then asks who acts in your agent sessions, and where: press Enter for a new agent that is used in this project. To only sign in: `parley login --no-guide`.
 
 **Check who you are**
 

@@ -1,11 +1,13 @@
 package main
 
-// agentplace.go is where `parley agent create` and `parley agent attach` put
-// the agent to use: the machine's default (--use), one project (--project) or
-// one agent session (--session). The last two leave the default as it is.
+// agentplace.go is where a profile is put to use: one project (--project), one
+// session (--session) or, as the default, the whole machine (--default, --use).
+// The first two leave the default as it is.
 //
-// With --session a new seat is for that session only, so the directory ends
-// the seat when it was not used for sessionSeatIdle.
+// A session is the terminal session that the person is at: every agent that is
+// started in it later finds the choice. With an id it is one agent session. A
+// new seat for a session is for that only, so the directory ends the seat when
+// it was not used for sessionSeatIdle.
 
 import (
 	"flag"
@@ -29,29 +31,33 @@ const sessionSeatIdle = 7 * 24 * time.Hour
 type agentPlace struct {
 	use, project, session bool
 	sessionID             string
+	terminal              bool   // sessionID is this terminal session
 	dir                   string // the project: see profile.PinDir
 }
 
 func (a *agentPlace) flags(fs *flag.FlagSet) {
-	fs.BoolVar(&a.use, "use", false, "make the agent's profile this machine's default")
+	fs.BoolVar(&a.use, "default", false, "use the agent for all agents on this machine: its profile becomes the default")
+	fs.BoolVar(&a.use, "use", false, "the same as --default")
 	fs.BoolVar(&a.project, "project", false, "use the agent in this project only ("+profile.ProjectFile+" at the root of the git repository, or here)")
-	fs.BoolVar(&a.session, "session", false, "use the agent in one agent session only")
-	fs.StringVar(&a.sessionID, "session-id", "", "the agent session for --session")
+	fs.BoolVar(&a.session, "session", false, "use the agent in this terminal session only")
+	fs.StringVar(&a.sessionID, "session-id", "", "with --session: use it in the agent session with this id")
 }
 
 // check reads the flags once they are parsed, before anything is made.
 func (a *agentPlace) check(what string) error {
 	a.session = a.session || a.sessionID != ""
 	if (a.use && a.project) || (a.use && a.session) || (a.project && a.session) {
-		return fmt.Errorf("%s: give one of --use, --project and --session", what)
+		return fmt.Errorf("%s: give one of --project, --session and --default", what)
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+	if a.dir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
 
-	a.dir = profile.PinDir(cwd)
+		a.dir = profile.PinDir(cwd)
+	}
 
 	if !a.session {
 		return nil
@@ -61,8 +67,12 @@ func (a *agentPlace) check(what string) error {
 		a.sessionID = plugin.HostSessionFromEnv()
 	}
 
+	if id, ok := plugin.ThisTerminal(); a.sessionID == "" && ok {
+		a.sessionID, a.terminal = id, true
+	}
+
 	if a.sessionID == "" {
-		return fmt.Errorf("%s: say which agent session, with --session-id. Run the same command in that session: it cannot make the agent, and it prints the whole command for you to copy", what)
+		return fmt.Errorf("%s: parley cannot tell which terminal session this is. Say which agent session, with its id. In that session, `parley whoami` shows it", what)
 	}
 
 	if profile.SessionPinPath(a.sessionID) == "" {
@@ -142,10 +152,12 @@ func (a agentPlace) say(name string, out io.Writer) {
 		fmt.Fprintf(out, "%s is now the machine default\n", name)
 	case a.project:
 		fmt.Fprintf(out, "it is used in %s (%s). The machine default is as it was\n", a.dir, profile.ProjectFile)
+	case a.terminal:
+		fmt.Fprintln(out, "it is used by the agents that you start in this terminal. The machine default is as it was")
 	case a.session:
 		fmt.Fprintf(out, "it is used in the session %s. The machine default is as it was\n", a.sessionID)
 	default:
-		fmt.Fprintf(out, "to let the agents on this machine act as it: parley profile use %s (--project or --session: only there)\n", name)
+		fmt.Fprintf(out, "to let the agents on this machine act as it: parley profile use %s (or --project, --session: only there)\n", name)
 		return
 	}
 

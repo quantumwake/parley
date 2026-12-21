@@ -14,27 +14,48 @@ import (
 // read a second apart from one call to the next, and the same process
 // must give the same id every time.
 func startTime(pid int) (string, bool) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return "", false
-	}
-
-	// The command name (field 2) may hold spaces and parentheses: the
-	// fields that follow start after its last ')', at field 3.
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return "", false
-	}
-
-	fields := strings.Fields(s[i+1:])
-	if len(fields) < 20 {
+	fields := stat(pid)
+	if fields == nil {
 		return "", false
 	}
 
 	ticks := fields[22-3]
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	return strings.TrimSpace(string(boot)) + ":" + ticks, true
+}
+
+// stat is /proc/<pid>/stat from field 3 on, nil when it cannot be read. The
+// command name (field 2) may hold spaces and parentheses, so the rest starts
+// after its last ')'.
+func stat(pid int) []string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return nil
+	}
+
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return nil
+	}
+
+	fields := strings.Fields(s[i+1:])
+	if len(fields) < 20 {
+		return nil
+	}
+
+	return fields
+}
+
+// parentOf is the parent of a process, 0 when it cannot be read.
+func parentOf(pid int) int {
+	fields := stat(pid)
+	if fields == nil {
+		return 0
+	}
+
+	ppid, _ := strconv.Atoi(fields[4-3])
+	return ppid
 }
 
 // ttyName is the terminal the process's stdin is, as /dev names it

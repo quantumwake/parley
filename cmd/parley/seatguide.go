@@ -7,10 +7,14 @@ package main
 //  1. Who acts here: a new agent, an agent that the person has, or the
 //     person's own account.
 //  2. The name of a new agent, or which of theirs.
-//  3. Where: this project, or one agent session. `parley setup` also offers
-//     the whole machine; `parley login` never touches the machine's default.
+//  3. Where: this project, this terminal session, or all agents on this
+//     machine. The last one sets the machine's default, and only the person
+//     can choose it.
 //  4. One summary, and one yes. Nothing changes before it, here or at the
 //     directory.
+//
+// parley does not ask if the person may make an agent. The directory answers
+// that, and after its no the guide offers the other ways.
 //
 // A flag answers each question (seatAnswers). When the flags answer all of
 // them they are the yes too.
@@ -44,7 +48,39 @@ func (a *seatAnswers) flags(fs *flag.FlagSet) {
 	fs.StringVar(&a.agent, "agent", "", "who acts in the agent sessions: an agent that you have, or the name of a new one")
 	fs.BoolVar(&a.own, "own-account", false, "your own account acts in the agent sessions")
 	fs.BoolVar(&a.place.project, "project", false, "use it in this project only ("+profile.ProjectFile+")")
-	fs.StringVar(&a.place.sessionID, "session", "", "use it in the agent session with this id only")
+	fs.Var(sessionFlag{&a.place}, "session", "use it in this terminal session only; with an id, in that agent session only")
+	fs.BoolVar(&a.place.use, "default", false, "use it for all agents on this machine")
+}
+
+// sessionFlag is --session, with an id or without one.
+type sessionFlag struct{ place *agentPlace }
+
+func (f sessionFlag) IsBoolFlag() bool { return true }
+func (f sessionFlag) String() string   { return "" }
+func (f sessionFlag) Set(v string) error {
+	f.place.session = v != "false"
+	if v != "true" && v != "false" {
+		f.place.sessionID = v
+	}
+
+	return nil
+}
+
+// joinSession writes `--session <id>` as --session=<id>: the flag package
+// reads no separate value for a flag that can stand alone.
+func joinSession(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if a := args[i]; (a == "--session" || a == "-session") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			out = append(out, a+"="+args[i+1])
+			i++
+			continue
+		}
+
+		out = append(out, args[i])
+	}
+
+	return out
 }
 
 func (a seatAnswers) who() bool   { return a.agent != "" || a.own }
@@ -54,10 +90,6 @@ func (a seatAnswers) any() bool   { return a.who() || a.where() }
 func (a *seatAnswers) check(what string) error {
 	if a.agent != "" && a.own {
 		return fmt.Errorf("%s: give one of --agent and --own-account", what)
-	}
-
-	if a.place.project && a.place.sessionID != "" {
-		return fmt.Errorf("%s: give one of --project and --session", what)
 	}
 
 	return a.place.check(what)
@@ -70,7 +102,8 @@ type seatGuide struct {
 	p       *prompt
 	out     io.Writer
 	given   seatAnswers
-	machine bool // offer the whole machine too (parley setup)
+	setup   bool   // parley setup runs it, and has the last word
+	refused string // why the directory makes no agent for this person, once it said so
 }
 
 // seatPlan is what the person chose.
@@ -120,7 +153,9 @@ func (g seatGuide) run(ctx context.Context) error {
 		fmt.Fprintln(g.out, "  - "+line)
 	}
 
-	if !plan.place.use {
+	if plan.place.use {
+		fmt.Fprintln(g.out, "A project or a session with its own choice keeps it.")
+	} else {
 		fmt.Fprintln(g.out, "Other projects and sessions do not change.")
 	}
 
@@ -131,7 +166,30 @@ func (g seatGuide) run(ctx context.Context) error {
 		}
 	}
 
-	return g.do(ctx, plan)
+	err = g.do(ctx, plan)
+	var no *refusedError
+	if g.p == nil || !errors.As(err, &no) {
+		return err
+	}
+
+	// Nothing was made. The place stays as the person said it.
+	g.refused = g.saysNo(ctx, no)
+	g.given = seatAnswers{place: plan.place}
+	return g.run(ctx)
+}
+
+// saysNo is the directory's no in the words of the guide.
+func (g seatGuide) saysNo(ctx context.Context, no *refusedError) string {
+	org := reread(g.env).Tenant
+	if acct, err := plugin.ReadAccount(ctx, g.env); err == nil {
+		for _, o := range acct.Orgs() {
+			if o.Slug == org && !o.IsAdmin {
+				return org + " does not let members make agents yet. Ask an administrator, or choose another way:"
+			}
+		}
+	}
+
+	return "The directory made no agent: " + no.reason + ". Choose another way:"
 }
 
 // nothing says what there is when the person did not say yes.
@@ -143,8 +201,7 @@ func (g seatGuide) nothing() error {
 // answered is what there is to say in a place that has its answer already:
 // the person only signed in again. "" when there is none.
 func (g seatGuide) answered() string {
-	cwd, _ := os.Getwd()
-	sel, err := profile.Select(profile.Inputs{CWD: cwd})
+	sel, err := plugin.ProfileHere()
 	if err != nil || sel.Legacy() {
 		return ""
 	}
@@ -154,15 +211,18 @@ func (g seatGuide) answered() string {
 		return ""
 	}
 
-	const change = ". To change it: parley login --agent <name> --project"
-	where := "This project uses "
-	if sel.Source != profile.SourceProject {
-		where = "The agent sessions here use "
+	where, option := "All agents on this machine use ", "--default"
+	switch sel.Source {
+	case profile.SourceProject:
+		where, option = "This project uses ", "--project"
+	case profile.SourceTerminal:
+		where, option = "This terminal session uses ", "--session"
 	}
 
+	change := ". To change it: parley login --agent <name> " + option
 	if f.UsesOIDC() {
 		// The person's own profile as the default is no answer for this place.
-		if sel.Source != profile.SourceProject {
+		if sel.Source == profile.SourceDefault {
 			return ""
 		}
 
@@ -181,7 +241,7 @@ func (g seatGuide) answered() string {
 func (g seatGuide) ask(ctx context.Context) (plan seatPlan, asked bool, err error) {
 	plan.place = g.given.place
 	if g.p == nil && (!g.given.where() || (!g.given.who() && plugin.UsesOIDC(g.env))) {
-		return plan, false, errors.New("there is nobody to ask here: say who acts with --agent <name> or --own-account, and where with --project or --session <id>")
+		return plan, false, errors.New("there is nobody to ask here: say who acts with --agent <name> or --own-account, and where with --project, --session or --default")
 	}
 
 	if err := g.askWho(ctx, &plan); err != nil {
@@ -204,14 +264,18 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 		return nil // a key from an admin acts itself: there is nobody else to choose
 	}
 
-	cannot, newOrg := g.cannotMake(ctx)
 	have, err := g.agents(ctx)
 	if err != nil {
 		return err
 	}
 
+	newOrg, err := g.needsOrg(ctx)
+	if err != nil {
+		return err
+	}
+
 	if g.given.agent != "" {
-		err := plan.named(g.given.agent, have, cannot)
+		err := plan.named(g.given.agent, have)
 		if err != nil || !newOrg {
 			return err
 		}
@@ -223,16 +287,17 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 		return g.askOrg(plan)
 	}
 
-	question := "Who acts in your agent sessions?\nAn agent of its own is safer: you can end it alone, and its posts have its name."
 	var choices []choice
 	var ways []signInWay
 	add := func(way signInWay, label string) {
 		ways, choices = append(ways, way), append(choices, choice{Label: label})
 	}
-	if cannot == "" {
-		add(signInAgent, "A new agent. It has its own name and key, and it is tied to you")
+	question := "Who acts in your agent sessions?"
+	if g.refused == "" {
+		question += "\nAn agent of its own is safer: you can end it alone, and its posts have its name."
+		add(signInAgent, "A new agent. It has its own seat and key, and it is tied to you")
 	} else {
-		fmt.Fprintln(g.p.out, "\n"+cannot)
+		fmt.Fprintln(g.p.out, "\n"+g.refused)
 	}
 
 	if len(have) > 0 {
@@ -240,8 +305,8 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 	}
 
 	add(signInLogin, "My own account")
-	if cannot != "" {
-		add(signInLater, "Nobody now. I ask an admin for an enrollment URL")
+	if g.refused != "" {
+		add(signInLater, "Nobody now. I ask an administrator for an enrollment URL")
 	}
 
 	i, err := g.p.choose(question, choices)
@@ -262,38 +327,18 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 	return nil
 }
 
-// cannotMake is why the person cannot make an agent, "" when they can. newOrg
-// says that they have no organization yet and can make one.
-func (g seatGuide) cannotMake(ctx context.Context) (why string, newOrg bool) {
+// needsOrg says that the person is in no organization yet, and can make one.
+func (g seatGuide) needsOrg(ctx context.Context) (bool, error) {
+	if g.env.Tenant != "" {
+		return false, nil
+	}
+
 	acct, err := plugin.ReadAccount(ctx, g.env)
 	if accountless(err) {
-		return "This directory cannot make agents from a person's sign-in.", false
+		return false, nil
 	}
 
-	if err != nil {
-		return "", false // the directory says no itself, when it must
-	}
-
-	if g.env.Tenant == "" {
-		if acct.CanCreate {
-			return "", true
-		}
-
-		return "You are in no organization, so you cannot make an agent.", false
-	}
-
-	for _, o := range acct.Orgs() {
-		switch {
-		case o.Slug != g.env.Tenant:
-			continue
-		case o.Mapped:
-			return "Your seat in " + o.Slug + " comes from the identity provider, so you cannot make an agent there.", false
-		case !o.IsAdmin:
-			return "You are not an admin of " + o.Slug + ", so you cannot make an agent there.", false
-		}
-	}
-
-	return "", false
+	return err == nil && acct.CanCreate, err
 }
 
 // agents are the ones the person can use here: tied to them, or with a key on
@@ -304,6 +349,10 @@ func (g seatGuide) agents(ctx context.Context) ([]seatChoice, error) {
 	}
 
 	all, err := plugin.Agents(ctx, g.env)
+	if de := (*plugin.DirectoryError)(nil); errors.As(err, &de) && de.Status == 403 {
+		return nil, nil // the person cannot see any, and can still go on
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("the directory did not list your agents: %w", err)
 	}
@@ -342,7 +391,7 @@ func agentLabel(a plugin.AgentSeat, keyHere bool) string {
 
 // named is --agent: an agent that the person has, by its name or by its
 // profile here, else a new one.
-func (plan *seatPlan) named(name string, have []seatChoice, cannot string) error {
+func (plan *seatPlan) named(name string, have []seatChoice) error {
 	i := slices.IndexFunc(have, func(c seatChoice) bool { return c.agent == name })
 	if i < 0 {
 		i = slices.IndexFunc(have, func(c seatChoice) bool { return c.profile == name })
@@ -351,10 +400,6 @@ func (plan *seatPlan) named(name string, have []seatChoice, cannot string) error
 	if i >= 0 {
 		plan.who, plan.have = signInAttach, have[i]
 		return nil
-	}
-
-	if cannot != "" {
-		return errors.New(cannot)
 	}
 
 	if err := checkAgentName(name); err != nil {
@@ -422,12 +467,22 @@ func (g seatGuide) askWhere(plan *seatPlan) error {
 		project = "This project: " + plan.place.dir
 	}
 
-	choices := []choice{{Label: project}, {Label: "One agent session"}}
-	if g.machine {
-		choices = append(choices, choice{Label: "All sessions on this machine. It becomes the default"})
+	terminal, known := plugin.ThisTerminal()
+	session := "This terminal session only. It ends with the session"
+	if !known {
+		session = "One agent session only"
 	}
 
-	i, err := g.p.choose("Where is it used?", choices)
+	question := "Where is this agent used?"
+	if plan.who == signInLogin && plugin.UsesOIDC(g.env) {
+		question = "Where is your account used?"
+	}
+
+	i, err := g.p.choose(question, []choice{
+		{Label: project + ". It is used again next time"},
+		{Label: session},
+		{Label: "All agents on this machine. It becomes the default"}, // only the person can choose this one
+	})
 	if err != nil {
 		return err
 	}
@@ -439,7 +494,11 @@ func (g seatGuide) askWhere(plan *seatPlan) error {
 			return g.askProject(plan)
 		}
 	case 1:
-		return g.askSession(plan)
+		if !known {
+			return g.askSession(plan)
+		}
+
+		plan.place.session, plan.place.terminal, plan.place.sessionID = true, true, terminal
 	case 2:
 		plan.place.use = true
 	}
@@ -582,7 +641,12 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 	who := map[signInWay]string{signInAgent: "it", signInAttach: "the agent " + plan.have.agent, signInLogin: "the profile " + env.Profile.Name}[plan.who]
 	switch {
 	case plan.place.use:
-		out = append(out, "use "+who+" for all sessions on this machine, as the default")
+		line := "use " + who + " for all agents on this machine, as the default"
+		if now, err := profile.Select(profile.Inputs{}); err == nil && !now.Legacy() {
+			line += ". The default is " + now.Name + " now"
+		}
+
+		out = append(out, line)
 	case plan.place.project:
 		line := "use " + who + " in " + plan.place.dir + ", with the file " + profile.ProjectFile
 		if scope.InGit(profile.ProjectRoot(plan.place.dir)) {
@@ -590,6 +654,11 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 		}
 
 		out = append(out, line)
+	case plan.place.terminal:
+		out = append(out, "use "+who+" for the agents that you start in this terminal, until you close it")
+		if plan.who == signInAgent {
+			out = append(out, fmt.Sprintf("end the agent when it is not used for %d days", int(sessionSeatIdle.Hours())/24))
+		}
 	case plan.place.session:
 		used := plan.place.sessionID
 		if plan.used != "" {
@@ -654,17 +723,19 @@ func (g seatGuide) done(env plugin.Env, agent string, plan seatPlan) {
 		who = "The profile " + env.Profile.Name + " is"
 	}
 
-	where, restart := "for all sessions on this machine", "the agent sessions that are open"
+	where, next := "for all agents on this machine", "Restart the agent sessions that are open."
 	switch {
 	case plan.place.project:
-		where, restart = "in "+plan.place.dir, "the agent sessions that are open in this project"
+		where, next = "in "+plan.place.dir, "Restart the agent sessions that are open in this project."
+	case plan.place.terminal:
+		where, next = "in this terminal session", "Start your agents in this terminal."
 	case plan.place.session:
-		where, restart = "in the session "+plan.place.sessionID, "that session"
+		where, next = "in the session "+plan.place.sessionID, "Restart that session."
 	}
 
 	fmt.Fprintf(g.out, "\n%s used %s.\n", who, where)
-	if !g.machine { // parley setup says it at its end
-		fmt.Fprintf(g.out, "Restart %s.\n", restart)
+	if !g.setup || plan.place.terminal { // parley setup says the others at its end
+		fmt.Fprintln(g.out, next)
 	}
 
 	if by := strings.TrimSpace(os.Getenv("PARLEY_PROFILE")); by != "" {
@@ -682,7 +753,7 @@ func (g seatGuide) done(env plugin.Env, agent string, plan seatPlan) {
 func (a agentPlace) args() []string {
 	switch {
 	case a.use:
-		return []string{"--use"}
+		return []string{"--default"}
 	case a.project:
 		return []string{"--project"}
 	case a.session:

@@ -15,12 +15,13 @@ type Source string
 // The ladder, first match wins. It mirrors the identity ladder: the most
 // specific choice beats the broadest, and nothing chosen means legacy.
 const (
-	SourceFlag    Source = "--profile"
-	SourceEnv     Source = "PARLEY_PROFILE"
-	SourceSession Source = "session pin"
-	SourceProject Source = "project pin (" + ProjectFile + ")"
-	SourceDefault Source = "machine default (~/.parley/default)"
-	SourceLegacy  Source = "legacy (no profile chosen)"
+	SourceFlag     Source = "--profile"
+	SourceEnv      Source = "PARLEY_PROFILE"
+	SourceSession  Source = "session pin"
+	SourceTerminal Source = "terminal pin"
+	SourceProject  Source = "project pin (" + ProjectFile + ")"
+	SourceDefault  Source = "machine default (~/.parley/default)"
+	SourceLegacy   Source = "legacy (no profile chosen)"
 )
 
 // ProjectFile pins a working directory to a profile.
@@ -38,10 +39,11 @@ func (s Selection) Legacy() bool { return s.Name == "" || s.Name == Legacy }
 
 // Inputs are what the ladder reads besides the files under Home.
 type Inputs struct {
-	Flag    string // --profile
-	Env     string // PARLEY_PROFILE
-	Session string // this process's session id
-	CWD     string // the working directory a project pin is read from
+	Flag     string   // --profile
+	Env      string   // PARLEY_PROFILE
+	Session  string   // this process's session id
+	Terminal []string // the sessions this process may have been started in, the nearest first
+	CWD      string   // the working directory a project pin is read from
 }
 
 // Select walks the ladder:
@@ -49,9 +51,10 @@ type Inputs struct {
 //  1. --profile
 //  2. PARLEY_PROFILE
 //  3. the session pin, ~/.parley/sessions/<sid>/profile
-//  4. .parley-profile in cwd, or inside a git repository in a parent up to its root
-//  5. ~/.parley/default
-//  6. legacy
+//  4. the same pin of the terminal session that this process was started in
+//  5. .parley-profile in cwd, or inside a git repository in a parent up to its root
+//  6. ~/.parley/default
+//  7. legacy
 //
 // A rung that names a profile wins even if that profile does not exist:
 // the caller then refuses to act rather than falling through to another
@@ -69,6 +72,17 @@ func Select(in Inputs) (Selection, error) {
 	if path := SessionPinPath(in.Session); path != "" {
 		if v, ok, err := readPin(path); err != nil || ok {
 			return pinned(v, SourceSession, path, err)
+		}
+	}
+
+	for _, id := range in.Terminal {
+		path := SessionPinPath(id)
+		if path == "" {
+			continue
+		}
+
+		if v, ok, err := readPin(path); err != nil || ok {
+			return pinned(v, SourceTerminal, path, err)
 		}
 	}
 

@@ -386,8 +386,8 @@ func TestAgentCreateRefusedByTheDirectory(t *testing.T) {
 	}{
 		"not an admin, or not their organization": {func(w http.ResponseWriter) {
 			writeCode(w, http.StatusForbidden, "identity_provider_session", "an identity provider session cannot do this")
-		}, "ask an admin for an enrollment URL"},
-		"a directory without this": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, "cannot make agents from a person's sign-in"},
+		}, "Ask an administrator for an enrollment URL"},
+		"a directory without this": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, "makes no agents from a person's sign-in"},
 		"no token in the answer":   {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{}) }, "without an invitation"},
 		"a flag for a token":       {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{"token": "--reset"}) }, "without an invitation"},
 		"an error":                 {func(w http.ResponseWriter) { writeCode(w, http.StatusInternalServerError, "", "broken") }, "broken"},

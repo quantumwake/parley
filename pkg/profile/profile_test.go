@@ -476,3 +476,26 @@ func TestPinDir(t *testing.T) {
 
 	same(filepath.Join(tree, "a"), tree)
 }
+
+// The person who chose a profile for this terminal means it, also in a
+// project that has another one.
+func TestATerminalPinWinsOverTheProject(t *testing.T) {
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	dir := t.TempDir()
+	for name, pin := range map[string]func(string) error{
+		"tab":     func(n string) error { return PinSession("tab-1", n) },
+		"project": func(n string) error { return PinProject(dir, n) },
+	} {
+		if err := Create(File{Version: Version, Name: name, Directory: "http://127.0.0.1:1", Network: Network{Scope: "loopback"}, Auth: Auth{Kind: AuthKeypair}}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := pin(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got, err := Select(Inputs{Session: "s", Terminal: []string{"tab-1"}, CWD: dir}); got.Name != "tab" || err != nil {
+		t.Errorf("%+v, %v", got, err)
+	}
+}

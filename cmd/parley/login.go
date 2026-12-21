@@ -53,7 +53,7 @@ func cmdLogin(ctx context.Context, args []string) error {
 	noGuide := fs.Bool("no-guide", false, "only sign in: ask nothing about agents")
 	var given seatAnswers
 	given.flags(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(joinSession(args)); err != nil {
 		return err
 	}
 
@@ -66,7 +66,7 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	if *noGuide && given.any() {
-		return errors.New("login: --no-guide goes with none of --agent, --own-account, --project and --session")
+		return errors.New("login: --no-guide goes with none of --agent, --own-account, --project, --session and --default")
 	}
 
 	opts := []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}

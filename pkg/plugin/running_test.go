@@ -104,3 +104,34 @@ func TestSessionSeatEnded(t *testing.T) {
 		t.Errorf("a directory that is away: %q", got)
 	}
 }
+
+// An agent that names its session, started in a terminal with a choice.
+func TestTheTerminalsProfileCounts(t *testing.T) {
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	t.Setenv("PARLEY_PROFILE", "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-1")
+	t.Chdir(t.TempDir())
+	old := startedIn
+	startedIn = func() []string { return []string{"shell", "tab-1"} }
+	t.Cleanup(func() { startedIn = old })
+	SetProfileFlag("")
+	for _, name := range []string{"bot", "mine"} {
+		if err := profile.Create(profile.File{Version: profile.Version, Name: name, Directory: "http://127.0.0.1:1", Network: profile.Network{Scope: "loopback"}, Auth: profile.Auth{Kind: profile.AuthKeypair}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := errors.Join(profile.UseDefault("mine"), profile.PinSession("tab-1", "bot")); err != nil {
+		t.Fatal(err)
+	}
+
+	here, err := ProfileHere()
+	if p := CurrentProfile(); p.Name != "bot" || p.Source != profile.SourceTerminal || here.Name != "bot" || err != nil {
+		t.Errorf("it acts as %s (%s); here %s, %v", p.Name, p.Source, here.Name, err)
+	}
+
+	startedIn = func() []string { return []string{"shell", "tab-2"} }
+	if p := CurrentProfile(); p.Name != "mine" {
+		t.Errorf("another tab acts as %s", p.Name)
+	}
+}

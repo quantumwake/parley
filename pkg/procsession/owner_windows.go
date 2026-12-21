@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -62,6 +63,29 @@ func pidAlive(pid int) bool {
 }
 
 func ttyName(int) string { return "" }
+
+// canOwn says pid may own a run: 0 is the idle process, 4 the system.
+func canOwn(pid int) bool { return pid > 4 }
+
+// parentOf is the parent of a process, 0 when it is not known.
+func parentOf(pid int) int { return parents()[pid] }
+
+// parents is every process's parent, read once.
+var parents = sync.OnceValue(func() map[int]int {
+	out := map[int]int{}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return out
+	}
+	defer windows.CloseHandle(snap)
+
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		out[int(e.ProcessID)] = int(e.ParentProcessID)
+	}
+
+	return out
+})
 
 // platformMachineID is the MachineGuid Windows keeps in the registry.
 func platformMachineID() string {

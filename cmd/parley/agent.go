@@ -408,20 +408,31 @@ func checkCaps(what, capsFlag string) ([]string, error) {
 	return caps, nil
 }
 
+// refusedError is the directory's no to this person. parley does not know the
+// rule for who may make agents: the directory has it.
+type refusedError struct {
+	reason string // the directory's own words
+	advice string
+}
+
+func (e *refusedError) Error() string {
+	return "the directory refused (" + e.reason + "). " + e.advice
+}
+
 // agentRefusal is the directory's no, and what to do about it.
 func agentRefusal(err error) error {
 	var de *plugin.DirectoryError
 	switch {
 	case errors.Is(err, plugin.ErrNoAccounts):
-		return fmt.Errorf("this directory cannot make agents from a person's sign-in. %s", askForURL)
+		return &refusedError{reason: "it makes no agents from a person's sign-in", advice: askForURL}
 	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
-		return fmt.Errorf("the directory refused (%s). Your sign-in can make agents only in an organization that you are an admin of, and that was made with `parley org create` or in the console. %s", de.Message, askForURL)
+		return &refusedError{reason: de.Message, advice: "This organization may not let its members make agents yet. " + askForURL}
 	}
 
 	return err
 }
 
-const askForURL = "Otherwise ask an admin for an enrollment URL, then: parley profile create <name> --auth keypair, and parley --profile <name> enroll '<url>'"
+const askForURL = "Ask an administrator for an enrollment URL, then: parley profile create <name> --auth keypair, and parley --profile <name> enroll '<url>'"
 
 // cleanUpTime is how long the work after a failure may take. It goes on when
 // the person pressed Ctrl+C, so nothing that works is left behind.

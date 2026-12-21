@@ -21,6 +21,9 @@ func inProject(t *testing.T) (plugin.Env, *agentDirectory, string) {
 	t.Helper()
 	env, d := agentWorld(t)
 	t.Setenv("PARLEY_PROFILE", "")
+	terminal := plugin.ThisTerminal
+	plugin.ThisTerminal = func() (string, bool) { return "", false }
+	t.Cleanup(func() { plugin.ThisTerminal = terminal })
 	plugin.SetProfileFlag("sso")
 	if err := profile.UseDefault("sso"); err != nil {
 		t.Fatal(err)
@@ -118,7 +121,7 @@ func TestAgentPlaceIsCheckedFirst(t *testing.T) {
 		"default and project":  {[]string{"bot", "--use", "--project"}, "give one of"},
 		"default and session":  {[]string{"bot", "--use", "--session-id", "s"}, "give one of"},
 		"project and session":  {[]string{"bot", "--project", "--session"}, "give one of"},
-		"no session":           {[]string{"bot", "--session"}, "say which agent session"},
+		"no session":           {[]string{"bot", "--session"}, "Say which agent session"},
 		"a path for a session": {[]string{"bot", "--session-id", "../x"}, "not a session id"},
 	} {
 		t.Run(name, func(t *testing.T) {

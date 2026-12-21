@@ -112,7 +112,7 @@ func (w wizard) options() []option {
 		}
 	case stepSignIn:
 		return []option{
-			{label: "Log in, then make a new agent for this machine", note: "it has its own seat, tied to you; you must be the admin of your organization"},
+			{label: "Log in, then make a new agent", note: "it has its own seat and key, and it is tied to you"},
 			{label: "Log in, then use an agent I already have", note: "parley shows your agents after the login"},
 			{label: "Log in as myself", note: "opens your browser; agents here act with your own account"},
 			{label: "Use an enrollment URL", note: "from your organization's admin"},

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,9 +21,10 @@ import (
 func inShop(t *testing.T) (plugin.Env, *agentDirectory, string) {
 	t.Helper()
 	env, d, dir := inProject(t)
-	old := runningSessions
+	old, terminal := runningSessions, plugin.ThisTerminal
 	runningSessions = func() []plugin.RunningSession { return nil }
-	t.Cleanup(func() { runningSessions = old })
+	plugin.ThisTerminal = func() (string, bool) { return "tab-1", true }
+	t.Cleanup(func() { runningSessions, plugin.ThisTerminal = old, terminal })
 	shop := filepath.Join(dir, "shop")
 	if err := os.MkdirAll(filepath.Join(shop, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -75,10 +78,11 @@ func TestSeatGuideEveryDefault(t *testing.T) {
 	}
 
 	made := d.seats[0]["username"].(string)
-	has(t, said, "An agent of its own is safer", "Enter for shop-agent", "This project: "+shop+" (default)", "make the agent shop-agent in acme",
+	has(t, said, "An agent of its own is safer", "Enter for shop-agent", "Where is this agent used?", "This project: "+shop+". It is used again next time (default)",
+		"This terminal session only. It ends with the session", "All agents on this machine. It becomes the default", "make the agent shop-agent in acme",
 		"The file is kept out of git commits", "Other projects and sessions do not change.", "The agent "+made+" is ready, and it is used in "+shop,
 		"Restart the agent sessions that are open in this project.", "grant <channel> --user "+made, "parley --profile sso agent remove "+made)
-	if strings.Contains(said, "All sessions") || strings.Contains(said, "An agent that I have") {
+	if strings.Contains(said, "An agent that I have") {
 		t.Errorf("a choice that is not there:\n%s", said)
 	}
 
@@ -110,6 +114,7 @@ func TestSeatGuideOneSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env, d, shop := inShop(t)
 			runningSessions = func() []plugin.RunningSession { return c.running }
+			plugin.ThisTerminal = func() (string, bool) { return "", false }
 			said, err := guide(t, seatGuide{env: env}, c.typed)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, said)
@@ -186,23 +191,78 @@ func TestSeatGuideNothingBeforeTheYes(t *testing.T) {
 	}
 }
 
-func TestSeatGuideWhoCannotMakeAnAgent(t *testing.T) {
-	env, d, _ := inShop(t)
-	d.orgs[0].IsAdmin = false
-	d.seats = []map[string]any{seat("bot-1", "agent", "acct-ana-1", "inv-9")}
-	said, err := guide(t, seatGuide{env: env}, "3\n")
-	if err != nil {
-		t.Fatal(err)
+// parley does not judge who may make an agent. It asks the directory, and
+// after its no the guide goes on with what is left. The place is not asked again.
+func TestSeatGuideAfterTheDirectorysNo(t *testing.T) {
+	no := func(w http.ResponseWriter) { writeCode(w, http.StatusForbidden, "", "tenant admin required") }
+	for name, c := range map[string]struct {
+		admin bool
+		want  string
+	}{
+		"a member":         {false, "acme does not let members make agents yet. Ask an administrator, or choose another way:"},
+		"an administrator": {true, "The directory made no agent: tenant admin required. Choose another way:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, d, shop := inShop(t)
+			d.orgs[0].IsAdmin, d.refuse = c.admin, no
+			said, err := guide(t, seatGuide{env: env}, "1\nbot\n2\n1\n1\n1\n")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, said)
+			}
+
+			before, after, asked := strings.Cut(said, c.want)
+			if !asked || !strings.Contains(before, "1) A new agent") || strings.Contains(after, "A new agent") || strings.Contains(after, "Where is") {
+				t.Errorf("it says:\n%s", said)
+			}
+
+			has(t, after, "1) My own account (default)", "2) Nobody now", "use the profile sso for the agents that you start in this terminal", "Go ahead?")
+			if chosenIn(t, "tab-1", shop) != "sso" || !slices.Equal(profile.List(), []string{"sso"}) || len(d.seats) != 0 {
+				t.Errorf("profiles %v, seats %v", profile.List(), d.seats)
+			}
+		})
 	}
 
-	has(t, said, "You are not an admin of acme, so you cannot make an agent there.", "1) An agent that I have (default)", "2) My own account", "3) Nobody now", "parley setup")
-	if strings.Contains(said, "A new agent") {
-		t.Errorf("a new agent is offered:\n%s", said)
+	env, d, shop := inShop(t)
+	d.refuse = no
+	said, err := guide(t, seatGuide{env: env}, "\n\n\n\n2\n")
+	has(t, said, "parley setup")
+	if _, serr := os.Stat(filepath.Join(shop, profile.ProjectFile)); err != nil || serr == nil {
+		t.Errorf("nobody: %v, %v", err, serr)
 	}
 
 	_, err = guide(t, seatGuide{env: env, given: seatAnswers{agent: "bot", place: agentPlace{project: true}}}, "-")
-	if err == nil || !strings.Contains(err.Error(), "not an admin") || len(d.minted) != 0 {
-		t.Errorf("with a flag: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "tenant admin required") || !strings.Contains(err.Error(), "Ask an administrator") {
+		t.Errorf("with flags: %v", err)
+	}
+}
+
+// An agent that is started later in the same terminal finds the choice. An
+// agent in another terminal, or one with a choice of its own, does not.
+func TestSeatGuideThisTerminal(t *testing.T) {
+	env, d, shop := inShop(t)
+	said, err := guide(t, seatGuide{env: env}, "1\nbot\n2\n1\n")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+
+	has(t, said, "use it for the agents that you start in this terminal, until you close it", "end the agent when it is not used for 7 days", "used in this terminal session.\nStart your agents in this terminal.")
+	if d.minted[0]["ephemeral_seconds"] != 604800.0 {
+		t.Errorf("asked for %v", d.minted[0])
+	}
+
+	if err := profile.PinSession("s-own", "sso"); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, c := range map[string]struct{ session, terminal, want string }{
+		"the same terminal": {"s-new", "tab-1", "bot"},
+		"another terminal":  {"s-new", "tab-2", "sso"},
+		"its own choice":    {"s-own", "tab-1", "sso"},
+	} {
+		sel, err := profile.Select(profile.Inputs{Session: c.session, Terminal: []string{"shell-in-shell", c.terminal, "app"}, CWD: shop})
+		if err != nil || sel.Name != c.want {
+			t.Errorf("%s: %s, %v", name, sel.Name, err)
+		}
 	}
 }
 
@@ -214,8 +274,8 @@ func TestSeatGuideFlagsAnswer(t *testing.T) {
 	}
 
 	// One flag: the other question and the yes are asked, or it is an error.
-	said, err = guide(t, seatGuide{env: env, given: seatAnswers{agent: "red"}}, "2\ns-1\n1\n")
-	if err != nil || strings.Contains(said, "Who acts") || chosenIn(t, "s-1", shop) != "red" {
+	said, err = guide(t, seatGuide{env: env, given: seatAnswers{agent: "red"}}, "2\n1\n")
+	if err != nil || strings.Contains(said, "Who acts") || chosenIn(t, "tab-1", shop) != "red" {
 		t.Errorf("%v\n%s", err, said)
 	}
 
@@ -276,21 +336,43 @@ func TestSeatGuideMakesTheOrganizationFirst(t *testing.T) {
 	has(t, said, "make the organization Team, with you as its admin", "make the agent bot in Team")
 }
 
-// Only `parley setup` offers the machine, and never as the answer for Enter.
+// Both guides offer the machine, last, and name what was the default.
 func TestSeatGuideForTheMachine(t *testing.T) {
 	env, _, _ := inShop(t)
-	said, err := guide(t, seatGuide{env: env, machine: true}, "1\nbot\n3\n1\n")
+	said, err := guide(t, seatGuide{env: env, setup: true}, "1\nbot\n3\n1\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	has(t, said, "3) All sessions on this machine", "used for all sessions on this machine")
-	if strings.Contains(said, "do not change") || chosenIn(t, "", t.TempDir()) != "bot" {
+	has(t, said, "use it for all agents on this machine, as the default. The default is sso now", "A project or a session with its own choice keeps it.", "used for all agents on this machine")
+	if strings.Contains(said, "do not change") || strings.Contains(said, "Restart") || chosenIn(t, "", t.TempDir()) != "bot" {
 		t.Errorf("the machine acts as %s\n%s", chosenIn(t, "", t.TempDir()), said)
 	}
 
 	if err := profile.UseDefault("sso"); err != nil { // what inProject checks
 		t.Fatal(err)
+	}
+
+	if _, err := guide(t, seatGuide{env: env, given: seatAnswers{own: true, place: agentPlace{use: true}}}, "-"); err != nil {
+		t.Errorf("--default: %v", err)
+	}
+}
+
+func TestSessionFlag(t *testing.T) {
+	for typed, want := range map[string]agentPlace{
+		"--session":                           {session: true},
+		"--session --own-account":             {session: true},
+		"--session s-1":                       {session: true, sessionID: "s-1"},
+		"--session=s-1 --agent bot":           {session: true, sessionID: "s-1"},
+		"--agent bot --session s-1 --default": {session: true, sessionID: "s-1", use: true},
+		"--default":                           {use: true},
+	} {
+		var a seatAnswers
+		fs := flag.NewFlagSet("login", flag.ContinueOnError)
+		a.flags(fs)
+		if err := fs.Parse(joinSession(strings.Fields(typed))); err != nil || a.place != want || fs.NArg() != 0 {
+			t.Errorf("%s: %+v, %v", typed, a.place, err)
+		}
 	}
 }
 
@@ -305,7 +387,7 @@ func TestSeatGuideInTheHomeDirectory(t *testing.T) {
 		t.Errorf("%v; %s acts as %s\n%s", err, shop, chosenIn(t, "", shop), said)
 	}
 
-	has(t, said, "One project: I type its directory (default)", "there is no such directory", "Enter for my-agent")
+	has(t, said, "One project: I type its directory. It is used again next time (default)", "there is no such directory", "Enter for my-agent")
 }
 
 func TestLoginFlags(t *testing.T) {
@@ -314,6 +396,7 @@ func TestLoginFlags(t *testing.T) {
 		"--no-guide goes with none of": {"--no-guide", "--project"},
 		"one of --agent":               {"--agent", "a", "--own-account"},
 		"one of --project":             {"--project", "--session", "s-1"},
+		"--session and --default":      {"--default", "--session"},
 		"not a session id":             {"--session", "../x"},
 	} {
 		if err := cmdLogin(context.Background(), args); err == nil || !strings.Contains(err.Error(), want) {

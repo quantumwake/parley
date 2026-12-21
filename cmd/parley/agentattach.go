@@ -236,7 +236,7 @@ func attachRefusal(agent string, err error) error {
 	case errors.Is(err, plugin.ErrNoAccounts):
 		return fmt.Errorf("agent attach: this directory cannot do this from a person's sign-in. %s", askForURL)
 	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
-		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in, in an organization that you are an admin of. %s", agent, de.Message, askForURL)
+		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in. %s", agent, de.Message, askForURL)
 	}
 
 	return fmt.Errorf("agent attach: %w", err)
