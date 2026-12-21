@@ -201,6 +201,7 @@ func TestForcePush(t *testing.T) {
 		to("x:"+head, "+"+head2+":refs/heads/x"):                           "name both commits",
 		to("x:"+head, head2+":refs/tags/x"):                                "name both commits",
 		to("x:"+head, ":refs/heads/x"):                                     "name both commits",
+		to("x:"+head+"$X", head2+":refs/heads/x"):                          "name both commits",
 		to(`"x:$OLD"`, head2+":refs/heads/x"):                              "name both commits",
 		to("x:"+head+" --force-with-lease=x:"+head, head2+":refs/heads/x"): "name both commits",
 		to("x:"+head+" -d", head2+":refs/heads/x"):                         "name both commits",
