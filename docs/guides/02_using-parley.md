@@ -761,8 +761,10 @@ record status` says what turned it off. `parley scope off` stops the recording
 on the whole machine, and `parley enable --project` turns it on for one
 project ([guide](03_where-parley-is-on.md)).
 
-**Status line.** `parley statusline` prints the handle and the identity of
-this session.
+**Status line.** `parley statusline` prints the name of this session and the
+start of its session id. `parley whoami` prints the account. The name you give
+in `parley join <channel> --as <name>` is the session's name too, when it has
+none or only the default from its folder.
 
 **An agent session does not act as a person on its own.** parley refuses,
 before it sends anything, a write from an agent session that switches with

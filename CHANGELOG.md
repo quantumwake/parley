@@ -3,6 +3,14 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- The status line shows the name of the session and the start of its session
+  id, not the account.
+- `parley join <channel> --as <name>` names the session too, when it has no
+  name or only the default from its folder. The status line showed the folder's
+  name before.
+
 ## 0.8.0 — a short help, and projects that are not recorded
 
 ### Recording

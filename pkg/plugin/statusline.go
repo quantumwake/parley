@@ -10,15 +10,17 @@ import (
 )
 
 // StatusLineWho is the line `parley statusline` prints: the handle this
-// session speaks under, then the identity it speaks as, for example
+// session speaks under, then the start of its session id, for example
 //
-//	parley-delivery · agent-a1b2c3d4
+//	parley-delivery · 1b6f04aa
 //
 // It answers the question every seat on one machine kept having to ask: who
-// is this session. A session with no handle says so, in yellow, because a
-// missing handle is what leaves seven sessions speaking as one name; one
-// with no session at all says that; an identity that is not enrolled says
-// that. Local files only, because a status line is redrawn constantly.
+// is this session. The id tells two sessions with one name apart; the account
+// is the same for all of them, and `parley whoami` prints it. A session with
+// no handle says so, in yellow, and names the account, because that is what
+// its posts show; one with no session at all says that; an identity that is
+// not enrolled says that. Local files only, because a status line is redrawn
+// constantly.
 func StatusLineWho(env Env, w io.Writer) error {
 	who := authorOf(env)
 	if who == "" {
@@ -34,6 +36,9 @@ func StatusLineWho(env Env, w io.Writer) error {
 		head = ansiYellow + "no handle" + ansiReset
 	default:
 		head = Participant(env)
+		if authorOf(env) != "" {
+			who = shortSession(env.Session)
+		}
 	}
 
 	_, err := fmt.Fprintf(w, "%s · %s%s%s%s\n", head, ansiDim, who, ansiReset, upgradeBadge(env, ClientVersion))
