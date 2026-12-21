@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.8.1 — kubectl and helm on a local kind cluster
 
 - `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
   kind cluster, and on no other. An agent can use it: the approval gate still
