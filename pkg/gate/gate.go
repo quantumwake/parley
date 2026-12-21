@@ -120,6 +120,7 @@ type Deps struct {
 type Request struct {
 	Line    string    // the shell command line
 	Dir     string    // where it runs; "" when not known
+	InDir   bool      // the shell is known to be in Dir now, also after a cd in an earlier command
 	Session string    // the session that runs it
 	Now     time.Time // the time of the check
 	// CanAsk says that the agent CLI shows a question to the person at the
@@ -218,7 +219,7 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 		return nil, nil, err.Error() + "; write it plainly"
 	}
 
-	moved := false
+	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
 		op := Classify(c, d.Repos)
 		if op.pushesHead {
@@ -281,6 +282,11 @@ var showCount = regexp.MustCompile(`^(-[nc]?[+-]?[0-9]*|[+-]?[0-9]+)$`)
 // checked out.
 var staysOnBranch = words("add commit status diff log show fetch pull merge reset restore rev-parse push remote ls-files config")
 
+// changesDir finds a change of the directory anywhere in a line. The gate follows
+// a cd, but it does not know if the cd worked, or if it ran in a subshell. That is
+// good enough to name a repo, and not to say which branch HEAD is.
+var changesDir = regexp.MustCompile(`\b(cd|chdir|pushd|popd)\b`)
+
 // movesHead says whether a command can change the branch that is checked out.
 func movesHead(c Simple) bool {
 	prog, args := c.Program(), c.Args[1:]
@@ -300,7 +306,7 @@ func movesHead(c Simple) bool {
 }
 
 // headWhy says why HEAD may not be pushed from dir; "" when it may. moved says
-// that the line can change the branch before the push.
+// that the line can change the branch or the directory before the push.
 func headWhy(dir string, moved bool, repos Repos) string {
 	branch := repos.Branch(dir)
 	if moved || branch == "" {

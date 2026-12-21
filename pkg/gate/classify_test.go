@@ -511,7 +511,7 @@ func TestACommandInAVariable(t *testing.T) {
 func checkOf(line, dir, branch string) Result {
 	d, _, _ := deps(Evidence{})
 	d.Repos = FakeRepos{Remotes: testRepos.Remotes, Heads: map[string]string{dir: branch}}
-	return Check(context.Background(), Request{Line: line, Dir: dir, Session: session, Now: now}, d)
+	return Check(context.Background(), Request{Line: line, Dir: dir, InDir: true, Session: session, Now: now}, d)
 }
 
 // Normal work that changes nothing on GitHub, or that is easy to undo.
@@ -584,6 +584,21 @@ func TestPushOfHead(t *testing.T) {
 		{"git push -u origin HEAD", "", "cannot tell which branch"},
 		{"cd /other && git push -u origin HEAD", "x", "cannot tell which branch"},
 		{"git -C /other push origin HEAD", "x", "cannot tell which branch"},
+		{"popd; git push origin HEAD", "x", "cannot tell which branch"},
+		{"pushd /work; popd; git push origin HEAD", "x", "cannot tell which branch"},
+		{"(cd /work); git push origin HEAD", "x", "cannot tell which branch"},
+		{"cd /work | true; git push origin HEAD", "x", "cannot tell which branch"},
+		{"cd /work & git push origin HEAD", "x", "cannot tell which branch"},
+		{"false && cd /work; git push origin HEAD", "x", "cannot tell which branch"},
+		{"f() { cd /work; }; git push origin HEAD", "x", "cannot tell which branch"},
+		{"cd /work/typo; git push origin HEAD", "x", "cannot tell which branch"},
+		{"cd /main; (cd /work); git push origin HEAD", "x", "cannot tell which branch"},
+		{"cd typo; cd ..; git push origin HEAD", "x", "cannot tell which branch"},
+		{"command cd /main; git push origin HEAD", "x", "cannot tell which branch"},
+		{"builtin cd /main; git push origin HEAD", "x", "cannot tell which branch"},
+		{"eval 'cd /main'; git push origin HEAD", "x", "cannot tell which branch"},
+		{"bash -c 'cd /main; git push origin HEAD'", "x", "cannot tell which branch"},
+		{"env -C /main git push origin HEAD", "x", "cannot tell which branch"},
 		{"git checkout main && git push origin HEAD", "x", "cannot tell which branch"},
 		{"git -C /work switch main; git push origin HEAD", "x", "cannot tell which branch"},
 		{"git branch -m main; git push origin HEAD", "x", "cannot tell which branch"},
@@ -597,6 +612,13 @@ func TestPushOfHead(t *testing.T) {
 		if r.Allow != (c.deny == "") || !strings.Contains(r.Reason, c.deny) {
 			t.Errorf("%q on %q: %+v, want %q", c.line, c.branch, r, c.deny)
 		}
+	}
+
+	// The CLI does not say where its shell is.
+	d, _, _ := deps(Evidence{})
+	d.Repos = FakeRepos{Remotes: testRepos.Remotes, Heads: map[string]string{"/work": "x"}}
+	if r := Check(context.Background(), Request{Line: "git push origin HEAD", Dir: "/work", Now: now}, d); r.Allow {
+		t.Error("a push of HEAD passes with a directory that is not known")
 	}
 }
 

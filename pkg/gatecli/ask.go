@@ -38,3 +38,10 @@ func (in hookInput) asker(host string) string {
 func (in hookInput) canAsk(host string) bool {
 	return askModes[in.asker(host)][firstNonEmpty(in.PermissionMode, in.PermissionModeCamel)]
 }
+
+// inDir says whether cwd in the input is where the shell is now, also after a cd
+// in an earlier command. A test with Claude Code 2.1.353 shows it, in the main
+// session and in a sub-agent. For the other CLIs nothing shows it.
+func (in hookInput) inDir(host string) bool {
+	return in.Cwd != "" && in.asker(host) == "claude"
+}

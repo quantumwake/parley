@@ -99,3 +99,33 @@ func TestCheckAndRunNeverAsk(t *testing.T) {
 		}
 	}
 }
+
+// A push of HEAD passes only when the CLI says where its shell is.
+func TestPushOfHeadNeedsTheDirectory(t *testing.T) {
+	type m = map[string]any
+	const line = "git push origin HEAD"
+	claude := m{"prompt_id": "p", "permission_mode": "bypassPermissions"}
+	for _, c := range []struct {
+		name, host, in string
+		allow          bool
+	}{
+		{"Claude Code", "claude", hookOf(line, false, claude), true},
+		{"Claude Code with no cwd", "claude", hookOf(line, false, m{"prompt_id": "p", "cwd": ""}), false},
+		{"Grok", "grok", hookOf(line, true, m{"permissionMode": "default"}), false},
+		{"Grok with the Claude plugin", "claude", hookOf(line, true, m{"permissionMode": "default"}), false},
+		{"Codex with the Claude plugin", "claude", hookOf(line, false, m{"turn_id": "t"}), false},
+		{"Cursor", "cursor", hookOf(line, false, m{"conversation_id": "c"}), false},
+	} {
+		g := askTest(c.in)
+		deps := g.io.Deps
+		g.io.Deps = func(session string) gate.Deps {
+			d := deps(session)
+			d.Repos = gate.FakeRepos{Remotes: map[string]string{"origin": "acme/app"}, Heads: map[string]string{"/work": "x"}}
+			return d
+		}
+		exit := Main([]string{"check", "--hook", c.host}, g.io)
+		if allowed := exit == 0 && !strings.Contains(g.stdout.String(), "deny"); allowed != c.allow {
+			t.Errorf("%s: exit %d, %s", c.name, exit, g.stdout.String())
+		}
+	}
+}

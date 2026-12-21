@@ -102,7 +102,7 @@ func gateCheck(args []string, g IO) int {
 	}
 
 	dir, _ := g.Getwd()
-	return printResult(g.Stdout, checkLine(g, strings.Join(args, " "), dir, sessionOf(g, ""), false))
+	return printResult(g.Stdout, checkLine(g, gate.Request{Line: strings.Join(args, " "), Dir: dir, InDir: true, Session: sessionOf(g, "")}))
 }
 
 // sessionOf is the session of the check: the one a host or PARLEY_SESSION
@@ -119,10 +119,11 @@ func sessionOf(g IO, hookSession string) string {
 	return g.Derived()
 }
 
-func checkLine(g IO, line, dir, session string, canAsk bool) gate.Result {
+func checkLine(g IO, req gate.Request) gate.Result {
 	ctx, cancel := context.WithTimeout(context.Background(), gateDeadline)
 	defer cancel()
-	return gate.Check(ctx, gate.Request{Line: line, Dir: dir, Session: session, Now: g.Now(), CanAsk: canAsk}, g.Deps(session))
+	req.Now = g.Now()
+	return gate.Check(ctx, req, g.Deps(req.Session))
 }
 
 func printResult(w io.Writer, r gate.Result) int {
@@ -182,7 +183,7 @@ func gateHook(host string, g IO) int {
 		dir, _ = g.Getwd()
 	}
 
-	return hookReply(host, g, checkLine(g, line, dir, sessionOf(g, session), in.canAsk(host)))
+	return hookReply(host, g, checkLine(g, gate.Request{Line: line, Dir: dir, InDir: in.inDir(host), Session: sessionOf(g, session), CanAsk: in.canAsk(host)}))
 }
 
 // commandOf is the shell command of a tool call: tool_input.command as text,
@@ -274,7 +275,7 @@ func gateRun(args []string, g IO) int {
 	}
 
 	dir, _ := g.Getwd()
-	r := checkLine(g, line, dir, sessionOf(g, ""), false)
+	r := checkLine(g, gate.Request{Line: line, Dir: dir, InDir: true, Session: sessionOf(g, "")})
 	if !r.Allow {
 		printResult(g.Stderr, r)
 		return r.Exit

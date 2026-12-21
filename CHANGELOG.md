@@ -15,8 +15,8 @@ its GitHub release.
 - Closing a PR or an issue, starting a run again, and a force push to a branch that
   is not the main one ask you too. A force push must name the old and the new
   commit.
-- The gate stops less normal work. These run with no question: `git push -u origin HEAD`,
-  `gh pr view "$N" -R "$R"`, `gh run watch` of a variable, `gh search`,
+- The gate stops less normal work. These run with no question: `git push -u origin HEAD`
+  in Claude Code, `gh pr view "$N" -R "$R"`, `gh run watch` of a variable, `gh search`,
   `gh api user`, `gh pr ready`, `gh pr review --comment`, `git ls-remote`,
   `git fetch origin pull/31/head:pr31`, `GIT_EDITOR=true git rebase --continue`,
   `curl "$BASE_URL/health"`, `"$HOME/bin/tool"`, and pushes to a branch such as

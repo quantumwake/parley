@@ -134,7 +134,7 @@ Rules:
 - The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. The rules above still apply to every command you run, the gate or not.
 - The gate allows only a short safe list of `gh` and `git` commands with no
   approval: reads, local work and `gh pr create`. Push a feature branch in
-  these forms only: `git push -u origin HEAD`, or `git push -u origin HEAD:refs/heads/<branch>`. Write each
+  this form: `git push -u origin HEAD:refs/heads/<branch>`. In Claude Code `git push -u origin HEAD` works too, with no `cd` on the line. Write each
   command plainly: no variable in front of `gh` or `git`, no
   `$( )` as the command name, no `xargs`, `npx` or `find -exec` around
   them, and short flags apart (`-y -R x`). A `gh` command that only reads may
