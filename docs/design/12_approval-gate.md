@@ -1,6 +1,6 @@
 # The approval gate
 
-Status: released since 0.7.0. The question at the terminal is built and not released.
+Status: released since 0.7.0. The question at the terminal is in 0.9.0.
 
 **Problem.** Nothing checked an approval. An agent could run `gh pr merge`
 with no approval. An approval named no repo, PR or commit. It stayed good
