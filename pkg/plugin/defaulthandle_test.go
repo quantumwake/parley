@@ -196,3 +196,83 @@ func TestTheDefaultHandleWaitsForTheKindToBeKnown(t *testing.T) {
 		t.Fatalf("after the kind is known: %q", h)
 	}
 }
+
+// The name of `join --as` is the session's name too, in place of the default
+// from its folder: the status line and every channel show one name.
+func TestAJoinNameReplacesTheDefaultName(t *testing.T) {
+	w, cwd := personSeat(t, "statefs", "person")
+	t.Chdir(cwd)
+	ctx := context.Background()
+	join := func(room, as string) string {
+		t.Helper()
+		if err := CreateShared(ctx, w.cur, room, "", nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+
+		var out strings.Builder
+		if err := Join(ctx, w.cur, room, "full", "all", as, &out); err != nil {
+			t.Fatal(err)
+		}
+
+		return out.String()
+	}
+	in := func(room string) string {
+		s, _ := followedAs(w.cur, room)
+		return ParticipantFor(w.cur, s.ID)
+	}
+
+	if h := ensureDefaultHandle(w.cur, cwd); h != "statefs" {
+		t.Fatalf("default %q", h)
+	}
+
+	// A join with no name keeps the default, and it is still a default.
+	if out := join("one", ""); Participant(w.cur) != "statefs" || !markerSet(autoHandlePath(w.cur)) || strings.Contains(out, "name is") {
+		t.Fatalf("a join with no name: %q, %q", Participant(w.cur), out)
+	}
+
+	// A name that was given to one channel before stays there.
+	other, _ := followedAs(w.cur, "one")
+	other.Participant = "helper"
+	if err := placeSub(w.cur, other); err != nil {
+		t.Fatal(err)
+	}
+	join("two", "")
+
+	if out := join("three", "cove"); Participant(w.cur) != "cove" || markerSet(autoHandlePath(w.cur)) || !strings.Contains(out, `this session's name is "cove" now`) {
+		t.Fatalf("the chosen name: %q, %q", Participant(w.cur), out)
+	}
+
+	if in("one") != "helper" || in("two") != "cove" || in("three") != "cove" {
+		t.Fatalf("names in the channels: %q %q %q", in("one"), in("two"), in("three"))
+	}
+
+	var line strings.Builder
+	if err := StatusLineWho(w.cur, &line); err != nil || !strings.HasPrefix(line.String(), "cove · ") {
+		t.Fatalf("status line %q, %v", line.String(), err)
+	}
+
+	// A name that the agent chose for the session never changes.
+	if out := join("four", "guest"); Participant(w.cur) != "cove" || in("four") != "guest" || in("two") != "cove" || strings.Contains(out, "name is") {
+		t.Fatalf("a chosen name changed: %q, %q in the channel, %q", Participant(w.cur), in("four"), out)
+	}
+}
+
+// A session with no name takes the name of its first join; a terminal does not.
+func TestAJoinNameNamesASessionWithNone(t *testing.T) {
+	w, _ := personSeat(t, "statefs", "agent")
+	if !nameFromJoin(w.cur, "cove") || Participant(w.cur) != "cove" {
+		t.Fatalf("name %q", Participant(w.cur))
+	}
+
+	none := w.cur
+	none.Session = ""
+	if nameFromJoin(none, "cove") {
+		t.Fatal("there is no session to name")
+	}
+
+	tab, _, _, _ := viewerWorld(t)
+	markSeat(tab)
+	if nameFromJoin(tab, "cove") || Participant(tab) != "" {
+		t.Fatalf("a terminal took the name %q", Participant(tab))
+	}
+}

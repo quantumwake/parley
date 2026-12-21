@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 	// No test reads this machine's ~/.parley/scope (ui_test.go asks for
 	// the real answer where it needs one).
 	plugin.ScopeAt = alwaysOn
+	profile.SkipThisCheckout()
 	// Tests run as a terminal, whatever agent host runs `go test`: the
 	// agent session gate reads these (pkg/plugin/actas.go).
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {

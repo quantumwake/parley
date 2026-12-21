@@ -359,7 +359,7 @@ SETUP
   parley scope clear --session  remove this session's rule
   parley enable --project       the same as parley scope on --project
   parley disable --project      the same as parley scope off --project
-  parley statusline             one line for a CLI status line: this session's handle and identity
+  parley statusline             one line for a CLI status line: this session's name and short id
                                   --channels  the per-conversation counts it used to show
   parley participant [name]     the handle this session speaks under — what others see instead of
                                 this machine's identity; setting it updates every conversation

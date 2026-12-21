@@ -145,6 +145,18 @@ func ProjectRoot(cwd string) string {
 	return dir
 }
 
+// skipCheckout is a repository root whose project files are not read.
+var skipCheckout string
+
+// SkipThisCheckout is for TestMain: the repository that holds the current
+// directory has no project files. The checkout of a person who works on
+// parley can name a profile of their machine, and a test must not see it.
+func SkipThisCheckout() {
+	if cwd, err := os.Getwd(); err == nil {
+		skipCheckout = ProjectRoot(cwd)
+	}
+}
+
 // projectFiles are the files called name a project rule for cwd may be
 // read from, nearest first.
 //
@@ -157,6 +169,10 @@ func ProjectRoot(cwd string) string {
 // the main checkout covers its worktrees. Paths are compared after
 // resolving symlinks.
 func projectFiles(cwd, name string) []pinCandidate {
+	if skipCheckout != "" && ProjectRoot(cwd) == skipCheckout {
+		return nil
+	}
+
 	dir := filepath.Clean(cwd)
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
