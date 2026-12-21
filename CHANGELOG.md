@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.8.1 — kubectl and helm on a local kind cluster
 
 - **The approval gate asks you at the terminal.** In Claude Code and Grok, an
   agent that wants to merge, release or delete runs the exact command, and you
