@@ -27,6 +27,8 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,7 +280,16 @@ type oidcSeat struct {
 	Username  string `json:"username"`
 }
 
-func seatPath(env Env) string { return filepath.Join(env.DataDir, "oidc-seat.json") }
+func seatPath(env Env) string {
+	// A session in another organization keeps its own record, so the two do
+	// not take turns to learn theirs.
+	if t := env.Tenant; t != "" && t != env.Profile.File.Tenant && env.Profile.Named() {
+		sum := sha256.Sum256([]byte(t))
+		return filepath.Join(env.DataDir, "oidc-seat-"+hex.EncodeToString(sum[:8])+".json")
+	}
+
+	return filepath.Join(env.DataDir, "oidc-seat.json")
+}
 
 // seatUsername is the username recorded for st's sign-in in env, or ""
 // when none is recorded or the record belongs to another seat.
@@ -477,6 +488,11 @@ func ForgetSignIn(env Env) error {
 
 	if err := os.Remove(seatPath(env)); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+
+	others, _ := filepath.Glob(filepath.Join(env.DataDir, "oidc-seat-*.json"))
+	for _, f := range others {
+		_ = os.Remove(f)
 	}
 
 	return os.RemoveAll(filepath.Join(env.DataDir, "cache"))

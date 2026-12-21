@@ -26,7 +26,15 @@ its GitHub release.
   key becomes the default, for `parley identity use` without `--session`, for
   `parley profile create <name> --use`, and for `parley config` with `--directory` or
   `--statefs-ai`. An agent session is refused, and shows the user what to run. It can
-  still read these settings. It can still choose for its own session, and make a key in a new profile
+  still read these settings.
+- The same rule holds for the delivery gates (`parley config --gate`, `--no-gates`), for
+  `parley identity remove` of a key that the profile, the project or another session
+  uses, and for the organization of a profile: `parley org use`, `org create`,
+  `org join` and `login --org`.
+- **`parley org use <slug> --session`** makes one session act in another organization.
+  The profile and the other sessions keep theirs. This is the way for an agent session
+  that works in more than one organization. `parley whoami` and `parley status` say
+  when a session chose its organization. It can still choose for its own session, and make a key in a new profile
   that nothing uses yet. A script works as before.
 - In an agent session, `--session` of `parley profile use` and `parley identity use` is
   the session that the agent's host names. `PARLEY_SESSION` does not choose another one

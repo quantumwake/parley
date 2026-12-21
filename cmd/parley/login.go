@@ -75,6 +75,12 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	env, p := plugin.EnvFromProcess(), promptFromTerminal()
+	if o := strings.TrimSpace(*org); o != "" && o != env.Tenant {
+		if err := orgForAll(env, o); err != nil {
+			return err // before the sign-in
+		}
+	}
+
 	guide, err := guides(p, *noGuide, given)
 	if err != nil {
 		return err // before the sign-in: the answers cannot be used

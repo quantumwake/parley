@@ -162,8 +162,10 @@ func TestTheDirectoryOfTheMachineIsNotForAnAgent(t *testing.T) {
 
 		before := read()
 		for want, all := range map[string][][]string{
-			"the directory of":          {{"--directory", "https://new.example.com"}, {"--directory="}, {"--directory", "https://new.example.com", "--gate", "a=true"}},
-			"the statefs.ai address of": {{"--statefs-ai", "https://new.example.com"}, {"--statefs-ai="}, {"--no-gates", "--statefs-ai", "https://new.example.com"}},
+			"the directory of":           {{"--directory", "https://new.example.com"}, {"--directory="}, {"--directory", "https://new.example.com", "--gate", "a=true"}},
+			"the statefs.ai address of":  {{"--statefs-ai", "https://new.example.com"}, {"--statefs-ai="}},
+			"the delivery gates of this": {{"--no-gates", "--statefs-ai", "https://new.example.com"}},
+			"the delivery gates of":      {{"--gate", "a=true"}, {"--no-gates"}, {"--gate-timeout-ms", "5"}},
 		} {
 			for _, args := range all {
 				if _, err := run("s-own", args...); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), want) || read() != before {
@@ -176,8 +178,8 @@ func TestTheDirectoryOfTheMachineIsNotForAnAgent(t *testing.T) {
 			t.Errorf("%s, an agent reads: %v\n%s", layout, err, out)
 		}
 
-		for _, args := range [][]string{{"--directory", "https://new.example.com"}, {"--statefs-ai", "https://newai.example.com"}} {
-			if _, err := run("", args...); err != nil || !strings.Contains(read(), args[1]) {
+		for want, args := range map[string][]string{"https://new.example.com": {"--directory", "https://new.example.com"}, "https://newai.example.com": {"--statefs-ai", "https://newai.example.com"}, `"judge"`: {"--gate", "judge=true"}} {
+			if _, err := run("", args...); err != nil || !strings.Contains(read(), want) {
 				t.Errorf("%s, a script, %v: %v\n%s", layout, args, err, read())
 			}
 		}
@@ -200,5 +202,49 @@ func TestAnAgentDoesNotGiveAProfileItsDirectory(t *testing.T) {
 	cur.Directory = "https://d.example.com"
 	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); err != nil {
 		t.Errorf("one more key: %v", err)
+	}
+}
+
+// A key that something else uses is not for an agent to remove. Its own
+// session's key, and a key that nothing uses, it can still remove.
+func TestAnAgentRemovesOnlyAKeyThatNothingElseUses(t *testing.T) {
+	_, dir := keypairWorld(t)
+	ctx := context.Background()
+	for _, name := range []string{"c", "d", "e"} {
+		if err := cmdEnroll(ctx, []string{dir.EnrollURL(name), "--name", name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run := func(host string, args ...string) (err error) {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", host)
+		captureStdout(t, func() { err = cmdIdentity(ctx, args) })
+		return err
+	}
+	for _, pin := range [][]string{{"use", "bot", "--session", "--session-id", "s-other"}, {"use", "c", "--project"}, {"use", "d", "--session", "--session-id", "s-own"}} {
+		if err := run("", pin...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, want := range map[string]string{"default": "the key of profile local-kind", "bot": "the key of the session s-other", "c": "the key of the project"} {
+		err := run("s-own", "remove", name, "--force", "--yes")
+		if !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), want) {
+			t.Errorf("an agent removes %s: %v", name, err)
+		}
+
+		if _, err := plugin.ResolveIdentity(name); err != nil {
+			t.Errorf("%s is gone: %v", name, err)
+		}
+	}
+
+	for _, name := range []string{"d", "e"} {
+		if err := run("s-own", "remove", name, "--force", "--yes"); err != nil {
+			t.Errorf("an agent removes %s: %v", name, err)
+		}
+	}
+
+	if err := run("", "remove", "bot", "--force", "--yes"); err != nil {
+		t.Errorf("a script removes bot: %v", err)
 	}
 }

@@ -320,7 +320,7 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
 ORGANIZATIONS (an oidc profile at a directory with accounts: a sign-in is an account, acting in one
 organization, which the profile's tenant remembers)
   parley org list               the account's organizations; * is the one this profile uses
-  parley org use <slug>         act in another of them
+  parley org use <slug>         act in another of them (--session: this session only)
   parley org create "<name>"    a new organization, with you as its admin   [--slug S]
   parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
   parley org invite             (an admin) invite a person into this organization; prints the link
@@ -1064,6 +1064,12 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if used := plugin.KeyUse(env, id, ownSession(), mustGetwd()); used != "" {
+			if err := notForAgent(used); err != nil {
+				return err
+			}
+		}
+
 		if err := plugin.ConfirmIdentityRemoval(id, *force, *yes, os.Stdin, os.Stderr); err != nil {
 			return err
 		}
@@ -1609,11 +1615,16 @@ func cmdConfig(args []string) error {
 	set, moved := false, ""
 	fs.Visit(func(f *flag.Flag) {
 		set = true
+		what := "the delivery gates of this machine or profile" // they judge the posts of each session
 		switch f.Name {
 		case "directory":
-			cfg.Directory, moved = strings.TrimRight(*dir, "/"), "the directory of this machine or profile"
+			cfg.Directory, what = strings.TrimRight(*dir, "/"), "the directory of this machine or profile"
 		case "statefs-ai":
-			cfg.StatefsAI, moved = strings.TrimRight(*ai, "/"), "the statefs.ai address of this machine or profile"
+			cfg.StatefsAI, what = strings.TrimRight(*ai, "/"), "the statefs.ai address of this machine or profile"
+		}
+
+		if moved == "" {
+			moved = what
 		}
 	})
 
@@ -1777,7 +1788,10 @@ func statusFacts(ctx context.Context, env plugin.Env, w io.Writer) {
 	fmt.Fprintf(w, "directory:  %s\n", orNone(acting.Directory))
 	fmt.Fprintf(w, "statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
 	statusIdentity(ctx, acting, w)
-	if pinnedBy != "" {
+	switch {
+	case pinnedBy == plugin.PinnedBySessionOrg:
+		fmt.Fprintf(w, "pinned:     %s, %s (the profile's own is %s)\n", pinnedBy, acting.Tenant, orNone(env.Tenant))
+	case pinnedBy != "":
 		fmt.Fprintf(w, "pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
 	}
 

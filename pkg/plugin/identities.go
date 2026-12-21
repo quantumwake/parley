@@ -314,8 +314,13 @@ const (
 // identity). Every surface reads it through ActingEnv or ResolveActing:
 // hooks, `parley wait`, `parley tui` and the plain CLI.
 func (e Env) ActingPin(session, cwd string) (Env, string) {
-	if e.Refused != nil || keyFileFromEnv(e) || UsesOIDC(e) {
+	if e.Refused != nil || keyFileFromEnv(e) {
 		return e, ""
+	}
+
+	// A sign-in has one identity. A session can still choose its organization.
+	if UsesOIDC(e) {
+		return e.WithSessionOrg(session)
 	}
 
 	resolve := func(v string) (LocalIdentity, error) { return resolveIdentityIn(e.Profile, v) }
@@ -386,6 +391,37 @@ func PinProjectIdentity(cwd, name string) error {
 		}
 	}
 	return os.WriteFile(filepath.Join(cwd, projectIdentityFile), []byte(id.Name+"\n"), 0o644)
+}
+
+// KeyUse says what uses the key of id, other than the session own: the
+// profile or the machine, the project in cwd, or another session. "" when
+// nothing does.
+func KeyUse(env Env, id LocalIdentity, own, cwd string) string {
+	if cfg := LoadConfig(); cfg.Identity != "" && absPath(cfg.Identity) == absPath(id.Path) {
+		if env.Profile.Named() {
+			return "the key of profile " + env.Profile.Name
+		}
+
+		return "the key of this machine"
+	}
+
+	resolve := func(v string) (LocalIdentity, error) { return resolveIdentityIn(env.Profile, v) }
+	if pin, ok := pinnedIdentity(cwd != "", filepath.Join(cwd, projectIdentityFile), resolve); ok && absPath(pin.Path) == absPath(id.Path) {
+		return "the key of the project " + cwd
+	}
+
+	sessions, _ := os.ReadDir(sessionsDir(env))
+	for _, s := range sessions {
+		if s.Name() == own {
+			continue
+		}
+
+		if pin, ok := pinnedIdentity(true, actingIdentityPath(env, s.Name()), resolve); ok && absPath(pin.Path) == absPath(id.Path) {
+			return "the key of the session " + s.Name()
+		}
+	}
+
+	return ""
 }
 
 // Username is the enrolled identity env acts as, or "".
