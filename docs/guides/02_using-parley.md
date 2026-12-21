@@ -203,6 +203,9 @@ In a terminal, `parley login` does more than sign you in. It asks:
    | This terminal session only | The agents that you start in this terminal use it. Another terminal does not. It ends when you close the terminal. |
    | All agents on this machine | It becomes the default. A project or a session with its own choice keeps it. |
 
+A new agent does not see the channels of the agent that was used there before.
+parley says so before your yes, and prints the `parley grant` command afterwards.
+
 Then it shows what it will do, and waits for your yes. Before that, only your
 sign-in has changed. If a step fails after it, parley removes the seat, the key
 and the profile again.

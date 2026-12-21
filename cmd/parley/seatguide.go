@@ -114,6 +114,7 @@ type seatPlan struct {
 	have  seatChoice
 	place agentPlace
 	used  string // the session, in words
+	runs  string // the directory that session runs in
 }
 
 // seatChoice is an agent that the person has.
@@ -157,6 +158,10 @@ func (g seatGuide) run(ctx context.Context) error {
 		fmt.Fprintln(g.out, "A project or a session with its own choice keeps it.")
 	} else {
 		fmt.Fprintln(g.out, "Other projects and sessions do not change.")
+	}
+
+	if line := plan.leaves(g.env); line != "" {
+		fmt.Fprintln(g.out, line)
 	}
 
 	if asked {
@@ -558,7 +563,7 @@ func (g seatGuide) askSession(plan *seatPlan) error {
 
 		if i < len(running) {
 			s := running[i]
-			plan.place.sessionID, plan.used = s.ID, s.Program+", "+homeShort(s.Dir)
+			plan.place.sessionID, plan.used, plan.runs = s.ID, s.Program+", "+homeShort(s.Dir), s.Dir
 			return nil
 		}
 	}
@@ -672,6 +677,53 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 	}
 
 	return out
+}
+
+// leaves says whose channels go out of sight: a new choice for a place that
+// has work in it. "" when there is nothing to lose there.
+func (plan seatPlan) leaves(env plugin.Env) string {
+	if plan.who == signInLogin || plan.org != "" {
+		return ""
+	}
+
+	in, where := profile.Inputs{CWD: plan.place.dir}, "This project uses "
+	switch {
+	case plan.place.use:
+		in, where = profile.Inputs{}, "The agents on this machine use "
+	case plan.place.terminal:
+		in.Terminal, where = []string{plan.place.sessionID}, "This terminal session uses "
+	case plan.place.session:
+		in.Session, where = plan.place.sessionID, "That session uses "
+		if plan.runs != "" {
+			in.CWD = plan.runs
+		}
+	}
+
+	sel, err := profile.Select(in)
+	if err != nil || sel.Legacy() {
+		return ""
+	}
+
+	f, paths, err := profile.Load(sel.Name)
+	if err != nil || !plugin.SameDirectory(f.Directory, env.Directory) {
+		return ""
+	}
+
+	old := "your own account"
+	if !f.UsesOIDC() {
+		id, err := identityfile.Read(paths.IdentityPath(f))
+		if err != nil || id.Username == plan.have.agent {
+			return ""
+		}
+
+		old = id.Username
+	}
+
+	if plan.who == signInAttach {
+		return where + old + " now. " + plan.have.agent + " does not see its channels, except the ones that it has access to already."
+	}
+
+	return where + old + " now. The new agent does not see its channels until you give them."
 }
 
 // do is every step after the yes.

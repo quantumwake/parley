@@ -153,29 +153,29 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 		keys  []string
 		calls []string
 	}{
-		{"a login at statefs.io", []string{"enter", "3", "enter", "enter", "enter"}, []string{
+		{"a login at statefs.io", []string{"enter", "3", "enter", "3", "enter", "enter"}, []string{
 			"scope on", "setup auto",
-			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login --no-guide", "--profile new-oidc whoami"}},
-		{"statefs.ai is not taken; a key, projects only", []string{"3", "1", "4", enrollURL, "enter", "enter", "2", "enter"}, []string{
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
+			"--profile new-oidc login --no-guide", "profile use new-oidc", "--profile new-oidc whoami"}},
+		{"statefs.ai is not taken; a key, projects only", []string{"3", "1", "4", enrollURL, "enter", "enter", "enter", "2", "enter"}, []string{
 			"scope off", "setup auto",
-			"profile create new-keypair --directory https://directory.statefs.io --auth keypair --use",
-			"--profile new-keypair enroll", "--profile new-keypair whoami"}},
-		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "5", "enter", "3", "enter"}, []string{
+			"profile create new-keypair --directory https://directory.statefs.io --auth keypair",
+			"--profile new-keypair enroll", "profile use new-keypair --project", "--profile new-keypair whoami"}},
+		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "5", "enter", "2", "3", "enter"}, []string{
 			"scope off", "setup auto",
-			"profile create new-oidc --directory https://d.example.com --auth oidc --use"}},
-		{"every default: a login, then an agent that is tied to the person", []string{"enter", "enter", "enter", "enter", "enter"}, []string{
+			"profile create new-oidc --directory https://d.example.com --auth oidc", "profile use new-oidc --session"}},
+		{"every default: a login, then an agent that is tied to the person", []string{"enter", "enter", "enter", "enter", "enter", "enter"}, []string{
 			"scope on", "setup auto",
-			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
-		{"a login, then an agent that is there", []string{"1", "2", "enter", "1", "enter"}, []string{
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --project", "--profile my-agents whoami"}},
+		{"a login, then an agent that is there", []string{"1", "2", "enter", "3", "1", "enter"}, []string{
 			"scope on", "setup auto",
-			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login --no-guide", "--profile new-oidc agent attach --as my-agents --use", "--profile my-agents whoami"}},
-		{"a login, then an agent", []string{"1", "1", " x", "enter", "esc", "1", "enter", "1", "enter"}, []string{
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent attach --as my-agents --default", "--profile my-agents whoami"}},
+		{"a login, then an agent", []string{"1", "1", " x", "enter", "esc", "1", "enter", "2", "1", "enter"}, []string{
 			"scope on", "setup auto",
-			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
+			"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --session", "--profile my-agents whoami"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var calls []call
@@ -234,7 +234,7 @@ func TestAFailedStepIsTriedAgain(t *testing.T) {
 	var calls []call
 	failing := map[string]string{"--profile new-oidc login --no-guide": "the browser did not open"}
 	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40, run: fakeRun(&calls, failing)}.newProfile(false)
-	m = press(t, m, "1", "3", "enter", "enter")
+	m = press(t, m, "1", "3", "enter", "4", "enter")
 	if view := visible(m.View()); m.wiz.step != stepFailed || !strings.Contains(view, "the browser did not open") || !strings.Contains(view, "stopped while signing in") {
 		t.Fatalf("after a failure:\n%s", view)
 	}
@@ -365,12 +365,30 @@ func TestTheQuestionsCheckAndOfferOnlyWhatTheySay(t *testing.T) {
 		t.Fatalf("a refused URL:\n%s", visible(m.View()))
 	}
 
-	for _, first := range []bool{true, false} {
-		w := wizard{first: first, setDefault: first, step: stepReview, name: "n", signIn: signLater}
-		m.wiz = &w
-		if m = press(t, m, "d"); !m.wiz.setDefault {
-			t.Errorf("first run %v: d left the default %v", first, m.wiz.setDefault)
+	// The home directory is no project, and Enter does not go past that.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(home)
+	terminal := plugin.ThisTerminal
+	plugin.ThisTerminal = func() (string, bool) { return "", false }
+	t.Cleanup(func() { plugin.ThisTerminal = terminal })
+	m.wiz = &wizard{first: true, step: stepPlace, name: "n", signIn: signAgent, person: "me"}
+	for _, key := range []string{"enter", "2"} {
+		if m = press(t, m, key); m.wiz.step != stepPlace || !strings.Contains(m.wiz.note, "not possible here") {
+			t.Errorf("%s at home, without a terminal:\n%s", key, visible(m.View()))
 		}
+	}
+
+	if err := profile.UseDefault("sso"); err != nil {
+		t.Fatal(err)
+	}
+
+	m = press(t, m, "3", "enter")
+	if view := visible(m.View()); !strings.Contains(view, "for all agents on this machine, as the default. The default is sso now") {
+		t.Errorf("the review does not name the old default:\n%s", view)
 	}
 }
 
@@ -415,8 +433,8 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 		t.Errorf("the agent could take the person's profile: %v", err)
 	}
 
-	m = press(t, m, "enter")
-	if view := visible(m.View()); !strings.Contains(view, "make the agent my-agents") || strings.Contains(view, "make the profile") {
+	m = press(t, m, "enter", "4")
+	if view := visible(m.View()); !strings.Contains(view, "not use it anywhere yet") || !strings.Contains(view, "make the agent my-agents") || strings.Contains(view, "make the profile") {
 		t.Errorf("the review:\n%s", view)
 	}
 
@@ -433,9 +451,11 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 		t.Errorf("after esc: %q", m.flash)
 	}
 
-	// The person's new profile is the default by then: say who the agents are.
-	m.wiz = &wizard{step: stepFailed, name: "my-agents", person: "me-2", signIn: signAgent, setDefault: true}
-	if m = press(t, m, "esc"); !strings.Contains(m.flash, "agents here use your account (me-2)") {
-		t.Errorf("after esc on a first run: %q", m.flash)
+	// The person chose the agent for the machine, not their own account.
+	m.wiz = &wizard{step: stepFailed, name: "my-agents", person: "me-2", signIn: signAgent, place: placeMachine}
+	for _, a := range m.wiz.actions() {
+		if a.args[0] == "profile" && (slices.Contains(a.args, "--use") || a.args[1] == "use") {
+			t.Errorf("the person's own account is put to use: %q", a.args)
+		}
 	}
 }

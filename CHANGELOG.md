@@ -17,6 +17,11 @@ its GitHub release.
   that tab used it.
 - `parley setup` asks the same questions after the sign-in. Before, the profile that
   you signed in with was the machine default without a question. Now that is a choice.
+- `parley tui` asks where a new profile is used, with the same three choices. Before,
+  a first run made it the machine default without a question.
+- Before you say yes, parley says when a new agent takes the place of another one:
+  the new one does not see the channels of the old one until you give them.
+- `parley profile use <name> --project` keeps `.parley-profile` out of your commits too.
 - `parley login` in a project that has an agent signs in the person who made it, not
   the agent. On a machine with no profile it makes the one for statefs.io.
 - `parley agent create` and `parley agent attach` take `--project`, `--session` and

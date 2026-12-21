@@ -502,3 +502,57 @@ func TestSessionLinesAreColumns(t *testing.T) {
 		t.Errorf("got\n%s", strings.Join(lines, "\n"))
 	}
 }
+
+// A new agent does not see the channels of the one before it. The person
+// learns that before the yes, and only when it is so.
+func TestSeatGuideSaysWhatGoesOutOfSight(t *testing.T) {
+	env, d, _ := inShop(t)
+	if said, err := create(t, env, "old"); err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+
+	old := d.seats[0]["username"].(string)
+	const lost = " now. The new agent does not see its channels until you give them."
+	for name, c := range map[string]struct {
+		pin   agentPlace // where the old agent is used
+		given seatAnswers
+		want  string
+	}{
+		"the default is the person": {agentPlace{}, seatAnswers{agent: "bot", place: agentPlace{project: true}}, "This project uses your own account" + lost},
+		"the project has an agent":  {agentPlace{project: true}, seatAnswers{agent: "bot", place: agentPlace{project: true}}, "This project uses " + old + lost},
+		"so has this terminal":      {agentPlace{session: true, sessionID: "tab-1"}, seatAnswers{agent: "bot", place: agentPlace{session: true}}, "This terminal session uses " + old + lost},
+		"so has that session":       {agentPlace{session: true, sessionID: "s-9"}, seatAnswers{agent: "bot", place: agentPlace{session: true, sessionID: "s-9"}}, "That session uses " + old + lost},
+		"the machine":               {agentPlace{project: true}, seatAnswers{agent: "bot", place: agentPlace{use: true}}, "The agents on this machine use your own account" + lost},
+		"an agent that is there":    {agentPlace{}, seatAnswers{agent: "old", place: agentPlace{project: true}}, old + " does not see its channels, except the ones that it has access to already."},
+		"the same agent again":      {agentPlace{project: true}, seatAnswers{agent: "old", place: agentPlace{project: true}}, ""},
+		"their own account":         {agentPlace{project: true}, seatAnswers{own: true, place: agentPlace{project: true}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			_ = os.Remove(profile.SessionPinPath("tab-1"))
+			c.pin.dir = profile.PinDir(dir)
+			if err := c.pin.put("old"); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := c.given.check("login"); err != nil {
+				t.Fatal(err)
+			}
+
+			plan, _, err := seatGuide{env: env, given: c.given}.ask(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := plan.leaves(env); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+				t.Errorf("it says %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	said, err := guide(t, seatGuide{env: env}, "1\nbot\n1\n2\n")
+	if at := strings.Index(said, "uses your own account"+lost); err != nil || at < 0 || at > strings.Index(said, "Go ahead?") {
+		t.Errorf("before the yes: %v\n%s", err, said)
+	}
+}

@@ -559,7 +559,7 @@ func profileUse(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := profile.PinProject(cwd, name); err != nil {
+		if err := (agentPlace{project: true, dir: cwd}).put(name); err != nil {
 			return err
 		}
 		fmt.Printf("this project uses profile %s (%s)\n", name, profile.ProjectFile)
