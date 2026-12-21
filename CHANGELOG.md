@@ -5,6 +5,9 @@ its GitHub release.
 
 ## Unreleased
 
+- `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
+  kind cluster, and on no other. An agent can use it: the approval gate still
+  refuses a plain `kubectl` or `helm`, because that can reach production.
 - The status line shows the name of the session and the start of its session
   id, not the account.
 - `parley join <channel> --as <name>` names the session too, when it has no

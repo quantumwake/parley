@@ -114,6 +114,7 @@ var Commands = []Command{
 	{Name: "statusline", Group: GroupMachine, Short: "one line for an agent CLI's status bar", Outside: true, Advanced: true},
 	{Name: "gateway", Args: "[confirm]", Group: GroupMachine, Short: "the Slack gateway parley trusts", Terminal: true, Advanced: true},
 	{Name: "approve check", Args: "<question>", Group: GroupMachine, Short: "is an approval from Slack true", Advanced: true},
+	{Name: "kind", Args: "<cluster> kubectl|helm <args>", Group: GroupMachine, Short: "run kubectl or helm on a local kind cluster only", Outside: true, Advanced: true},
 	{Name: "gate check", Args: "-- '<command line>'", Group: GroupMachine, Short: "may this command run: the approval gate", Advanced: true},
 	{Name: "gate run", Args: "-- <program> [args...]", Group: GroupMachine, Short: "run a command only if the approval gate allows it", Outside: true, Advanced: true},
 	{Name: "delegate allow", Group: GroupMachine, Short: "let one agent session write as a person", Outside: true, Advanced: true},

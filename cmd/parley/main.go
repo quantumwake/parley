@@ -24,6 +24,7 @@ import (
 	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/gatecli"
+	"github.com/quantumwake/parley/pkg/kindrun"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/tui"
@@ -37,6 +38,11 @@ func main() {
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
 		os.Exit(gatecli.Main(os.Args[2:], realGateIO()))
+	}
+
+	// So does parley kind: its words are for kubectl and helm.
+	if len(os.Args) > 1 && os.Args[1] == "kind" {
+		os.Exit(kindrun.Main(context.Background(), os.Args[2:], kindrun.Real()))
 	}
 
 	// --profile is global: it is taken out of the arguments before any
@@ -54,6 +60,11 @@ func main() {
 	os.Args = append(os.Args[:1], rest...)
 	if profileName != "" {
 		plugin.SetProfileFlag(profileName)
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "kind" {
+		fmt.Fprintln(os.Stderr, "parley: kind takes no flag before it, and uses no profile: parley kind <cluster> kubectl|helm <args>")
+		os.Exit(2)
 	}
 
 	// The fence goes up before anything can dial, and the default transport
@@ -375,6 +386,9 @@ SETUP
                                   --hook claude|codex|cursor|grok  read the CLI's pre-tool hook JSON on stdin
   parley gate run -- <program> [args...]
                                 check the command, then run it (for an agent CLI with no pre-command hook)
+  parley kind <cluster> kubectl|helm <args>
+                                run kubectl or helm on a local kind cluster, and on no other: for agents,
+                                whose own kubectl and helm the approval gate refuses
   parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's

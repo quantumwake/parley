@@ -3,7 +3,8 @@ package gate
 // classify.go says what one command does. It is an allow-list: a command of
 // gh or git runs with no approval only when it is on the safe list below. A
 // merge, a release or a delete can run with an approval. Anything else of
-// those tools is denied. kubectl, helm and hub never run; curl, wget, http,
+// those tools is denied. kubectl, helm and hub never run (parley kind runs
+// the first two on a local kind cluster); curl, wget, http,
 // https and xh never run with a word that names github.com or is not
 // literal.
 //
@@ -88,7 +89,7 @@ func Classify(c Simple, repos Repos) Op {
 	case prog == "":
 		return Op{Deny: "the command name is not a literal word", What: "a command with a dynamic name"}
 	case prog == "kubectl" || prog == "helm":
-		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production", What: prog}
+		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> " + prog + " <args>", What: prog}
 	case strings.HasPrefix(prog, "git-"):
 		return Op{Deny: "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>", What: prog}
 	case gatedTools[prog] && c.Added:
@@ -107,6 +108,8 @@ func Classify(c Simple, repos Repos) Op {
 		return classifyExport(prog, args)
 	case readers[prog]:
 		return Op{}
+	case prog == "parley" && len(args) > 0 && args[0].Text == "kind" && !args[0].Dynamic:
+		return Op{} // it runs kubectl and helm on a kind cluster only (pkg/kindrun), whatever its words are
 	}
 
 	return insideOther(prog, args)

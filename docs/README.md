@@ -27,7 +27,7 @@ the rest by need.
 9. [09_host-extensions.md](design/09_host-extensions.md): one built-in TOML file per agent CLI in `ext.d`, read by one setup, uninstall and hook path.
 10. [10_statefs-ai-extension.md](design/10_statefs-ai-extension.md): parley for statefs.io; the statefs.ai client (personas, workflow definitions, granted channels, presence) leaves for a separate `parley-statefs-ai` program over the extension protocol. Inventory, seam, migration, phases. Proposed; the removal of the legacy statefs.ai default is built (0.4.0).
 11. [11_acting-as-a-person.md](design/11_acting-as-a-person.md): an agent session does not post as a person, or as an agent in another tenant, unless that is asked for (`--as-person`, `--cross-tenant`) or allowed with `parley delegate`. Built in 0.4.0.
-12. [12_approval-gate.md](design/12_approval-gate.md): a merge, a release or a delete of an agent runs only with a fresh, unused approval from Slack for that exact target (`parley post --action`, `parley gate check`); kubectl and helm never run. A guard against mistakes, not a security boundary: it does not see what a script does. Built, not released.
+12. [12_approval-gate.md](design/12_approval-gate.md): a merge, a release or a delete of an agent runs only with a fresh, unused approval from Slack for that exact target (`parley post --action`, `parley gate check`); kubectl and helm run only on a local kind cluster, through `parley kind`. A guard against mistakes, not a security boundary: it does not see what a script does. Built, not released.
 
 ## guides — how to use one part, with examples
 
