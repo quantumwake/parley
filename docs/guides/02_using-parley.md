@@ -457,6 +457,7 @@ as the command names it:
 | Command | `target` |
 |---|---|
 | `git push origin --delete <branch>` or `git push origin :<branch>` | the branch name, without `refs/heads/` |
+| `gh pr close <n> -R owner/name` | `PR <n>` |
 | `gh release delete <tag> -R owner/name` | the tag |
 | `gh api -X DELETE repos/...` | the API path from `repos/`, with no leading `/` |
 

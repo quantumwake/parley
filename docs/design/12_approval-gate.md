@@ -127,7 +127,7 @@ In Claude Code an installed mod can answer in place of the person.
 ### Never, also with a yes
 
 - a delete of a repo, of its main branch, or of the tag of a release;
-- a force push, and a push to `main` or `master`;
+- a force push, also with a `+` in front of the refspec, and a push to `main` or `master`;
 - `kubectl` and `helm`, but for `parley kind`.
 
 ## What may run: an allow-list
@@ -156,7 +156,7 @@ whatever they are, it changes nothing.
 |---|---|
 | merge | `gh pr merge` (also with `--admin` or `--auto`); `gh api -X PUT repos/O/N/pulls/N/merge -f sha=…` |
 | release | `gh release create` and `edit` with `--target <commit>`; `gh api` POST or PATCH on `repos/O/N/releases`; `git tag <tag> <commit>`; `git push <remote> <commit>:refs/tags/<tag>`; any `gh workflow run`, with `-f tag=` and `-f sha=` |
-| delete | `gh release delete` without `--cleanup-tag`; `gh api -X DELETE repos/O/N/…`; `git push <remote> --delete <branch>` or `:<branch>` |
+| delete | `gh pr close` without `--delete-branch`; `gh release delete` without `--cleanup-tag`; `gh api -X DELETE repos/O/N/…`; `git push <remote> --delete <branch>` or `:<branch>` |
 
 Notes on the approvable commands:
 
@@ -178,6 +178,7 @@ command names it:
 | Command | `target` | Example |
 |---|---|---|
 | `git push <remote> --delete <branch>` or `<remote> :<branch>` | the name, without `refs/heads/` | `repo=acme/app,target=old-feature` |
+| `gh pr close <n> -R O/N` | `PR <n>` | `repo=acme/app,target=PR 42` |
 | `gh release delete <tag> -R O/N` | the tag | `repo=acme/app,target=v1.2.3` |
 | `gh api -X DELETE <path>` | the path from `repos/`: no leading `/`, no `?query`, no trailing `/` | `repo=acme/app,target=repos/acme/app/git/refs/heads/old-feature` |
 

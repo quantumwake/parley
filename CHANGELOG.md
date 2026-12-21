@@ -15,6 +15,7 @@ its GitHub release.
 - The gate lets more plain reads run: `gh pr view "$N" -R "$R"`, `gh run watch`
   of a variable, `git ls-remote`, `git archive`, `git push -q`, and `curl` with a
   variable in the path.
+- `gh pr close` asks you too. It was refused before.
 - The gate reads more of a command line.
 
 ## 0.8.1 — kubectl and helm on a local kind cluster

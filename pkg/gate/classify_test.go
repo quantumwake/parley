@@ -272,6 +272,8 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`/Library/Developer/CommandLineTools/usr/libexec/git-core/git-push origin HEAD:main`, `git-receive-pack ../remote.git`,
 		`./git-push origin x`, `git-upload-pack .`, `git fetch . HEAD:refs/tags/rel-9 && git push origin rel-9`,
 		`git fetch origin +refs/heads/x:refs/tags/v9`, `git pull origin a:b`, `git push origin feature`, `git push -u origin feature`,
+		`git push origin +HEAD:refs/heads/x`, `git push origin '+HEAD:refs/heads/x'`, `git push origin +x:refs/heads/x`, `git push origin "$P"HEAD:refs/heads/x`,
+		`git push origin +:refs/heads/x`, `git push origin +refs/heads/x`, `git push -u origin \+HEAD:refs/heads/x`,
 		`git push --no-verify origin HEAD:refs/heads/x`, `git push origin HEAD:refs/heads/HEAD`,
 		`git difftool`, `git mergetool`, `git submodule foreach x`, `git filter-branch`, `git config core.pager x`,
 		`git ls-remote --upload-pack=x origin`, `git archive --remote=x HEAD`,

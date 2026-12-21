@@ -325,6 +325,7 @@ var ghReads = map[string]bool{
 
 var (
 	ghPRMerge = newFlags("-R --repo -b --body -F --body-file -t --subject -A --author-email --match-head-commit")
+	ghPRClose = newFlags("-R --repo -c --comment")
 	ghRelease = newFlags("-R --repo --target -n --notes -F --notes-file -t --title --discussion-category --notes-start-tag --tag --latest")
 	ghAPI     = newFlags("-X --method -f -F --field --raw-field -H --header --input -q --jq -t --template --hostname -p --preview --cache")
 	ghWFRun   = newFlags("-R --repo -r --ref -f -F --raw-field --field")
@@ -427,6 +428,8 @@ func ghCommand(group, sub string, rest []Word) Op {
 	switch what {
 	case "gh pr merge":
 		return ghMerge(ghPRMerge.parse(rest))
+	case "gh pr close":
+		return ghClose(ghPRClose.parse(rest))
 	case "gh release create", "gh release edit":
 		return ghReleaseWrite(sub, ghRelease.parse(rest))
 	case "gh release delete":
@@ -525,6 +528,31 @@ func ghMerge(p parsed) Op {
 		return deny(op, "the repo or the head is not literal")
 	}
 
+	if op = namePR(op, p); op.Deny != "" {
+		return op
+	}
+
+	head, heads := p.one("--match-head-commit")
+	if heads != 1 || !headRe.MatchString(strings.ToLower(head)) {
+		return deny(op, "add --match-head-commit <the full head commit id>")
+	}
+
+	op.Head = strings.ToLower(head)
+	for _, f := range [][3]string{
+		{"--auto", "", "GitHub merges it later, when its checks pass"},
+		{"--admin", "", "it skips the rules of the branch"},
+		{"--delete-branch", "-d", "it deletes the branch of the PR"},
+	} {
+		if p.has(f[0], f[1]) {
+			op.Notes += ", " + f[0] + " (" + f[2] + ")"
+		}
+	}
+
+	return op
+}
+
+// namePR reads the one pull request that a command names, and its repo.
+func namePR(op Op, p parsed) Op {
 	if len(p.pos) != 1 {
 		return deny(op, "name one PR by its number")
 	}
@@ -554,22 +582,28 @@ func ghMerge(p parsed) Op {
 		op.Repo = flagRepo
 	}
 
-	head, heads := p.one("--match-head-commit")
-	if heads != 1 || !headRe.MatchString(strings.ToLower(head)) {
-		return deny(op, "add --match-head-commit <the full head commit id>")
+	return op
+}
+
+// ghClose closes a pull request. A person approves it as a delete of "PR <n>",
+// a target that no branch and no tag can have as a name.
+func ghClose(p parsed) Op {
+	op := ghNoHost(Op{Kind: Delete, What: "gh pr close"}, p)
+	if op.Deny != "" {
+		return op
 	}
 
-	op.Head = strings.ToLower(head)
-	for _, f := range [][3]string{
-		{"--auto", "", "GitHub merges it later, when its checks pass"},
-		{"--admin", "", "it skips the rules of the branch"},
-		{"--delete-branch", "-d", "it deletes the branch of the PR"},
-	} {
-		if p.has(f[0], f[1]) {
-			op.Notes += ", " + f[0] + " (" + f[2] + ")"
+	if op = namePR(op, p); op.Deny != "" {
+		return op
+	}
+
+	for name := range p.flags {
+		if !ghCloseFlags[name] {
+			return deny(op, "the flag "+name+" is not allowed on a close: delete the branch in a step of its own")
 		}
 	}
 
+	op.Target = "PR " + strconv.Itoa(op.PR)
 	return op
 }
 
@@ -1035,6 +1069,9 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 	return op
 }
 
+// ghCloseFlags are the flags of a close.
+var ghCloseFlags = words("-R --repo -c --comment")
+
 // pushFlags are the flags of a safe or an approved push.
 var pushFlags = words("-u --set-upstream -d --delete -q --quiet -v --verbose -n --dry-run --progress --no-progress --porcelain")
 
@@ -1063,6 +1100,11 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 	repo, _ := repos.RemoteRepo(dir, remote)
 	if p.has("-d", "--delete") || strings.HasPrefix(spec, ":") {
 		return pushDelete(strings.TrimPrefix(spec, ":"), repo, p.has("-d", "--delete") && strings.HasPrefix(spec, ":"))
+	}
+
+	// A + in front of the refspec is a --force for it.
+	if strings.HasPrefix(spec, "+") {
+		return deny(what, "a + in front of the refspec is a force push, and a force is never allowed: push a new commit")
 	}
 
 	src, dst, colon := strings.Cut(spec, ":")

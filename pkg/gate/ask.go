@@ -64,6 +64,10 @@ func askPerson(ctx context.Context, req Request, d Deps, found []gated, others [
 }
 
 func question(ctx context.Context, op Op, gh GitHub) (string, error) {
+	if op.What == "gh pr close" {
+		return closeQuestion(ctx, op, gh)
+	}
+
 	for _, name := range []string{op.Tag, op.Target, op.Repo, op.Run} {
 		if name != "" && !plainName.MatchString(name) {
 			return "", fmt.Errorf("the name %q is not a plain name, so your user is not asked", name)
@@ -98,6 +102,19 @@ func mergeQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 	}
 
 	return fmt.Sprintf("Merge PR %d of %s into %s, at commit %s%s?", op.PR, op.Repo, pull.Base, op.Head, op.Notes), nil
+}
+
+func closeQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
+	pull, err := gh.Pull(ctx, op.Repo, op.PR)
+	if err != nil {
+		return "", err
+	}
+
+	if pull.State != "open" {
+		return "", fmt.Errorf("PR %d of %s is not open", op.PR, op.Repo)
+	}
+
+	return fmt.Sprintf("Close PR %d of %s, with no merge?", op.PR, op.Repo), nil
 }
 
 func releaseQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {

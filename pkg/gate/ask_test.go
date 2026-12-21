@@ -38,6 +38,8 @@ func TestAskMakesTheQuestion(t *testing.T) {
 		"gh workflow run release.yml -r main -R acme/app -f tag=v1 -f sha=" + head: "Start the workflow release.yml@main for v1 of acme/app, at commit " + head + "?",
 		"git push origin --delete old-feature":                                     "Delete old-feature in acme/app (git push --delete)?",
 		"git push origin --delete release/v0.8.1":                                  "Delete release/v0.8.1 in acme/app (git push --delete)?",
+		"gh pr close 31 -R acme/app -c 'the user approved this'":                   "Close PR 31 of acme/app, with no merge?",
+		"gh pr close https://github.com/acme/app/pull/31":                          "Close PR 31 of acme/app, with no merge?",
 		"gh release delete v1 -R acme/app -y":                                      "Delete v1 in acme/app (gh release delete)?",
 		"gh api -X DELETE repos/acme/app/git/refs/heads/old":                       "Delete repos/acme/app/git/refs/heads/old in acme/app (gh api -X DELETE)?",
 	} {
@@ -67,17 +69,25 @@ func TestAskRefuses(t *testing.T) {
 		"git push origin --delete trunk":                                             "trunk is the main branch of acme/app",
 		"gh api -X DELETE repos/acme/app/git/refs/heads/Trunk":                       "is the main branch of acme/app",
 		merge + " && gh pr merge 31 -R acme/app --match-head-commit " + head:         "one step at a time",
-		merge + " && rm -rf x":                      "without rm",
-		merge + ` -b "$(cat b.md)"`:                 "without cat",
-		"for i in 1 2; do " + merge + "; done":      "without for",
-		"while " + merge + "; do cd .; done":        "without a loop",
-		"until ! " + merge + "\ndo\ndone":           "without a loop",
-		"gh pr merge 31 -R acme/app":                "add --match-head-commit",
-		"gh repo delete acme/app --yes":             "never deletes a repo",
-		"git push origin --delete v1.2.3":           "never deletes the tag of a release",
-		"git push origin HEAD:refs/heads/main":      "names no PR",
-		"git push --force origin HEAD:refs/heads/x": "--force is not allowed",
-		"kubectl get pods":                          "kubectl is never allowed",
+		merge + " && rm -rf x":                       "without rm",
+		merge + ` -b "$(cat b.md)"`:                  "without cat",
+		"for i in 1 2; do " + merge + "; done":       "without for",
+		"while " + merge + "; do cd .; done":         "without a loop",
+		"until ! " + merge + "\ndo\ndone":            "without a loop",
+		"gh pr merge 31 -R acme/app":                 "add --match-head-commit",
+		"gh pr close 32 -R acme/app":                 "PR 32 of acme/app is not open",
+		"gh pr close 31":                             "name the repo with -R",
+		"gh pr close x -R acme/app":                  "name the PR by its number",
+		"gh pr close 31 -R acme/app -d":              "the flag -d is not allowed on a close",
+		"gh pr close 31 -R acme/app --delete-branch": "the flag --delete-branch is not allowed on a close",
+		"gh pr close 31 -R acme/app -dRother/repo":   "short flags apart",
+		"git push origin +HEAD:refs/heads/x":         "is a force push",
+		"git push origin +" + head + ":refs/tags/v2": "is a force push",
+		"gh repo delete acme/app --yes":              "never deletes a repo",
+		"git push origin --delete v1.2.3":            "never deletes the tag of a release",
+		"git push origin HEAD:refs/heads/main":       "names no PR",
+		"git push --force origin HEAD:refs/heads/x":  "--force is not allowed",
+		"kubectl get pods":                           "kubectl is never allowed",
 	} {
 		r, _, _ := ask(line, askGitHub)
 		if r.Allow || r.Ask || !strings.Contains(r.Reason, want) {
@@ -87,7 +97,7 @@ func TestAskRefuses(t *testing.T) {
 
 	// GitHub does not answer, or nothing reads it.
 	for _, gh := range []GitHub{FakeGitHub{Err: errors.New("no network\nhere")}, nil} {
-		for _, line := range []string{merge, "gh release create v1 -R acme/app --target " + head, "git push origin --delete old"} {
+		for _, line := range []string{merge, "gh pr close 31 -R acme/app", "gh release create v1 -R acme/app --target " + head, "git push origin --delete old"} {
 			if r, _, _ := ask(line, gh); r.Allow || r.Ask || strings.Contains(r.Reason, "\n") {
 				t.Errorf("%q with %v: %+v", line, gh, r)
 			}
