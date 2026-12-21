@@ -138,6 +138,7 @@ type presenceFile struct {
 	State       string `json:"state"`
 	AtMs        int64  `json:"at_ms"`
 	OwnerPID    int    `json:"owner_pid,omitempty"`
+	CWD         string `json:"cwd,omitempty"`
 	SentState   string `json:"sent_state,omitempty"`
 	SentMs      int64  `json:"sent_ms,omitempty"`
 	DownUntilMs int64  `json:"down_until_ms,omitempty"`
@@ -203,6 +204,10 @@ func hookPresence(env Env, state, cwd string, now time.Time) {
 	p := readPresence(env)
 	p.State, p.AtMs = state, now.UnixMilli()
 	p.OwnerPID = hookOwnerPID()
+	if cwd != "" {
+		p.CWD = cwd
+	}
+
 	send := presenceOn(env) && now.UnixMilli() >= p.DownUntilMs &&
 		(p.SentState != state || now.UnixMilli()-p.SentMs >= hookResend.Milliseconds())
 	if send {

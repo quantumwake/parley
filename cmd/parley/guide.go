@@ -5,16 +5,15 @@ package main
 //
 //  1. Which statefs: statefs.io (the default), or their own directory.
 //     statefs.ai is listed and cannot be chosen: it is not open yet.
-//  2. How this machine signs in. First in the list: the person logs in, and
-//     the agents get a seat of their own that is tied to the person, a new one
-//     or one that is there. Else the person's own account, or a key that an
+//  2. How this machine signs in: the person logs in, or a key that an
 //     organization's admin issued. "Not now" leaves the sign-in for later.
 //  3. Which sessions parley is on for: all, chosen projects, or chosen
 //     sessions.
 //
-// Every question comes before the first change, and nothing changes until
-// the person confirms. Where parley is on is applied first, so no session
-// is recorded that the person did not choose.
+// Nothing changes until the person confirms. Where parley is on is applied
+// first, so no session is recorded that the person did not choose. After the
+// sign-in, the questions of `parley login` follow (seatguide.go): who acts in
+// the agent sessions, and where.
 //
 // It asks only on a terminal. Scripts and agents use the commands it names.
 
@@ -27,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -43,8 +43,8 @@ type signInWay string
 const (
 	signInLogin  signInWay = "login"  // a person, through the directory's sign-in provider
 	signInKey    signInWay = "key"    // a keypair, enrolled with an admin's URL
-	signInAgent  signInWay = "agent"  // a person, who then gives the agents here a key of their own
-	signInAttach signInWay = "attach" // a person, who then takes an agent that they have already
+	signInAgent  signInWay = "agent"  // a new agent of the person (seatguide.go)
+	signInAttach signInWay = "attach" // an agent that they have (seatguide.go)
 	signInLater  signInWay = "later"  // not now
 )
 
@@ -69,7 +69,6 @@ type setupPlan struct {
 	Directory string
 	SignIn    signInWay
 	EnrollURL string
-	Agent     string // the agent to make after the login; "" makes none
 	OnFor     onFor
 }
 
@@ -90,23 +89,19 @@ type setupActions struct {
 	Create func(args []string) error
 	Login  func(ctx context.Context, p *prompt) error
 	Enroll func(ctx context.Context, url string) error
-	Agent  func(ctx context.Context, p *prompt, name string) error
-	Attach func(ctx context.Context, p *prompt) error
+	Seat   func(ctx context.Context, p *prompt) error // who acts in the agent sessions, and where
 }
 
 func realSetupActions() setupActions {
 	return setupActions{
 		Hosts:  func(ctx context.Context) error { return cmdSetup(ctx, []string{"auto"}) },
-		Create: profileCreate,
+		Create: quietProfile,
 		Login: func(ctx context.Context, p *prompt) error {
 			return login(ctx, plugin.EnvFromProcess(), []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, os.Stdout)
 		},
 		Enroll: func(ctx context.Context, url string) error { return cmdEnroll(ctx, []string{url}) },
-		Agent: func(ctx context.Context, p *prompt, name string) error {
-			return runAgent(ctx, []string{"create", name, "--use"}, p, os.Stdout)
-		},
-		Attach: func(ctx context.Context, p *prompt) error {
-			return runAgent(ctx, []string{"attach", "--use"}, p, os.Stdout)
+		Seat: func(ctx context.Context, p *prompt) error {
+			return seatGuide{env: plugin.EnvFromProcess(), p: p, out: os.Stdout, machine: true}.run(ctx)
 		},
 	}
 }
@@ -211,9 +206,7 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	}
 
 	i, err = p.choose("How does this machine sign in?", []choice{
-		{Label: "Log in, then make a new agent for this machine. It has its own seat, tied to you. You must be the admin of your organization"},
-		{Label: "Log in, then choose an agent that you already have"},
-		{Label: "Log in, and let the agents here act with your own account"},
+		{Label: "Log in, in a browser"},
 		{Label: "With an enrollment URL from your organization's admin"},
 		{Label: "Not now"},
 	})
@@ -221,23 +214,7 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 		return err
 	}
 
-	plan.SignIn = []signInWay{signInAgent, signInAttach, signInLogin, signInKey, signInLater}[i]
-	if plan.SignIn == signInAgent {
-		free := freeAgentName()
-		plan.Agent, err = p.ask("A name for the agent (Enter for "+free+"): ", func(s string) error {
-			if s == "" {
-				return nil
-			}
-
-			return checkAgentName(s)
-		})
-		if plan.Agent == "" {
-			plan.Agent = free
-		}
-
-		return err
-	}
-
+	plan.SignIn = []signInWay{signInLogin, signInKey, signInLater}[i]
 	if plan.SignIn != signInKey {
 		return nil
 	}
@@ -246,15 +223,25 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	return err
 }
 
-// freeAgentName is the name that parley suggests for an agent.
-func freeAgentName() string {
-	name := "my-agents"
+// freeAgentName is the name that parley suggests for an agent: after the
+// project in dir, such as shop-agent.
+func freeAgentName(dir string) string {
+	base := strings.Trim(notInName.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-"), "-._")
+	base = strings.TrimRight(base[:min(len(base), 20)], "-._") + "-agent"
+	if dir == "" || isHome(dir) || plugin.ValidAgentName(base) != nil {
+		base = "my-agent"
+	}
+
+	name := base
 	for n := 2; checkAgentName(name) != nil; n++ {
-		name = "my-agents-" + strconv.Itoa(n)
+		name = base + "-" + strconv.Itoa(n)
 	}
 
 	return name
 }
+
+// notInName is what an agent's name cannot hold.
+var notInName = regexp.MustCompile(`[^a-z0-9_-]+`)
 
 // checkAgentName accepts a name that the agent and its profile can both have.
 func checkAgentName(name string) error {
@@ -345,13 +332,9 @@ func (plan setupPlan) lines() []string {
 
 	switch plan.SignIn {
 	case signInLogin:
-		out = append(out, "log in at "+plan.Directory)
+		out = append(out, "log in at "+plan.Directory, "ask who acts in your agent sessions, and where")
 	case signInKey:
-		out = append(out, "enroll a key at "+plan.Directory)
-	case signInAgent:
-		out = append(out, "log in at "+plan.Directory, "make the agent "+plan.Agent+" with a key on this machine, and use it here")
-	case signInAttach:
-		out = append(out, "log in at "+plan.Directory, "ask which of your agents to use, and make a key of it on this machine")
+		out = append(out, "enroll a key at "+plan.Directory, "ask where it is used")
 	case signInLater:
 		out = append(out, "not sign in now")
 	}
@@ -373,30 +356,19 @@ func (plan setupPlan) apply(ctx context.Context, p *prompt, do setupActions, w i
 		return fmt.Errorf("%w\nparley is set up, but not signed in. Run `parley setup` again, or `parley whoami` to see why", err)
 	}
 
-	if err := plan.seat(ctx, p, do); err != nil {
-		return fmt.Errorf("%w\nparley is set up and you are signed in, so the agents here act with your account for now", err)
+	if plan.Keep == "" && plan.SignIn != signInLater {
+		if err := do.Seat(ctx, p); err != nil {
+			return fmt.Errorf("%w\nparley is set up and you are signed in, but no agent session uses it yet. To go on: parley login", err)
+		}
 	}
 
 	fmt.Fprintln(w, plan.next())
 	return nil
 }
 
-// seat gives the agents here a seat of their own, when that was the answer.
-func (plan setupPlan) seat(ctx context.Context, p *prompt, do setupActions) error {
-	switch {
-	case plan.Keep != "":
-		return nil
-	case plan.SignIn == signInAgent:
-		return do.Agent(ctx, p, plan.Agent)
-	case plan.SignIn == signInAttach:
-		return do.Attach(ctx, p)
-	}
-
-	return nil
-}
-
 // signIn makes the profile and signs in. The new profile is this process's
-// from then on, whatever PARLEY_PROFILE or a project pin says.
+// from then on, whatever PARLEY_PROFILE or a project pin says. It is not the
+// machine's default: the person says where it is used.
 func (plan setupPlan) signIn(ctx context.Context, p *prompt, do setupActions) error {
 	if plan.Keep != "" || plan.SignIn == signInLater {
 		return nil
@@ -408,12 +380,10 @@ func (plan setupPlan) signIn(ctx context.Context, p *prompt, do setupActions) er
 	}
 
 	name, exists := profileFor(plan.Directory, auth)
-	if exists {
-		if err := profile.UseDefault(name); err != nil {
+	if !exists {
+		if err := do.Create([]string{name, "--directory", plan.Directory, "--auth", auth}); err != nil {
 			return err
 		}
-	} else if err := do.Create([]string{name, "--directory", plan.Directory, "--auth", auth, "--use"}); err != nil {
-		return err
 	}
 
 	plugin.SetProfileFlag(name)
@@ -530,9 +500,15 @@ type choice struct {
 const tries = 3
 
 // choose asks a question with numbered answers. An empty line is the first.
+// The lines of the question after its first one are a hint.
 func (p *prompt) choose(question string, choices []choice) (int, error) {
 	ui := newPrinter(p.out)
+	question, hint, hinted := strings.Cut(question, "\n")
 	fmt.Fprintln(p.out, "\n"+ui.Strong(question))
+	if hinted {
+		fmt.Fprintln(p.out, ui.Faint(hint))
+	}
+
 	for i, c := range choices {
 		note := ""
 		switch {

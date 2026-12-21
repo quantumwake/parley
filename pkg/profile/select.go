@@ -145,6 +145,22 @@ func ProjectRoot(cwd string) string {
 	return dir
 }
 
+// PinDir is the directory a project pin for cwd goes in: where the pin that
+// applies now is, else the root of the git repository, else cwd. For a linked
+// worktree it is the root of the main checkout, whose pin covers them all.
+func PinDir(cwd string) string {
+	if path, ok := ProjectFileFor(cwd, ProjectFile); ok {
+		return filepath.Dir(path)
+	}
+
+	root := ProjectRoot(cwd)
+	if main := mainWorktree(filepath.Join(root, ".git")); main != "" {
+		return main
+	}
+
+	return root
+}
+
 // skipCheckout is a repository root whose project files are not read.
 var skipCheckout string
 

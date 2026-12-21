@@ -226,6 +226,11 @@ func main() {
 		os.Exit(exit)
 	}
 
+	if err != nil && plugin.SessionSeatEnded(plugin.EnvFromProcess(), err) {
+		termui.Error(os.Stderr, errors.New(plugin.SeatEnded))
+		os.Exit(3)
+	}
+
 	if err != nil {
 		termui.Error(os.Stderr, err)
 		if plugin.NoSeat(err) {
@@ -283,7 +288,12 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
                                 a code to approve on another device (flow device)   --no-browser
                                 then it uses the account's organization: the only one, the one the
                                 profile remembers, or --org SLUG (asked on a terminal when several);
-                                with none it says how to create or join one
+                                with none it says how to create or join one.
+                                On a terminal it then asks who acts in your agent sessions (a new agent,
+                                one that you have, or your own account) and where (this project, or one
+                                session). The machine default does not change. The flags answer for you:
+                                --agent NAME or --own-account, --project or --session ID;
+                                --no-guide  only sign in
   parley logout                 forget the sign-in and revoke it at the provider; the next command
                                 needs parley login again (exit 3). A running parley wait in that
                                 profile stops at its next request (exit 3); one running when the
@@ -303,9 +313,13 @@ organization, which the profile's tenant remembers)
                                 seat and key, from your sign-in: no enrollment URL. It makes a profile
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
-                                --use  make it the default
+                                --use  make it the default   --project  use it in this project only
+                                --session [--session-id ID]  use it in one agent session only; such an
+                                agent ends when the session does not use it for 7 days
+                                It signs you in first when that is necessary
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
-                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own] [--use]
+                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
+                                 [--use | --project | --session [--session-id ID]]
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
@@ -314,7 +328,8 @@ organization, which the profile's tenant remembers)
 
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
-                                  person's login or a key), and which sessions parley is on for
+                                  person's login or a key), which sessions parley is on for, and who
+                                  acts in them, and where
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
                                   auto detects whichever of those is present

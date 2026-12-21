@@ -439,3 +439,40 @@ func TestAPinThatIsADirectoryRefuses(t *testing.T) {
 		t.Fatal("a .parley-profile directory fell through")
 	}
 }
+
+// A pin covers the whole repository and its worktrees, and an existing one is
+// written again where it is.
+func TestPinDir(t *testing.T) {
+	dir := t.TempDir()
+	main, tree, plain := filepath.Join(dir, "main"), filepath.Join(dir, "tree"), filepath.Join(dir, "plain", "sub")
+	for _, d := range []string{filepath.Join(main, ".git", "worktrees", "tree"), filepath.Join(main, "a", "b"), filepath.Join(tree, "a"), plain} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "tree")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	same := func(from, want string) {
+		t.Helper()
+		got, _ := filepath.EvalSymlinks(PinDir(from))
+		if want, _ = filepath.EvalSymlinks(want); got != want {
+			t.Errorf("from %s: %s, want %s", from, got, want)
+		}
+	}
+	same(filepath.Join(main, "a", "b"), main)
+	same(filepath.Join(tree, "a"), main)
+	same(plain, plain)
+	if err := os.WriteFile(filepath.Join(main, "a", ProjectFile), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	same(filepath.Join(main, "a", "b"), filepath.Join(main, "a"))
+	if err := os.WriteFile(filepath.Join(tree, ProjectFile), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	same(filepath.Join(tree, "a"), tree)
+}

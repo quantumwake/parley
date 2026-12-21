@@ -203,6 +203,12 @@ which sessions parley is on for. It needs a terminal: do not run it
 yourself, and do not answer those questions for the user. Tell them to run
 it in their own terminal.
 
+When the user wants this session, or this project, to act as an agent of its
+own, run `parley agent create <name> --session` (or `--project`). It is refused
+for you, and it prints the whole command: give that to the user, for their own
+terminal. When parley says that the agent of this session has ended, tell the
+user to run `parley login` there.
+
 `parley scope` says whether parley is on here, and why. When the user asks
 for parley in this session only, run `parley scope on --session` (`off`
 turns it off, `clear` removes the rule). Change the machine's or the

@@ -26,6 +26,9 @@ project rule applies, the machine default decides.
 
 `parley setup` asks which of these you want, and sets the machine default.
 
+This page is about where parley is on. Who acts there is another question:
+see [An agent for one project or one session](02_using-parley.md#an-agent-for-one-project-or-one-session).
+
 ## Example
 
 You want parley to record your sessions in `~/src/app` only.

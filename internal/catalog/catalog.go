@@ -57,7 +57,7 @@ var Commands = []Command{
 	{Name: "profile create", Args: "<name>", Group: GroupProfiles, Short: "make a profile: which statefs, and how to sign in"},
 	{Name: "profile use", Args: "<profile>", Group: GroupProfiles, Short: "choose the profile parley uses", Ask: true},
 	{Name: "profile remove", Args: "<profile>", Group: GroupProfiles, Short: "put a profile aside", Ask: true, Terminal: true, Advanced: true},
-	{Name: "login", Group: GroupProfiles, Short: "sign in as a person, in a browser", Terminal: true, Basic: true},
+	{Name: "login", Group: GroupProfiles, Short: "sign in, in a browser, and choose who acts here", Terminal: true, Basic: true},
 	{Name: "logout", Group: GroupProfiles, Short: "sign out", Ask: true},
 	{Name: "enroll", Args: "<url>", Group: GroupProfiles, Short: "sign in with a key, from an admin's enrollment URL", Terminal: true},
 	{Name: "agent create", Args: "<name>", Group: GroupProfiles, Short: "give an agent its own seat and key, from your sign-in", Ask: true},

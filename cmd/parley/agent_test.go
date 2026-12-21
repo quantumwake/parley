@@ -448,26 +448,6 @@ func TestAgentCreateUndoesAnEnrolledSeat(t *testing.T) {
 	}
 }
 
-func TestGuidedSetupMakesAnAgent(t *testing.T) {
-	do, did := guideWorld(t)
-	_, asked, err := runGuide(t, do, "1\n1\nMy Bot\nmy-bot\n1\n1\n")
-	want := []string{"hosts, parley on", "create statefs-io --directory " + defaultDirectory + " --auth oidc --use", "login", "agent my-bot"}
-	if err != nil || !slices.Equal(*did, want) {
-		t.Fatalf("did %v, %v", *did, err)
-	}
-
-	if !strings.Contains(asked, "make the agent my-bot") || !strings.Contains(asked, "32 characters") {
-		t.Errorf("asked:\n%s", asked)
-	}
-
-	// The person is signed in when the agent is refused, and is told so.
-	do, _ = guideWorld(t)
-	do.Agent = func(context.Context, *prompt, string) error { return errors.New("not an admin") }
-	if _, _, err = runGuide(t, do, "1\n1\nmy-bot\n1\n1\n"); err == nil || !strings.Contains(err.Error(), "you are signed in") {
-		t.Errorf("got %v", err)
-	}
-}
-
 func TestSponsorAway(t *testing.T) {
 	for _, err := range []error{
 		errors.New(`token exchange: HTTP 403: {"code":"sponsor_inactive","error":"the sponsor has not signed in"}`),
@@ -522,7 +502,10 @@ func TestAgentCreateSaysWhenASeatWasMade(t *testing.T) {
 	old := enrollAgent
 	t.Cleanup(func() { enrollAgent = old })
 	ctx, cancel := context.WithCancel(context.Background())
-	enrollAgent = func(ctx context.Context, _ []string) error { cancel(); return ctx.Err() }
+	enrollAgent = func(ctx context.Context, _ string, _ []string, _ string) (string, error) {
+		cancel()
+		return "", ctx.Err()
+	}
 	err = agentCreate(ctx, env, []string{"bot"}, nil, &bytes.Buffer{})
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "No agent was made") || !slices.Equal(d.ended, []string{"invitations/inv-1"}) {
 		t.Errorf("after ctrl+c: %v, ended %v", err, d.ended)

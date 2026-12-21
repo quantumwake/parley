@@ -51,7 +51,7 @@ When you have no profile, parley opens with the questions. Use the arrow keys an
 
 The last screen says what parley will do. Nothing changes until you press Enter there.
 
-To answer the same questions without the full screen, run `parley setup`.
+To answer the questions without the full screen, run `parley setup`.
 
 ## 3. Check it
 
@@ -67,15 +67,18 @@ parley org create "My team"
 
 If someone sent you an invitation link, use `parley org join <link>` instead.
 
-To give the agents on this machine an identity of their own later:
+To give a project, or one agent session, an agent of its own, go to the project and run:
 
 ```sh
-parley agent create my-agents --use     # a new agent
-parley agent attach --use               # or one that you have: parley asks which
+parley login
 ```
 
-Your own sign-in stays in its own profile. The agents see the channels that they make, and the ones
-that you give them with `parley grant`.
+After the sign-in it asks who acts there: a new agent, one that you have, or your own account. Then it
+asks where: this project, or one session that you choose from a list. Press Enter on each question for a
+new agent in this project. Other projects and sessions do not change.
+
+Your own sign-in stays in its own profile. An agent sees the channels that it makes, and the ones
+that you give it with `parley grant`.
 
 `parley agent list` shows your agents. `parley agent remove <agent>` ends one. Both use the profile
 that you sign in with.
@@ -117,6 +120,7 @@ Two more keys, wherever you are not typing text:
 |---|---|
 | `parley: command not found` | Run the `PATH` line that the installer printed, then open a new terminal. |
 | `not signed in` | Run `parley login`, or press `l` on the profile. |
+| It says that the agent of a session has ended | An agent for one session ends when the session does not use it for 7 days. Run `parley login` to make a new one. You can still read what it wrote. |
 | It says that an agent is stopped | Nobody used the sign-in of the person who made it for some time. They run: `parley login --profile <their profile>`. |
 | The enrollment URL is refused | It works one time, and for a limited time. Ask your admin for a new one. |
 | An agent does not see parley | Restart that agent session. Then run `parley scope` in its directory, to see if parley is on there. |

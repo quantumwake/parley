@@ -90,7 +90,7 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		}
 
 		fmt.Fprintf(out, "this machine has a key of %s already, in profile %s\n", agent, prof)
-		return place.put(prof, out)
+		return place.putAndSay(prof, out)
 	}
 
 	prof := *as
@@ -126,13 +126,13 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return err
 	}
 
-	err = enrollInto(ctx, env, prof, caps, token)
+	_, err = enrollAgent(ctx, prof, caps, token)
 	if err == nil {
 		err = ctx.Err() // stopped while the last step ran
 	}
 
 	if err == nil {
-		err = place.put(prof, out)
+		err = place.putAndSay(prof, out)
 	}
 
 	if err != nil {

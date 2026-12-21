@@ -37,6 +37,7 @@ import (
 
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
+	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/procsession"
@@ -52,8 +53,8 @@ const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [-
 // no agents.
 var agentCaps = []string{"read", "write", "own"}
 
-// enrollAgent redeems the invitation in the new profile. Tests replace it.
-var enrollAgent = cmdEnroll
+// enrollAgent makes the key in the agent's profile. Tests replace it.
+var enrollAgent = enrollKey
 
 // hasTerminal says a person can be here. Tests replace it.
 var hasTerminal = procsession.HasTerminal
@@ -285,29 +286,13 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return err
 	}
 
-	inv, err := plugin.InviteAgent(ctx, env, name, caps, madeWhere(), place.idle())
+	agent, err := makeAgent(ctx, env, name, caps, place)
 	if err != nil {
-		return agentRefusal(err)
+		return fmt.Errorf("agent create: %w", err)
 	}
 
-	if err := agentProfile(env, name); err != nil {
-		endInvitation(ctx, env, inv)
-		return err
-	}
-
-	err = enrollInto(ctx, env, name, caps, inv.Token)
-	if err == nil {
-		err = ctx.Err() // stopped while the last step ran
-	}
-
-	if err == nil {
-		err = place.put(name, out)
-	}
-
-	if err != nil {
-		return undoAgent(ctx, env, name, inv, err)
-	}
-
+	fmt.Fprintf(out, "the agent %s is ready. Its key is in the profile %s\n", agent, name)
+	place.say(name, out)
 	if place.session {
 		fmt.Fprintf(out, "the seat ends when the session does not use it for %d days\n", int(sessionSeatIdle.Hours())/24)
 	}
@@ -316,6 +301,40 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	fmt.Fprintf(out, "the agent is tied to you: it ends when you leave %s, and it stops when parley has not used your sign-in (profile %s) for some time\n", env.Tenant, env.Profile.Name)
 	fmt.Fprintf(out, "to see your agents: parley --profile %s agent list\nto end one:         parley --profile %s agent remove <agent>\n", env.Profile.Name, env.Profile.Name)
 	return nil
+}
+
+// makeAgent makes the seat, the key and the profile, and puts the agent to
+// use. It answers the agent's name at the directory. When it fails, nothing
+// that it made stays, or the error names what does.
+func makeAgent(ctx context.Context, env plugin.Env, name string, caps []string, place agentPlace) (string, error) {
+	inv, err := plugin.InviteAgent(ctx, env, name, caps, madeWhere(), place.idle())
+	if err != nil {
+		return "", agentRefusal(err)
+	}
+
+	if err := agentProfile(env, name); err != nil {
+		endInvitation(ctx, env, inv)
+		return "", err
+	}
+
+	agent, err := enrollAgent(ctx, name, caps, inv.Token)
+	if err == nil && place.session {
+		err = plugin.MarkSessionSeat(name)
+	}
+
+	if err == nil {
+		err = ctx.Err() // stopped while the last step ran
+	}
+
+	if err == nil {
+		err = place.put(name)
+	}
+
+	if err != nil {
+		return "", undoAgent(ctx, env, name, inv, err)
+	}
+
+	return agent, nil
 }
 
 // agentProfile makes the profile for an agent's key. The agent talks to the
@@ -334,11 +353,29 @@ func agentProfile(env plugin.Env, name string) error {
 	})
 }
 
-// enrollInto makes the key in the profile. From here on, this process acts
-// with that profile.
-func enrollInto(ctx context.Context, env plugin.Env, name string, caps []string, token string) error {
-	plugin.SetProfileFlag(name)
-	return enrollAgent(ctx, []string{"--directory", env.Directory, "--tenant", env.Tenant, "--caps", strings.Join(caps, ","), token})
+// enrollKey redeems token: it makes a key in the profile and checks it with
+// one exchange. From here on, this process acts with that profile. It is
+// `parley enroll` without its words, which are for a person with a URL.
+func enrollKey(ctx context.Context, prof string, caps []string, token string) (string, error) {
+	plugin.SetProfileFlag(prof)
+	env := plugin.EnvFromProcess()
+	req, err := plugin.EnrollTarget(env, enroll.Request{Token: token})
+	if err != nil {
+		return "", err
+	}
+
+	client := env.HTTPClient(30 * time.Second)
+	res, err := enroll.Enroll(ctx, req, enroll.Options{Path: enrollOutDefault(env), Caps: caps, HTTP: client})
+	if err != nil {
+		return "", err
+	}
+
+	if _, err := enroll.VerifyWith(ctx, client, res.Directory, res.Path, env.Tenant); err != nil {
+		return "", fmt.Errorf("the new key does not work: %w", err)
+	}
+
+	cur := plugin.LoadConfig()
+	return res.Username, plugin.SaveConfig(reenrolled(cur, res.Directory, res.Path, env.Tenant, cur.StatefsAI))
 }
 
 // checkAgent refuses what parley itself can see is wrong.
@@ -376,12 +413,12 @@ func agentRefusal(err error) error {
 	var de *plugin.DirectoryError
 	switch {
 	case errors.Is(err, plugin.ErrNoAccounts):
-		return fmt.Errorf("agent create: this directory cannot make agents from a person's sign-in. %s", askForURL)
+		return fmt.Errorf("this directory cannot make agents from a person's sign-in. %s", askForURL)
 	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
-		return fmt.Errorf("agent create: the directory refused (%s). Your sign-in can make agents only in an organization that you are an admin of, and that was made with `parley org create` or in the console. %s", de.Message, askForURL)
+		return fmt.Errorf("the directory refused (%s). Your sign-in can make agents only in an organization that you are an admin of, and that was made with `parley org create` or in the console. %s", de.Message, askForURL)
 	}
 
-	return fmt.Errorf("agent create: %w", err)
+	return err
 }
 
 const askForURL = "Otherwise ask an admin for an enrollment URL, then: parley profile create <name> --auth keypair, and parley --profile <name> enroll '<url>'"
@@ -412,20 +449,20 @@ func undoAgent(ctx context.Context, env plugin.Env, name string, inv plugin.Agen
 	said := asideProfile(env, name)
 	agents, lerr := plugin.Agents(ctx, env)
 	if lerr != nil || inv.ID == "" {
-		return fmt.Errorf("agent create: %w\n%s parley could not see if the directory made the agent. Look with: parley --profile %s agent list", err, said, env.Profile.Name)
+		return fmt.Errorf("%w\n%s parley could not see if the directory made the agent. Look with: parley --profile %s agent list", err, said, env.Profile.Name)
 	}
 
 	i := slices.IndexFunc(agents, func(a plugin.AgentSeat) bool { return a.InvitedBy == inv.ID })
 	if i < 0 {
-		return fmt.Errorf("agent create: %w\n%s No agent was made. You can run the command again", err, said)
+		return fmt.Errorf("%w\n%s No agent was made. You can run the command again", err, said)
 	}
 
 	agent := agents[i].Username
 	if _, eerr := plugin.EndAgent(ctx, env, agent); eerr != nil {
-		return fmt.Errorf("agent create: %w\n%s The directory made the agent %s, and parley could not remove it: %v. Remove it: parley --profile %s agent remove %s", err, said, agent, eerr, env.Profile.Name, agent)
+		return fmt.Errorf("%w\n%s The directory made the agent %s, and parley could not remove it: %v. Remove it: parley --profile %s agent remove %s", err, said, agent, eerr, env.Profile.Name, agent)
 	}
 
-	return fmt.Errorf("agent create: %w\n%s The agent %s is removed again. You can run the command again", err, said, agent)
+	return fmt.Errorf("%w\n%s The agent %s is removed again. You can run the command again", err, said, agent)
 }
 
 // asideProfile puts the profile of an agent that is undone aside, and says so.

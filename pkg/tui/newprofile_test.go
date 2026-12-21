@@ -156,7 +156,7 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 		{"a login at statefs.io", []string{"enter", "3", "enter", "enter", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login", "--profile new-oidc whoami"}},
+			"--profile new-oidc login --no-guide", "--profile new-oidc whoami"}},
 		{"statefs.ai is not taken; a key, projects only", []string{"3", "1", "4", enrollURL, "enter", "enter", "2", "enter"}, []string{
 			"scope off", "setup auto",
 			"profile create new-keypair --directory https://directory.statefs.io --auth keypair --use",
@@ -167,15 +167,15 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 		{"every default: a login, then an agent that is tied to the person", []string{"enter", "enter", "enter", "enter", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
 		{"a login, then an agent that is there", []string{"1", "2", "enter", "1", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login", "--profile new-oidc agent attach --as my-agents --use", "--profile my-agents whoami"}},
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent attach --as my-agents --use", "--profile my-agents whoami"}},
 		{"a login, then an agent", []string{"1", "1", " x", "enter", "esc", "1", "enter", "1", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc --use",
-			"--profile new-oidc login", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
+			"--profile new-oidc login --no-guide", "--profile new-oidc agent create my-agents --use", "--profile my-agents whoami"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var calls []call
@@ -201,7 +201,7 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 					t.Errorf("the enrollment URL is an argument: %s", r.line)
 				}
 
-				signIn := strings.HasSuffix(r.line, " login") || strings.HasSuffix(r.line, " enroll") || strings.Contains(r.line, " agent ")
+				signIn := strings.HasSuffix(r.line, " login --no-guide") || strings.HasSuffix(r.line, " enroll") || strings.Contains(r.line, " agent ")
 				if r.terminal != signIn {
 					t.Errorf("%s: terminal %v", r.line, r.terminal)
 				}
@@ -232,17 +232,17 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 // before it.
 func TestAFailedStepIsTriedAgain(t *testing.T) {
 	var calls []call
-	failing := map[string]string{"--profile new-oidc login": "the browser did not open"}
+	failing := map[string]string{"--profile new-oidc login --no-guide": "the browser did not open"}
 	m := model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40, run: fakeRun(&calls, failing)}.newProfile(false)
 	m = press(t, m, "1", "3", "enter", "enter")
 	if view := visible(m.View()); m.wiz.step != stepFailed || !strings.Contains(view, "the browser did not open") || !strings.Contains(view, "stopped while signing in") {
 		t.Fatalf("after a failure:\n%s", view)
 	}
 
-	delete(failing, "--profile new-oidc login")
+	delete(failing, "--profile new-oidc login --no-guide")
 	m = press(t, m, "enter")
 	want := []string{"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
-		"--profile new-oidc login", "--profile new-oidc login", "--profile new-oidc whoami"}
+		"--profile new-oidc login --no-guide", "--profile new-oidc login --no-guide", "--profile new-oidc whoami"}
 	if got := lines(calls); m.wiz.step != stepDone || !slices.Equal(got, want) {
 		t.Fatalf("ran %q", got)
 	}
@@ -271,7 +271,7 @@ func TestProfileKeys(t *testing.T) {
 	}{
 		{[]string{"u"}, []string{"profile use sso"}, "said by profile use sso"},
 		{[]string{"p"}, []string{"profile use sso --project"}, "said by"},
-		{[]string{"l"}, []string{"--profile sso login", "--profile sso whoami"}, "sso is ready"},
+		{[]string{"l"}, []string{"--profile sso login --no-guide", "--profile sso whoami"}, "sso is ready"},
 		{[]string{"x"}, nil, "put sso aside?"},
 		{[]string{"x", "n"}, nil, "nothing changed"},
 		{[]string{"x", "y"}, []string{"profile remove sso --yes"}, "said by"},
@@ -421,7 +421,7 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 	}
 
 	m = press(t, m, "enter")
-	if got := lines(calls); !slices.Equal(got, []string{"--profile me login", "--profile me agent create my-agents"}) {
+	if got := lines(calls); !slices.Equal(got, []string{"--profile me login --no-guide", "--profile me agent create my-agents"}) {
 		t.Fatalf("ran %v", got)
 	}
 

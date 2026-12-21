@@ -488,7 +488,7 @@ func (w wizard) actions() []action {
 	as := []string{"--profile", w.name}
 	switch w.signIn {
 	case signLogin:
-		out = append(out, action{says: "signing in", args: append(as, "login"), terminal: true})
+		out = append(out, action{says: "signing in", args: append(as, "login", "--no-guide"), terminal: true})
 	case signKey:
 		out = append(out, action{says: "enrolling the key", args: append(as, "enroll"), env: []string{"PARLEY_ENROLL_URL=" + w.enrollURL}, terminal: true})
 	}
@@ -521,7 +521,7 @@ func (w wizard) agentActions() []action {
 	}
 
 	return append(out,
-		action{says: "signing in", args: []string{"--profile", w.person, "login"}, terminal: true},
+		action{says: "signing in", args: []string{"--profile", w.person, "login", "--no-guide"}, terminal: true},
 		seat,
 		action{says: "checking who the agent is", args: []string{"--profile", w.name, "whoami"}})
 }

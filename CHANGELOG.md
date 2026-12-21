@@ -3,6 +3,26 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.1 — sign in, and give a project or a session its own agent
+
+- **`parley login` is a guide now.** On a terminal it signs you in, then asks who
+  acts in your agent sessions (a new agent, one that you have, or your own account)
+  and where: this project, or one session that you choose from a list. It shows what
+  it will do and waits for your yes. The machine default does not change. The flags
+  `--agent`, `--own-account`, `--project` and `--session` answer for you, and
+  `--no-guide` only signs in. In a script or an agent session it works as before.
+- `parley setup` asks the same questions after the sign-in. Before, the profile that
+  you signed in with was the machine default without a question. Now that is a choice.
+- `parley login` in a project that has an agent signs in the person who made it, not
+  the agent. On a machine with no profile it makes the one for statefs.io.
+- `parley agent create` and `parley agent attach` take `--project` and `--session`,
+  and sign you in first when that is necessary. When a step fails, the seat, the key
+  and the profile are removed again.
+- An agent that is made for one session ends when the session does not use it for 7
+  days. You can still read its channels and recordings. The session is told what
+  happened, and what to do.
+- parley keeps `.parley-profile` out of your git commits when these commands write it.
+
 ## 0.9.0 — the approval gate asks you at the terminal
 
 - **The approval gate asks you at the terminal.** In Claude Code and Grok, an

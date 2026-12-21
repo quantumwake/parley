@@ -26,9 +26,12 @@ func inProject(t *testing.T) (plugin.Env, *agentDirectory, string) {
 		t.Fatal(err)
 	}
 
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	t.Chdir(dir)
-	dir, _ = os.Getwd()
 	t.Cleanup(func() {
 		if b, _ := os.ReadFile(profile.DefaultPinPath()); strings.TrimSpace(string(b)) != "sso" {
 			t.Errorf("the machine default is %q now", b)
@@ -171,7 +174,10 @@ func TestAgentPlaceStoppedAtEachStep(t *testing.T) {
 		"the answer is lost":     {[]string{"bot", "--project"}, func(_ *testing.T, d *agentDirectory, _ string, _ func()) { d.lost = true }},
 		"the key does not work":  {[]string{"bot", "--session-id", "s-1"}, func(_ *testing.T, d *agentDirectory, _ string, _ func()) { d.revokedKeys = true }},
 		"stopped after the key": {[]string{"bot", "--project"}, func(t *testing.T, _ *agentDirectory, _ string, stop func()) {
-			enrollAgent = func(ctx context.Context, args []string) error { defer stop(); return realEnroll(ctx, args) }
+			enrollAgent = func(ctx context.Context, prof string, caps []string, token string) (string, error) {
+				defer stop()
+				return realEnroll(ctx, prof, caps, token)
+			}
 		}},
 		"the project cannot be written": {[]string{"bot", "--project"}, func(t *testing.T, _ *agentDirectory, dir string, _ func()) { readOnly(t, dir) }},
 		"the session cannot be written": {[]string{"bot", "--session-id", "s-1"}, func(t *testing.T, _ *agentDirectory, _ string, _ func()) {
