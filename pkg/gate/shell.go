@@ -45,10 +45,11 @@ func unreadable(why string) error {
 // Word is one word of a command after quote removal.
 type Word struct {
 	Text    string
-	Dynamic bool // the text holds an expansion; the shell decides it
-	DynName bool // an expansion stands before the first =, so it can make a flag's name
-	Splits  bool // the shell can make several words of it: an expansion with no quotes, "$@", "$a[@]" in zsh, a brace
-	Quoted  bool // a part of it was quoted or is an expansion, so it is no keyword
+	Dynamic bool   // the text holds an expansion; the shell decides it
+	DynName bool   // an expansion stands before the first =, so it can make a flag's name
+	Splits  bool   // the shell can make several words of it: an expansion with no quotes, "$@", "$a[@]" in zsh, a brace
+	Quoted  bool   // a part of it was quoted or is an expansion, so it is no keyword
+	Lead    string // of a dynamic word: the text before its first expansion, which the shell does not change
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -91,6 +92,7 @@ type wordState struct {
 	dynName bool
 	splits  bool
 	quoted  bool
+	lead    string
 	glob    bool // an unquoted * ? [ ] { } or a leading = (zsh): the shell can expand it
 }
 
@@ -99,11 +101,15 @@ type wordState struct {
 func (w *wordState) word() Word {
 	text := w.b.String()
 	glob := w.glob && text != "[" && text != "[[" && text != "]" && text != "]]" && text != "{" && text != "}"
-	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic}
+	return Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic, Lead: w.lead}
 }
 
 // expand notes an expansion at this place of the word.
 func (w *wordState) expand(splits bool) {
+	if !w.dynamic {
+		w.lead = w.b.String()
+	}
+
 	w.started, w.dynamic = true, true
 	w.splits = w.splits || splits
 	w.dynName = w.dynName || !strings.Contains(w.b.String(), "=")

@@ -52,6 +52,7 @@ type Op struct {
 	Head   string // the commit the command pins (merge: --match-head-commit)
 	Tag    string
 	Target string // delete: the branch, tag, repo or API path
+	reads  bool   // it only reads, whatever its words are
 }
 
 // Repos tells the gate about the git repository of a directory.
@@ -70,6 +71,7 @@ var readers = map[string]bool{
 	"echo": true, "printf": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "ag": true,
 	"man": true, "which": true, "whereis": true, "type": true, "cat": true, "ls": true, "head": true,
 	"tail": true, "wc": true, "sort": true, "uniq": true, "jq": true, "test": true, "[": true, "[[": true,
+	"gitleaks": true, // "gitleaks git" is its own command
 }
 
 // notSafe is the reason of a command that is not on the safe list.
@@ -164,6 +166,10 @@ func steering(name string) bool {
 }
 
 func classifyExport(prog string, args []Word) Op {
+	if prog == "set" && len(args) > 0 && args[0].Text == "--" && !args[0].Dynamic {
+		return Op{} // the words after -- are $1, $2, …: they name no variable
+	}
+
 	for _, a := range args {
 		name, _, _ := strings.Cut(a.Text, "=")
 		if a.Dynamic && !isName(name) {
@@ -172,18 +178,6 @@ func classifyExport(prog string, args []Word) Op {
 
 		if steering(name) {
 			return Op{Deny: "setting " + name + ": it changes what gh or git run, or where they go", What: prog}
-		}
-	}
-
-	return Op{}
-}
-
-// classifyHTTP denies an HTTP call to GitHub, or one whose words the gate
-// cannot read.
-func classifyHTTP(prog string, args []Word) Op {
-	for _, a := range args {
-		if a.Dynamic || strings.Contains(strings.ToLower(a.Text), "github.com") {
-			return Op{Deny: "a call to GitHub, or with words the gate cannot read, by " + prog + "; use gh", What: prog}
 		}
 	}
 
@@ -209,6 +203,7 @@ type parsed struct {
 	pos     []Word              // the positional words
 	flags   map[string][]string // the value of each flag; "" for a switch
 	dynName bool                // a word that can be a flag is dynamic
+	dynFlag bool                // the name of a flag is dynamic
 	dynVal  map[string]bool     // the flags with a dynamic value
 	cluster bool                // short switches written together (-yR…): pflag reads each
 }
@@ -252,7 +247,7 @@ func (f flagSet) parse(args []Word) parsed {
 		name, value, inline := strings.Cut(w.Text, "=")
 		dyn := w.Dynamic
 		if w.DynName || (w.Dynamic && !inline) {
-			p.dynName = true
+			p.dynName, p.dynFlag = true, true
 		}
 
 		short := len(name) > 2 && name[1] != '-'
@@ -308,14 +303,22 @@ func (p parsed) fields() map[string]string {
 
 // --- gh ---
 
-// ghSafe are the gh commands that run with no approval.
+// ghSafe are the gh commands that run with no approval, and write something:
+// the gate must read their words.
 var ghSafe = map[string]bool{
-	"pr view": true, "pr list": true, "pr create": true, "pr diff": true, "pr checks": true, "pr comment": true,
-	"pr status": true, "pr checkout": true,
-	"issue view": true, "issue list": true, "issue create": true, "issue comment": true, "issue status": true,
+	"pr create": true, "pr comment": true, "pr checkout": true, "issue create": true, "issue comment": true,
+	"release download": true, "run download": true, "auth status": true,
+}
+
+// ghReads are the gh commands that only read. None of their flags writes or
+// starts a program that the caller names, so their words may be variables:
+// gh pr view "$N" -R "$R".
+var ghReads = map[string]bool{
+	"pr view": true, "pr list": true, "pr diff": true, "pr checks": true, "pr status": true,
+	"issue view": true, "issue list": true, "issue status": true,
 	"run view": true, "run list": true, "run watch": true,
-	"release view": true, "release list": true, "repo view": true,
-	"workflow view": true, "workflow list": true, "auth status": true,
+	"release view": true, "release list": true, "repo view": true, "repo list": true,
+	"workflow view": true, "workflow list": true, "secret list": true,
 }
 
 var (
@@ -329,6 +332,7 @@ var (
 
 	prURLRe   = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)/?$`)
 	apiRepoRe = regexp.MustCompile(`^repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/.*)?$`)
+	apiLead   = regexp.MustCompile(`^/?repos/`)
 	apiMerge  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/([0-9]+)/merge$`)
 	apiRels   = regexp.MustCompile(`^repos/([^/]+/[^/]+)/releases(/[0-9]+)?$`)
 	pathSeg   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -352,7 +356,7 @@ const splitsWhy = "the shell can make more words of a value here, or change it. 
 // shell can add words to it that the gate cannot see.
 func classifyGH(args []Word) Op {
 	op := ghWords(args)
-	if op.Deny != "" {
+	if op.Deny != "" || op.reads {
 		return op
 	}
 
@@ -434,11 +438,17 @@ func ghCommand(group, sub string, rest []Word) Op {
 		return ghEditWords(what, ghEdit.parse(rest))
 	}
 
+	p := ghOther.parse(rest)
+	if ghReads[group+" "+sub] {
+		op := ghNoHost(Op{What: what}, p)
+		op.reads = true
+		return op
+	}
+
 	if !ghSafe[group+" "+sub] {
 		return notSafe(what)
 	}
 
-	p := ghOther.parse(rest)
 	if _, why := repoFlag(p, false); why != "" {
 		return Op{What: what, Deny: why}
 	}
@@ -691,13 +701,10 @@ func ghAPICall(p parsed) Op {
 		return op
 	}
 
-	if len(p.pos) != 1 || p.dynamic("-X", "--method", "--input") {
+	// A path is the one word that may be a variable (below).
+	names := ghAPINames(p)
+	if len(p.pos) != 1 || names || p.dynVal["-X"] || p.dynVal["--method"] || p.dynVal["--input"] {
 		return deny(what, "one literal API path and method")
-	}
-
-	endpoint, why := apiPath(p.pos[0].Text)
-	if why != "" {
-		return deny(what, why)
 	}
 
 	method, methods := p.one("-X", "--method")
@@ -710,6 +717,21 @@ func ghAPICall(p parsed) Op {
 		method = "POST"
 	case methods == 0:
 		method = "GET"
+	}
+
+	if path := p.pos[0]; path.Dynamic && method == "GET" && !path.Splits && apiLead.MatchString(path.Lead) {
+		return Op{} // a read below repos/, wherever the variable points
+	} else if path.Dynamic {
+		return deny(what, "write the API path out. A read may hold a variable after repos/, in double quotes: gh api \"repos/acme/app/pulls/$N\"")
+	}
+
+	endpoint, why := apiPath(p.pos[0].Text)
+	if why != "" {
+		return deny(what, why)
+	}
+
+	if endpoint == "rate_limit" && method == "GET" {
+		return Op{}
 	}
 
 	if endpoint == "graphql" {
@@ -727,6 +749,11 @@ func ghAPICall(p parsed) Op {
 	}
 
 	return ghAPIWrite(endpoint, method, f, p)
+}
+
+// ghAPINames says whether the name of a flag is decided by the shell.
+func ghAPINames(p parsed) bool {
+	return p.dynFlag || len(p.pos) == 1 && p.pos[0].Dynamic && p.pos[0].Lead == ""
 }
 
 // ghAPIWrite is a write of gh api that a person can approve: a merge or a
@@ -775,6 +802,24 @@ var gitSafe = map[string]bool{
 	"init": true, "clone": true, "merge-base": true, "for-each-ref": true, "show-ref": true,
 	"check-ignore": true, "bisect": true, "version": true, "help": true, "clean": true,
 	"format-patch": true, "am": true, "rev-list": true, "name-rev": true, "diff-tree": true,
+	"ls-remote": true, "merge-tree": true, "archive": true, "commit-tree": true, "write-tree": true, "diff-index": true,
+	"diff-files": true, "range-diff": true, "cherry": true, "count-objects": true, "patch-id": true, "stripspace": true,
+}
+
+// gitSettings are the settings that -c may give: none of them names a program,
+// an address or a ref. The gate does not read the value.
+var gitSettings = words("user.name user.email http.postbuffer core.quotepath color.ui advice.detachedhead init.defaultbranch")
+
+// plainSetting says whether the word after -c is one of gitSettings, or turns
+// signing off.
+func plainSetting(w Word) bool {
+	name, value, ok := strings.Cut(w.Text, "=")
+	name = strings.ToLower(name)
+	if !ok || w.DynName || w.Splits {
+		return false
+	}
+
+	return gitSettings[name] || !w.Dynamic && value == "false" && (name == "commit.gpgsign" || name == "tag.gpgsign")
 }
 
 var (
@@ -793,6 +838,8 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 			return Op{What: "git", Deny: "a flag of git is not literal"}
 		case t == "-C" && i+1 < len(args):
 			dir = changeDir(dir, args[i+1:i+2])
+			i++
+		case t == "-c" && i+1 < len(args) && plainSetting(args[i+1]):
 			i++
 		case t == "--no-pager" || t == "-P" || t == "--no-optional-locks" || t == "--version" || t == "--help":
 		default:
@@ -815,6 +862,10 @@ func classifyGit(args []Word, dir string, repos Repos) Op {
 	case "tag":
 		return gitTagOp(gitTag.parse(rest), dir, repos)
 	case "config":
+		if len(rest) == 1 && !rest[0].Dynamic && strings.Contains(rest[0].Text, ".") && !strings.HasPrefix(rest[0].Text, "-") {
+			return Op{} // git config user.email prints it
+		}
+
 		return gitReadOnly("git config", rest, "--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope", "--name-only", "--global", "--local", "-z", "--null", "--includes")
 	case "remote":
 		return gitRemote(rest)
@@ -841,6 +892,13 @@ var gitExecFlags = map[string][]string{
 	"commit": {"-S", "--gpg-sign"},
 	"merge":  {"-S", "--gpg-sign", "-s", "--strategy"},
 	"bisect": {"run"},
+
+	"ls-remote":   {"--upload-pack", "--exec"},
+	"archive":     {"--remote", "--exec"},
+	"commit-tree": {"-S", "--gpg-sign"},
+	"diff-index":  {"--ext-diff"},
+	"diff-files":  {"--ext-diff"},
+	"range-diff":  {"--ext-diff"},
 }
 
 // gitRunsNothing denies a safe git command whose words would make git run
@@ -935,7 +993,7 @@ func gitTagOp(p parsed, dir string, repos Repos) Op {
 }
 
 // pushFlags are the flags of a safe or an approved push.
-var pushFlags = map[string]bool{"-u": true, "--set-upstream": true, "-d": true, "--delete": true}
+var pushFlags = words("-u --set-upstream -d --delete -q --quiet -v --verbose -n --dry-run --progress --no-progress --porcelain")
 
 // gitPushOp allows one form with no approval:
 // `git push [-u] <remote> <src>:refs/heads/<branch>`, the target written in

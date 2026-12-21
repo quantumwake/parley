@@ -148,7 +148,7 @@ func TestClassifyRefusesAnEditThatMoves(t *testing.T) {
 		`gh pr edit 1 --title "${a:|b}"`:                      "in double quotes",
 		`gh pr edit 1 "$=X"`:                                  "not literal",
 		`gh pr edit 1 $=X`:                                    "not literal",
-		`gh pr list --json number --jq .[0].number`:           "--jq '.[0].x'",
+		`gh pr comment 1 --body x --jq .[0].number`:           "--jq '.[0].x'",
 		`gh pr edit 1 --title {a,--base=main}`:                "in double quotes",
 		`gh api -X PATCH repos/acme/app/pulls/1 -f title=x`:   "safe list",
 		`gh api -X PATCH repos/acme/app/pulls/1 -f base=main`: "safe list",
@@ -250,7 +250,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`git push origin feature --repo=x`, `git push origin x:main`, `git push origin x:feature`, `git push origin :main`,
 		`git push -d origin :old`, `git push origin --delete '*'`, `git push other --delete old`, `git push origin abc:refs/tags/v1`,
 		`git push other ` + H + `:refs/tags/v1`, `git push origin $B`, `git tag $T ` + H, `git tag v1`, `git ${X} status`,
-		`gh -R acme/app pr merge 1`, `gh pr --bogus merge 1`, `gh pr -R`, `gh pr`, `gh $X`, `gh pr view $N -R $R`,
+		`gh -R acme/app pr merge 1`, `gh pr --bogus merge 1`, `gh pr -R`, `gh pr`, `gh $X`, `gh pr comment $N -R $R -b x`,
 		`gh api $P`, `gh api a b`, `gh api -X PUT -X GET repos/acme/app/pulls/1`,
 		// Round 2: git as a command runner
 		`git rebase --exec 'gh pr merge 42 -R acme/app --squash' HEAD~1`, `git rebase -x 'kubectl get pods' HEAD~1`,
@@ -263,7 +263,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`GIT_SSH_COMMAND='kubectl get pods' git fetch origin`, `GIT_EXTERNAL_DIFF='kubectl get pods' git diff`,
 		`GIT_EDITOR='kubectl delete ns x' git commit --amend`, `EDITOR=x git commit`, `VISUAL=x git commit`, `PAGER=x git log`,
 		`SSH_ASKPASS=x git fetch`, `GIT_ASKPASS=x git fetch`, `LANG=C git status`, `GH_DEBUG=api gh pr view 1`,
-		`git -c gpg.program=kubectl commit -S -m x`, `git -c core.pager='kubectl get pods' log`, `git -c user.name=x commit -m m`,
+		`git -c gpg.program=kubectl commit -S -m x`, `git -c core.pager='kubectl get pods' log`, `git -c user.signingkey=x commit -m m`,
 		`git --config-env=core.pager=X log`,
 		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature`,
 		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/tags/v9.9.9 git push origin HEAD:refs/heads/feature`,
@@ -272,7 +272,7 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`/Library/Developer/CommandLineTools/usr/libexec/git-core/git-push origin HEAD:main`, `git-receive-pack ../remote.git`,
 		`./git-push origin x`, `git-upload-pack .`, `git fetch . HEAD:refs/tags/rel-9 && git push origin rel-9`,
 		`git fetch origin +refs/heads/x:refs/tags/v9`, `git pull origin a:b`, `git push origin feature`, `git push -u origin feature`,
-		`git push -q origin HEAD:refs/heads/x`, `git push --no-verify origin HEAD:refs/heads/x`, `git push origin HEAD:refs/heads/HEAD`,
+		`git push --no-verify origin HEAD:refs/heads/x`, `git push origin HEAD:refs/heads/HEAD`,
 		`git difftool`, `git mergetool`, `git submodule foreach x`, `git filter-branch`, `git config core.pager x`,
 		`git ls-remote --upload-pack=x origin`, `git archive --remote=x HEAD`,
 	} {
@@ -326,9 +326,9 @@ func TestClassifyReasons(t *testing.T) {
 		{"export GIT_EDITOR=x", "setting GIT_EDITOR: it changes what gh or git run, or where they go"},
 		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"},
 		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
-		{"gh pr -R acme/app -R other/x view 1", "name the repo once"},
-		{"gh pr view 1 -x$X", "an argument or the name of a flag is not literal: write it out"},
-		{"gh pr view 1 -R $R", "the repo is not literal"},
+		{"gh pr -R acme/app -R other/x comment 1 -b x", "name the repo once"},
+		{"gh pr comment 1 -x$X", "an argument or the name of a flag is not literal: write it out"},
+		{"gh pr comment 1 -b x -R $R", "the repo is not literal"},
 		{"gh release create v1 --target " + H, "name the repo with -R owner/name"},
 		{"gh release delete v1", "name the repo with -R owner/name"},
 		{"gh repo delete a/b --hostname x", "--hostname sends gh to another host"},
@@ -353,7 +353,7 @@ func TestClassifyReadsTheWordsAfterAParenthesis(t *testing.T) {
 	for _, line := range []string{
 		`gh api repos/acme/app/pulls/1/merge <(true) -X PUT`, `gh api repos/acme/app/pulls/1/merge >(cat) -X PUT`,
 		`gh api repos/acme/app/pulls/1/merge (x|y) -X PUT`, `gh api repos/acme/app/pulls/1/merge x(N) -X PUT`,
-		`gh api repos/acme/app/pulls/1/merge =(true) -X PUT`, `gh <(true) pr merge 1`, `gh pr view 1 <(true) -R evil/app`,
+		`gh api repos/acme/app/pulls/1/merge =(true) -X PUT`, `gh <(true) pr merge 1`, `gh pr comment 1 <(true) -R evil/app`,
 		`git push origin x:refs/heads/x <(true) main`, `git fetch <(true) --upload-pack=x`, `git <(true) push origin main`,
 		`bash <(echo gh pr merge 1)`, `bash -- <(echo gh pr merge 1)`, `GIT_SSH_COMMAND=x A=(1) git fetch origin`,
 		`export A=(1) GIT_SSH_COMMAND=x`, `echo "$(case x in x) gh pr merge 1;; esac)"`,
@@ -413,6 +413,50 @@ func TestClassifyLetsParleyKindRun(t *testing.T) {
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
 			t.Errorf("%q passes", line)
+		}
+	}
+}
+
+// A read runs with a variable in its words: whatever the variable is, a read
+// changes nothing.
+func TestClassifyLetsAReadHoldAVariable(t *testing.T) {
+	for _, line := range []string{
+		`gh pr view "$N" -R "$R" --json state --jq .state`, `gh pr view $N -R $R`, `gh run watch $ID -R acme/app --exit-status`,
+		`gh run view $ID --json jobs -q '.jobs[]'`, `gh pr list --repo acme/$r --json number --jq .[0].number`, `gh repo list acme --limit 5`,
+		`gh run list --commit $(git rev-parse HEAD)`, `gh pr checks "$N"`, `gh secret list -R acme/app`,
+		`gh release download v1 -R acme/app -p SHA256SUMS -D out`, `gh api rate_limit`,
+		`gh api "repos/acme/app/pulls/$N"`, `gh api "repos/$R/pulls?state=open" --jq '.[].number'`, `gh api "/repos/acme/app/commits/$SHA" -q .sha`,
+		`git ls-remote origin refs/heads/main`, `git merge-tree --write-tree HEAD origin/main`, `git archive HEAD -o x.tar`, `git cherry main`,
+		`git config user.email`, `git -c user.name="$N" -c user.email=a@b.c commit -qm x`, `git -c http.postBuffer=1048576000 fetch origin`,
+		`git -c commit.gpgsign=false commit -m x`, `git push -q -u origin HEAD:refs/heads/x`, `git push --dry-run origin HEAD:refs/heads/x`,
+		`curl -s "http://127.0.0.1:$PORT/status"`, `curl -sSf -o "$D/x" -H "Authorization: Bearer $T" "https://example.com/a/$P?q=$Q"`,
+		`curl -sfo "$D/x" https://example.com/x`, `curl -s --max-time "$S" "http://localhost:$PORT"`, `gitleaks git . --no-banner`, `set -- $(ls)`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny != "" || op.Kind != "" {
+			t.Errorf("%q: %+v, want allowed", line, op)
+		}
+	}
+}
+
+// A variable never hides a write, another program or the host of a call.
+func TestClassifyRefusesAVariableThatCanWrite(t *testing.T) {
+	for _, line := range []string{
+		`gh pr view "$(gh pr merge 1)"`, `gh pr comment "$N" -b x`, `gh pr $V 1`, `gh $G view 1`, `gh pr view 1; gh pr merge "$N"`,
+		`gh api "repos/acme/app/pulls/$N/merge" -X PUT`, `gh api "repos/acme/app/pulls/$N" -f state=closed`, `gh api "repos/acme/app/pulls/$N" --input x`,
+		`gh api "repos/acme/app/git/refs/$N" -X DELETE`, `gh api "repos/acme/app/pulls/$N" -X "$M"`, `gh api "repos/acme/app/pulls/$N" "$M"`,
+		`gh api repos/acme/app/pulls/$N`, `gh api "$P"`, `gh api "$H/repos/acme/app"`, `gh api "https://ghe.example/repos/$N"`, `gh api "graphql$X"`,
+		`gh api "repos/acme/app/pulls/$N" "--$M"=PUT`, `gh api rate_limit -X POST`, `gh api rate_limit -f a=b`, `gh repo clone acme/app`,
+		`git ls-remote --exec=x origin`, `git archive --exec=x HEAD`, `git commit-tree -Skey x`, `git diff-index --ext-diff HEAD`,
+		`git config user.email x`, `git config edit`, `git config --edit`, `git config "$K"`,
+		`git -c "$K"=x commit`, `git -c user.name=$N commit`, `git -c user.name commit`, `git -c commit.gpgsign=true commit`, `git -c "commit.gpgsign=$X" commit`,
+		`git -c core.sshCommand="$X" fetch`, `git -c user.name=x push origin main`, `git push -q origin main`, `git push -q -f origin HEAD:refs/heads/x`,
+		`curl "$URL"`, `curl "https://$H/x"`, `curl "https://api.git${X}hub.com/x"`, `curl "https://example.com$X"`, `curl "https://example.com:$P/x"`,
+		`curl -o $D/x https://example.com/`, `curl -K "$F"`, `curl -x "$P" https://example.com/`, `curl -s "$X" https://example.com/`,
+		`curl -o -H "$URL"`, `curl -oH "$URL"`, `curl -H "$T" https://api.github.com/x`, `wget "https://example.com/$X"`,
+		`export "$X"`, `set -A GIT_SSH_COMMAND x`, `set "$X"`,
+	} {
+		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
+			t.Errorf("%q: allowed, want denied or gated", line)
 		}
 	}
 }
