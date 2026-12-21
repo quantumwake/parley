@@ -375,6 +375,7 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		}
 	}
 
+	chosen := as
 	if as == "" {
 		// A join that names no handle speaks under the session's, so a
 		// seat does not go back to being a laptop name by forgetting a
@@ -390,12 +391,17 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		return err
 	}
 
+	named := nameFromJoin(env, chosen)
 	who := ""
 	if as != "" {
 		who = fmt.Sprintf(" as %q", as)
 	}
 
 	fmt.Fprintf(w, "subscribed to %s (%s)%s in %s mode from position %d\n", shown, id, who, mode, cursor)
+	if named {
+		fmt.Fprintf(w, "this session's name is %q now\n", as)
+	}
+
 	fmt.Fprintln(w, shellAdvice(env))
 	return nil
 }

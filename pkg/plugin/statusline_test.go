@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
-// The status line says who this session is: its handle, then its identity.
-func TestStatusLineNamesTheHandleAndTheIdentity(t *testing.T) {
+// The status line says who this session is: its handle, then its short id.
+// The account is the same for every session, so it is not there.
+func TestStatusLineNamesTheHandleAndTheSession(t *testing.T) {
 	s, _ := sessions(t, "aaaaaaaa-1111")
 	a := s["aaaaaaaa-1111"]
 
@@ -27,8 +28,8 @@ func TestStatusLineNamesTheHandleAndTheIdentity(t *testing.T) {
 		t.Fatal("the fixture has no identity")
 	}
 
-	if !strings.HasPrefix(got, "parley-delivery · ") || !strings.Contains(got, who) {
-		t.Fatalf("want the handle then the identity %q, got %q", who, got)
+	if !strings.HasPrefix(got, "parley-delivery · ") || !strings.Contains(got, "aaaaaaaa") || strings.Contains(got, "-1111") || strings.Contains(got, who) {
+		t.Fatalf("want the handle, then the short session, and no account: %q", got)
 	}
 
 	if strings.Contains(got, "no handle") || strings.Contains(got, "no session") {
@@ -104,6 +105,19 @@ func TestStatusLineNamesAMissingSessionAndAMissingIdentity(t *testing.T) {
 
 	if got := out.String(); !strings.Contains(got, "not enrolled") {
 		t.Fatalf("no identity: %q", got)
+	}
+
+	if _, err := SetParticipant(noIdentity, "cove"); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if err := StatusLineWho(noIdentity, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := out.String(); !strings.HasPrefix(got, "cove · ") || !strings.Contains(got, "not enrolled") {
+		t.Fatalf("a name, and no identity: %q", got)
 	}
 }
 

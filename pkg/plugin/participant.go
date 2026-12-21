@@ -103,6 +103,30 @@ func ValidHandle(h string) error {
 // up by later joins. It answers how many subscriptions it reached, so a
 // caller can say what happened rather than guess.
 func SetParticipant(env Env, handle string) (updated int, err error) {
+	return setHandle(env, handle, func(string) bool { return true })
+}
+
+// nameFromJoin makes the name of `join --as` the session's name too, when the
+// session has none or only the default from its folder. It answers whether it
+// did. A name the agent chose for the session stays, and so does a name it
+// chose for another conversation.
+func nameFromJoin(env Env, as string) bool {
+	have := Participant(env)
+	if as == "" || env.Session == "" || isViewer(env) || (have != "" && !markerSet(autoHandlePath(env))) {
+		return false
+	}
+
+	if _, err := setHandle(env, as, func(old string) bool { return old == have }); err != nil {
+		logLine(env, "join-name", err.Error())
+		return false
+	}
+
+	return true
+}
+
+// setHandle writes the session's handle, and gives it to each follow whose
+// own handle replace accepts.
+func setHandle(env Env, handle string, replace func(old string) bool) (updated int, err error) {
 	handle = strings.TrimSpace(handle)
 	if handle == "" {
 		return 0, errNoHandle
@@ -134,7 +158,7 @@ func SetParticipant(env Env, handle string) (updated int, err error) {
 	// conversations joined after it was chosen would leave a seat speaking
 	// under two names at once, which is worse than none.
 	for _, s := range Subscriptions(env) {
-		if s.Participant == handle {
+		if s.Participant == handle || !replace(s.Participant) {
 			continue
 		}
 
