@@ -1,6 +1,7 @@
 package kindrun
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -12,7 +13,9 @@ var kubectlSafe = words(`annotate api-resources api-versions apply attach auth a
 	expose get label logs patch port-forward replace rollout run scale set taint top uncordon
 	version wait`)
 
-// kubectl looks for a plugin under create, and only there.
+// kubectl looks for a plugin under create, and only there. With a flag before the
+// command, as parley writes it, it does not look today; this list does not count
+// on that.
 var createSafe = words(`clusterrole clusterrolebinding cm configmap cronjob cj deploy deployment ing
 	ingress job namespace ns pc pdb poddisruptionbudget priorityclass quota resourcequota role
 	rolebinding sa secret service serviceaccount svc token`)
@@ -25,16 +28,18 @@ var helmSafe = words(`dep dependency get history install lint list ls pull repo 
 	status template test uninstall upgrade version`)
 
 // targetFlags change the cluster, who kubectl is there, or how it knows that it
-// is the right one. parley sets the first ones itself.
+// is the right one, or send its traffic through another machine. parley sets the
+// first ones itself.
 var targetFlags = words(`--kubeconfig --context --cluster --server --user --token --username --password
 	--kuberc --tls-server-name --insecure-skip-tls-verify --certificate-authority
-	--client-certificate --client-key`)
+	--client-certificate --client-key --proxy-url`)
 
 // createUser: a local --user of these names the subject of a binding.
 var createUser = words("clusterrolebinding rolebinding")
 
-// switches take no value, so a -- after one ends the flags.
-var switches = words("-i -t -it -ti --stdin --tty --rm --quiet -q")
+// switches take no value in any command that has them, so a -- after one ends
+// the flags.
+var switches = words("-i -t -it -ti --stdin --tty --rm --quiet -q --command --attach --privileged")
 
 func words(s string) map[string]bool {
 	out := map[string]bool{}
@@ -86,19 +91,36 @@ func checkArgs(prog string, args []string) string {
 
 // checkSub reads the second word where it can be another program.
 func checkSub(prog string, args []string) string {
-	second := ""
-	if len(args) > 1 {
-		second = args[1]
-	}
-
+	second := secondWord(args)
 	switch {
 	case prog != "kubectl":
 	case args[0] == "config" && !configSafe[second]:
 		return "kubectl config may only read here: " + list(configSafe)
-	case args[0] == "create" && second != "" && !strings.HasPrefix(second, "-") && !createSafe[second]:
+	case args[0] == "create" && second != "" && !createSafe[second]:
 		return "kubectl create " + second + " can be a plugin"
-	case args[0] == "apply" && second == "edit-last-applied":
-		return "kubectl apply edit-last-applied opens an editor"
+	case args[0] == "apply" && slices.Contains(args, "edit-last-applied"):
+		return "kubectl apply edit-last-applied opens an editor" // wherever it stands: a flag can come before it
+	}
+
+	return ""
+}
+
+// secondWord is the word that says what `create` or `config` is about: the next
+// one, or the one after the namespace. "" when another flag comes first.
+func secondWord(args []string) string {
+	rest := args[1:]
+	for len(rest) > 0 {
+		name, _, hasValue := strings.Cut(rest[0], "=")
+		switch {
+		case !strings.HasPrefix(rest[0], "-"):
+			return rest[0]
+		case name != "-n" && name != "--namespace":
+			return ""
+		case hasValue || len(rest) == 1:
+			rest = rest[1:]
+		default:
+			rest = rest[2:]
+		}
 	}
 
 	return ""
@@ -110,7 +132,7 @@ func checkFlag(prog string, args []string, a string) string {
 	name, _, _ := strings.Cut(a, "=")
 	name = strings.ReplaceAll(name, "_", "-") // kubectl reads both
 	switch {
-	case name == "--user" && args[0] == "create" && len(args) > 1 && createUser[args[1]]:
+	case name == "--user" && args[0] == "create" && createUser[secondWord(args)]:
 		return ""
 	case targetFlags[name], prog == "helm" && strings.HasPrefix(name, "--kube-") && name != "--kube-version":
 		return name + " does not work here: parley chooses the cluster"
@@ -118,17 +140,18 @@ func checkFlag(prog string, args []string, a string) string {
 		return "--post-renderer runs another program"
 	case prog == "kubectl" && name == "--edit":
 		return "--edit opens an editor"
-	case prog == "kubectl" && shortServer(a):
+	case prog == "kubectl" && shortServer(args[0], a):
 		return "-s is --server in kubectl, and " + a + " can hold it. Write the short flags apart"
 	}
 
 	return ""
 }
 
-// shortServer says whether a word of short flags can hold -s. After -n, -o and
-// -l the rest of the word is the value, in every command.
-func shortServer(a string) bool {
-	if len(a) < 2 || a[0] != '-' || a[1] == '-' || strings.IndexByte("nol", a[1]) >= 0 {
+// shortServer says whether a word of short flags can hold -s. After -n, -o, -l
+// and -L the rest of the word is the value. So it is after -f, but in logs -f is
+// a switch.
+func shortServer(command, a string) bool {
+	if len(a) < 2 || a[0] != '-' || a[1] == '-' || strings.IndexByte("nolL", a[1]) >= 0 || (a[1] == 'f' && command != "logs") {
 		return false
 	}
 

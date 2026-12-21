@@ -39,7 +39,7 @@ func runChild(argv, env []string) int {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "parley kind:", err)
@@ -51,8 +51,8 @@ func runChild(argv, env []string) int {
 		for {
 			select {
 			case s := <-sigs:
-				// The terminal sends Ctrl+C to the child itself.
-				if s != os.Interrupt {
+				// The terminal sends Ctrl+C and Ctrl+\ to the child itself.
+				if s != os.Interrupt && s != syscall.SIGQUIT {
 					_ = cmd.Process.Signal(s)
 				}
 			case <-done:

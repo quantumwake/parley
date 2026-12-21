@@ -7,15 +7,14 @@
 // Decision: parley finds the cluster and runs the command. It asks kind for the
 // cluster's kubeconfig by name, checks it, writes it to a file of its own, and
 // starts kubectl or helm with that file. So no kubeconfig on the machine, no
-// variable and no shell decides where the command goes: what is checked here is
-// what runs.
+// variable and no shell decides where the command goes.
 //
 // Rejected: to let the gate read `kubectl --kubeconfig <file>`. It would read
 // the file and the line before the shell does, and both can change after that.
 //
 // It is a guard against mistakes, like the gate. A program that wants another
-// cluster can run kubectl without parley, or make a container that says it is
-// kind.
+// cluster can run kubectl without parley, change the file while the command
+// starts, or make a container that says it is kind.
 //
 // Layers: args.go (which words may follow) and config.go (is this what kind
 // writes) are pure; this file is the use case; real.go has the adapters.
@@ -112,12 +111,17 @@ func Main(ctx context.Context, args []string, p Ports) int {
 	return p.Run(argv, cleanEnv(p.Environ))
 }
 
-// cleanEnv takes out what changes the cluster, or adds flags to kubectl.
+// dropped are the variables that change the cluster, add flags to kubectl, or name
+// a program that kubectl or helm starts. Such a program has none of the flags
+// that parley set, so it would work on the machine's own default cluster.
+var dropped = words(`KUBECONFIG KUBERC KUBECTL_KUBERC KUBE_EDITOR EDITOR VISUAL KUBECTL_EXTERNAL_DIFF HELM_PLUGINS`)
+
+// cleanEnv is the environment without them.
 func cleanEnv(environ []string) []string {
 	var out []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == "KUBECONFIG" || name == "KUBERC" || name == "KUBECTL_KUBERC" || strings.HasPrefix(name, "HELM_KUBE") {
+		if dropped[name] || strings.HasPrefix(name, "HELM_KUBE") {
 			continue
 		}
 

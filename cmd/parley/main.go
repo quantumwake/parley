@@ -62,6 +62,11 @@ func main() {
 		plugin.SetProfileFlag(profileName)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "kind" {
+		fmt.Fprintln(os.Stderr, "parley: kind takes no flag before it, and uses no profile: parley kind <cluster> kubectl|helm <args>")
+		os.Exit(2)
+	}
+
 	// The fence goes up before anything can dial, and the default transport
 	// is the fenced one, so a client nobody listed is fenced too.
 	netfence.Set(plugin.CurrentProfile().Policy())

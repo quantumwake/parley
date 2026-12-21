@@ -162,14 +162,19 @@ parley asks kind for the kubeconfig of that cluster, checks that its address is
 on this machine, writes it to a file of its own, and starts kubectl or helm with
 it. So no default kubeconfig, no variable and no shell decides the cluster.
 
-It refuses words that change the cluster or the credentials (`--server`, `-s`,
-`--context`, `--kubeconfig`, `--token`, helm's `--kube-…`), and commands that
-start another program or publish: a plugin, `edit`, `kustomize`, `helm push`,
-`--post-renderer`. The command comes right after kubectl or helm. `kubectl
-config` only reads.
+It refuses words that change the cluster, the credentials or the way there
+(`--server`, `-s`, `--context`, `--kubeconfig`, `--token`, `--proxy-url`, helm's
+`--kube-…`), and commands that start another program or publish: a plugin,
+`edit`, the command `kustomize`, `helm push`, `--post-renderer`. `-k <dir>` works:
+kubectl builds it itself. The variables that name an editor, a diff program or
+helm's plugins do not reach kubectl or helm. The command comes right after
+kubectl or helm, and `parley kind` takes no flag before it. `kubectl config` only
+reads.
 
 It is a guard, as the gate is. It does not stop a program that runs kubectl
-itself, or a container that somebody labels as a kind cluster.
+itself, another program that is called `parley`, a program of the same user that
+changes the file while the command starts, or a container that somebody labels as
+a kind cluster.
 
 Everything else of those tools is denied, with a reason that names the
 approval path. Also denied, always:

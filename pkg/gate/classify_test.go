@@ -408,7 +408,8 @@ func TestClassifyLetsParleyKindRun(t *testing.T) {
 
 	for _, line := range []string{
 		`parley kind dev kubectl get pods; kubectl get pods`, `parley post x kubectl`, `parley "$X" kubectl get pods`, `parley kind dev kubectl get $(gh pr merge 1)`,
-		`parleykind kubectl`,
+		`parleykind kubectl`, `ssh kind kubectl delete ns x`, `other kind dev kubectl get pods`,
+		`parley kindly dev kubectl get pods`, `parley kind-x dev kubectl get pods`,
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
 			t.Errorf("%q passes", line)
