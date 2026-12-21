@@ -147,7 +147,7 @@ func (w wizard) places() []option {
 		project = option{label: "One project", closed: "not possible here; for this, start parley tui in the project"}
 	}
 
-	terminal := option{label: "This terminal session only", note: "it ends with the session"}
+	terminal := option{label: "This terminal session only", note: "the choice ends with the session"}
 	if _, ok := plugin.ThisTerminal(); !ok {
 		terminal.closed = "not possible here; parley cannot tell which terminal this is"
 	}
@@ -203,6 +203,10 @@ func (w wizard) placeSays() string {
 	switch w.place {
 	case placeProject:
 		dir, _ := w.projectDir()
+		if profile.IsMainCheckout(dir) {
+			return "use it in " + dir + ", and in its worktrees from their next command"
+		}
+
 		return "use it in " + dir
 	case placeTerminal:
 		return "use it for the agents that you start in this terminal, until you close it"
@@ -255,6 +259,12 @@ func hasKey(path string) bool {
 func (m model) newProfile(first bool) model {
 	if m.setup.CheckDirectory == nil {
 		m.flash = "run parley setup to make a profile"
+		return m
+	}
+
+	// An agent can have a terminal. These questions are not for it.
+	if host := plugin.AgentHost(); host != "" {
+		m.view, m.flash = viewIdentities, "this is an agent session ("+host+"): a person makes a profile, with parley tui in their own terminal"
 		return m
 	}
 
@@ -476,7 +486,16 @@ func (m model) answerText(w wizard, s string) *wizard {
 	}
 
 	w.name = s
-	return w.to(stepPlace)
+	if w.signIn != signLater {
+		return w.to(stepPlace)
+	}
+
+	w.place = placeNowhere // it cannot act before its sign-in
+	if w.first {
+		return w.to(stepOnFor)
+	}
+
+	return w.to(stepReview)
 }
 
 // checkText says why a typed answer cannot be taken.
@@ -708,8 +727,6 @@ func (m model) wizardView(width int) string {
 		switch w.signIn {
 		case signLogin:
 			line("Where is your account used?")
-		case signLater:
-			line("Where is this profile used?")
 		default:
 			line("Where is this agent used?")
 		}

@@ -161,9 +161,9 @@ func TestTheFirstRunMakesAProfileAndSignsIn(t *testing.T) {
 			"scope off", "setup auto",
 			"profile create new-keypair --directory https://directory.statefs.io --auth keypair",
 			"--profile new-keypair enroll", "profile use new-keypair --project", "--profile new-keypair whoami"}},
-		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "5", "enter", "2", "3", "enter"}, []string{
+		{"my own statefs, later", []string{"2", "ftp", "enter", "esc", "2", "https://d.example.com/", "enter", "5", "enter", "3", "enter"}, []string{
 			"scope off", "setup auto",
-			"profile create new-oidc --directory https://d.example.com --auth oidc", "profile use new-oidc --session"}},
+			"profile create new-oidc --directory https://d.example.com --auth oidc"}},
 		{"every default: a login, then an agent that is tied to the person", []string{"enter", "enter", "enter", "enter", "enter", "enter"}, []string{
 			"scope on", "setup auto",
 			"profile create new-oidc --directory https://directory.statefs.io --auth oidc",
@@ -456,6 +456,16 @@ func TestAnAgentFromAProfileThatIsThere(t *testing.T) {
 	for _, a := range m.wiz.actions() {
 		if a.args[0] == "profile" && (slices.Contains(a.args, "--use") || a.args[1] == "use") {
 			t.Errorf("the person's own account is put to use: %q", a.args)
+		}
+	}
+}
+
+// An agent can have a terminal of its own. The questions are not for it.
+func TestTheQuestionsAreNotForAnAgent(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	for _, m := range []model{model{env: emptyWorld(t), setup: fakeSetup(), width: 110, height: 40}.opening(), model{env: identitiesWorld(t), setup: fakeSetup(), width: 110, height: 40}.newProfile(false)} {
+		if m.wiz != nil || !strings.Contains(visible(m.View()), "this is an agent session (claude-code)") {
+			t.Errorf("it says:\n%s", visible(m.View()))
 		}
 	}
 }

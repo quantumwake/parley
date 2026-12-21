@@ -37,7 +37,7 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	capsFlag := fs.String("caps", "", "what the new key may do: some of read,write,own (default: what the agent's other keys may do)")
 	var place agentPlace
 	place.flags(fs)
-	if err := fs.Parse(rest); err != nil {
+	if err := fs.Parse(joinSession(rest)); err != nil {
 		return err
 	}
 
@@ -175,7 +175,7 @@ func whichAgent(agents []plugin.AgentSeat, here map[string]string, me, name stri
 
 	choices := make([]choice, 0, len(mine))
 	for _, a := range mine {
-		label := a.Username + ", made " + madeAt(a.CreatedAt)
+		label := plainText(a.Username) + ", made " + madeAt(a.CreatedAt)
 		if on := a.Labels["made_on"]; on != "" {
 			label += " on " + plainText(on)
 		}
@@ -236,7 +236,7 @@ func attachRefusal(agent string, err error) error {
 	case errors.Is(err, plugin.ErrNoAccounts):
 		return fmt.Errorf("agent attach: this directory cannot do this from a person's sign-in. %s", askForURL)
 	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
-		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in. %s", agent, de.Message, askForURL)
+		return fmt.Errorf("agent attach: the directory refused %s (%s). You can attach an agent that you made with your sign-in. %s", plainText(agent), de.Message, askForURL)
 	}
 
 	return fmt.Errorf("agent attach: %w", err)

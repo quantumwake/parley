@@ -387,6 +387,15 @@ func TestAgentCreateRefusedByTheDirectory(t *testing.T) {
 		"not an admin, or not their organization": {func(w http.ResponseWriter) {
 			writeCode(w, http.StatusForbidden, "identity_provider_session", "an identity provider session cannot do this")
 		}, "Ask an administrator for an enrollment URL"},
+		"as many agents as the organization permits": {func(w http.ResponseWriter) {
+			writeJSONAnswer(w, http.StatusConflict, map[string]any{"error": "too many", "code": "sponsor_seat_limit", "limit": 50})
+		}, "(the limit in acme is 50 agents for each member, and you have reached it). See your agents, and end one that you do not need: parley --profile sso agent list"},
+		"the same without the number": {func(w http.ResponseWriter) {
+			writeCode(w, http.StatusConflict, "sponsor_seat_limit", "no more than 50 agents")
+		}, "(no more than 50 agents). See your agents"},
+		"members make none here": {func(w http.ResponseWriter) {
+			writeJSONAnswer(w, http.StatusConflict, map[string]any{"error": "the limit is 0", "code": "sponsor_seat_limit", "limit": 0})
+		}, "(the limit is 0). This organization may not let its members make agents yet"},
 		"a directory without this": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, "makes no agents from a person's sign-in"},
 		"no token in the answer":   {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{}) }, "without an invitation"},
 		"a flag for a token":       {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{"token": "--reset"}) }, "without an invitation"},

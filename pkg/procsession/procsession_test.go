@@ -137,6 +137,10 @@ func TestDescribeAndDisplay(t *testing.T) {
 // terminal. They still find the tab, and a tab beside it is another one.
 func TestTheTerminalIsFoundFromBelow(t *testing.T) {
 	if os.Getenv("PROCSESSION_SAY") != "" {
+		if os.Getenv("PROCSESSION_SAY") == "blind" {
+			Above = func() []string { return nil }
+		}
+
 		id, ok := Terminal()
 		fmt.Printf("terminal=%s,%v above=%s\n", id, ok, strings.Join(Above(), ","))
 		return
@@ -155,6 +159,7 @@ func TestTheTerminalIsFoundFromBelow(t *testing.T) {
 	// In one tab: a command at the prompt, then one that an "agent" starts in
 	// a session of its own, without the terminal.
 	say := "'" + self + "' -test.run '^TestTheTerminalIsFoundFromBelow$'"
+	how := "1"
 	tab := func() (at, below string) {
 		t.Helper()
 		inner := say + `; perl -e 'use POSIX; if (!fork) { setsid(); exec @ARGV } wait' ` + say
@@ -164,7 +169,7 @@ func TestTheTerminalIsFoundFromBelow(t *testing.T) {
 		}
 
 		cmd := exec.Command(script, args...)
-		cmd.Env = append(os.Environ(), "PROCSESSION_SAY=1")
+		cmd.Env = append(os.Environ(), "PROCSESSION_SAY="+how)
 		cmd.Stdin = strings.NewReader("")
 		out, _ := cmd.CombinedOutput()
 		said := regexp.MustCompile(`terminal=\S* above=\S*`).FindAllString(string(out), -1)
@@ -188,5 +193,11 @@ func TestTheTerminalIsFoundFromBelow(t *testing.T) {
 
 	if _, other := tab(); strings.Contains(other, id) {
 		t.Errorf("another tab finds %s", id)
+	}
+
+	// A choice that nothing below could find must not be offered.
+	how = "blind"
+	if at, _ := tab(); !strings.Contains(at, ",false") {
+		t.Errorf("it offers a terminal that it does not find: %s", at)
 	}
 }

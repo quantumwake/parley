@@ -46,6 +46,7 @@ const (
 	signInAgent  signInWay = "agent"  // a new agent of the person (seatguide.go)
 	signInAttach signInWay = "attach" // an agent that they have (seatguide.go)
 	signInLater  signInWay = "later"  // not now
+	signInKeep   signInWay = "keep"   // who acts here already (seatguide.go)
 )
 
 // onFor is the sessions parley is on for.
@@ -89,7 +90,7 @@ type setupActions struct {
 	Create func(args []string) error
 	Login  func(ctx context.Context, p *prompt) error
 	Enroll func(ctx context.Context, url string) error
-	Seat   func(ctx context.Context, p *prompt) error // who acts in the agent sessions, and where
+	Seat   func(ctx context.Context, p *prompt, name string, first *setupFirst) error // who acts, and where, for the profile name
 }
 
 func realSetupActions() setupActions {
@@ -99,9 +100,14 @@ func realSetupActions() setupActions {
 		Login: func(ctx context.Context, p *prompt) error {
 			return login(ctx, plugin.EnvFromProcess(), []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, os.Stdout)
 		},
-		Enroll: func(ctx context.Context, url string) error { return cmdEnroll(ctx, []string{url}) },
-		Seat: func(ctx context.Context, p *prompt) error {
-			return seatGuide{env: plugin.EnvFromProcess(), p: p, out: os.Stdout, setup: true}.run(ctx)
+		Enroll: func(ctx context.Context, url string) error { return enrollWith(ctx, []string{url}, false) },
+		Seat: func(ctx context.Context, p *prompt, name string, first *setupFirst) error {
+			env := plugin.EnvFromProcess()
+			if env.Profile.Name != name { // the key's profile is made after the yes
+				env = plugin.Env{Profile: plugin.Profile{Name: name}}
+			}
+
+			return seatGuide{env: env, p: p, out: os.Stdout, setup: first}.run(ctx)
 		},
 	}
 }
@@ -112,9 +118,18 @@ func guidedSetup(ctx context.Context, p *prompt, do setupActions, w io.Writer) e
 		return errSetupNeedsTerminal
 	}
 
+	// An agent can have a terminal. These questions are not for it.
+	if err := atTerminal("parley setup with its questions"); err != nil {
+		return err
+	}
+
 	plan, err := askSetup(p, plugin.EnvFromProcess())
 	if err != nil {
 		return err
+	}
+
+	if plan.Keep == "" && plan.SignIn != signInLater {
+		return plan.withSeat(ctx, p, do, w)
 	}
 
 	fmt.Fprintln(p.out, "\nparley will:")
@@ -132,7 +147,50 @@ func guidedSetup(ctx context.Context, p *prompt, do setupActions, w io.Writer) e
 		return nil
 	}
 
-	return plan.apply(ctx, p, do, w)
+	if err := plan.machine(ctx, do); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(w, plan.next())
+	return nil
+}
+
+// withSeat is the way with a sign-in: the guide of parley login asks who acts
+// and where, and shows the one summary for all of it. A person signs in before
+// that, because parley must know their agents. An enrollment URL works one
+// time, so it is used after the yes.
+func (plan setupPlan) withSeat(ctx context.Context, p *prompt, do setupActions, w io.Writer) error {
+	name, exists := plan.profile()
+	first := &setupFirst{lines: plan.lines(), do: func(ctx context.Context) error { return plan.machine(ctx, do) }}
+	if plan.SignIn == signInKey {
+		first.do = func(ctx context.Context) error {
+			if err := plan.machine(ctx, do); err != nil {
+				return err
+			}
+
+			if err := plan.signIn(ctx, p, do, name, exists); err != nil {
+				return fmt.Errorf("%w\nparley is set up, but not signed in. Run `parley setup` again, or `parley whoami` to see why", err)
+			}
+
+			return nil
+		}
+	} else {
+		fmt.Fprintln(p.out, "\nFirst you sign in. Nothing else changes before your yes.")
+		if err := plan.signIn(ctx, p, do, name, exists); err != nil {
+			return fmt.Errorf("%w\nYou are not signed in, and parley is not set up. Run `parley setup` again", err)
+		}
+	}
+
+	err := do.Seat(ctx, p, name, first)
+	switch {
+	case errors.Is(err, errSaidNo):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w\nTo go on: parley setup, or parley login when you are signed in", err)
+	}
+
+	fmt.Fprintln(w, plan.next())
+	return nil
 }
 
 // askSetup asks every question. It changes nothing.
@@ -332,9 +390,9 @@ func (plan setupPlan) lines() []string {
 
 	switch plan.SignIn {
 	case signInLogin:
-		out = append(out, "log in at "+plan.Directory, "ask who acts in your agent sessions, and where")
+		// done already: see withSeat
 	case signInKey:
-		out = append(out, "enroll a key at "+plan.Directory, "ask where it is used")
+		out = append(out, "enroll a key at "+plan.Directory)
 	case signInLater:
 		out = append(out, "not sign in now")
 	}
@@ -342,46 +400,35 @@ func (plan setupPlan) lines() []string {
 	return out
 }
 
-// apply does what the plan says. Where parley is on comes first.
-func (plan setupPlan) apply(ctx context.Context, p *prompt, do setupActions, w io.Writer) error {
+// machine sets where parley is on, and adds it to the agent CLIs. Where parley
+// is on comes first, so no session is recorded that the person did not choose.
+func (plan setupPlan) machine(ctx context.Context, do setupActions) error {
 	if _, err := scope.SetMachine(plan.OnFor == onEverywhere); err != nil {
 		return err
 	}
 
-	if err := do.Hosts(ctx); err != nil {
-		return err
+	return do.Hosts(ctx)
+}
+
+func (plan setupPlan) auth() string {
+	if plan.SignIn == signInKey {
+		return profile.AuthKeypair
 	}
 
-	if err := plan.signIn(ctx, p, do); err != nil {
-		return fmt.Errorf("%w\nparley is set up, but not signed in. Run `parley setup` again, or `parley whoami` to see why", err)
-	}
+	return profile.AuthOIDC
+}
 
-	if plan.Keep == "" && plan.SignIn != signInLater {
-		if err := do.Seat(ctx, p); err != nil {
-			return fmt.Errorf("%w\nparley is set up and you are signed in, but no agent session uses it yet. To go on: parley login", err)
-		}
-	}
-
-	fmt.Fprintln(w, plan.next())
-	return nil
+// profile is the profile to sign in with, and whether this machine has it.
+func (plan setupPlan) profile() (name string, exists bool) {
+	return profileFor(plan.Directory, plan.auth())
 }
 
 // signIn makes the profile and signs in. The new profile is this process's
 // from then on, whatever PARLEY_PROFILE or a project pin says. It is not the
 // machine's default: the person says where it is used.
-func (plan setupPlan) signIn(ctx context.Context, p *prompt, do setupActions) error {
-	if plan.Keep != "" || plan.SignIn == signInLater {
-		return nil
-	}
-
-	auth := profile.AuthOIDC
-	if plan.SignIn == signInKey {
-		auth = profile.AuthKeypair
-	}
-
-	name, exists := profileFor(plan.Directory, auth)
+func (plan setupPlan) signIn(ctx context.Context, p *prompt, do setupActions, name string, exists bool) error {
 	if !exists {
-		if err := do.Create([]string{name, "--directory", plan.Directory, "--auth", auth}); err != nil {
+		if err := do.Create([]string{name, "--directory", plan.Directory, "--auth", plan.auth()}); err != nil {
 			return err
 		}
 	}

@@ -47,7 +47,8 @@ When you have no profile, parley opens with the questions. Use the arrow keys an
 1. **Which statefs do you use?** Choose statefs.io when you are not sure.
 2. **How do you sign in?** Use the table above. "Later" makes the profile and does not sign in.
 3. **The profile's name.** Press Enter to keep the one it suggests.
-4. **Which agent sessions is parley on for?** parley records the sessions it is on for. Choose "Only in projects I turn on" to start small.
+4. **Where is this agent used?** In this project, in this terminal session, or by all agents on this machine.
+5. **Which agent sessions is parley on for?** parley records the sessions it is on for. Choose "Only in projects I turn on" to start small.
 
 The last screen says what parley will do. Nothing changes until you press Enter there.
 

@@ -538,17 +538,34 @@ func profileUse(args []string) error {
 	name, args := args[0], args[1:]
 	fs := flag.NewFlagSet("profile use", flag.ContinueOnError)
 	session := fs.Bool("session", false, "this session only")
-	sessionID := fs.String("session-id", plugin.SessionFromEnv(), "session id for --session")
+	sessionID := fs.String("session-id", "", "session id for --session (default: this session, or this terminal session and the agents that you start in it)")
 	project := fs.Bool("project", false, "this working directory ("+profile.ProjectFile+")")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	// An agent chooses for its own session only. The rest is for a person.
+	host := plugin.HostSessionFromEnv()
+	if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
+		if err := atTerminal("the profile of a project, a terminal or this machine"); err != nil {
+			return err
+		}
+	}
+
 	if *session {
-		if *sessionID == "" {
+		here := agentPlace{session: true, sessionID: *sessionID}
+		if id, ok := plugin.ThisTerminal(); here.sessionID == "" && ok && host == "" {
+			here.sessionID, here.terminal = id, true
+		}
+
+		if here.sessionID == "" {
+			here.sessionID = plugin.SessionFromEnv()
+		}
+
+		if here.sessionID == "" {
 			return errors.New("profile use --session: no session id (Claude, Grok, Codex, Cursor, or PARLEY_SESSION; or pass --session-id, or use --project)")
 		}
-		if err := profile.PinSession(*sessionID, name); err != nil {
+		if err := here.put(name); err != nil {
 			return err
 		}
 		fmt.Printf("this session uses profile %s\n", name)

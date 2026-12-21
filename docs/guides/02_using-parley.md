@@ -200,7 +200,7 @@ In a terminal, `parley login` does more than sign you in. It asks:
    | Choice | What it does |
    |---|---|
    | This project | Every session in this project uses it, also next time. |
-   | This terminal session only | The agents that you start in this terminal use it. Another terminal does not. It ends when you close the terminal. |
+   | This terminal session only | The agents that you start in this terminal use it. Another terminal does not, and neither does a new pane of tmux or screen. The choice ends when you close the terminal. |
    | All agents on this machine | It becomes the default. A project or a session with its own choice keeps it. |
 
 A new agent does not see the channels of the agent that was used there before.
@@ -213,15 +213,21 @@ and the profile again.
 - A project is the git repository, with all its worktrees, or the directory
   when it is not in a repository. The choice is in the file `.parley-profile`.
   parley keeps this file out of your commits (`.git/info/exclude`): another
-  person has no profile with that name.
+  person has no profile with that name. When git tracks the file already, take
+  it out with `git rm --cached .parley-profile`.
 - **An agent for one session ends when it is not used for 7 days.** You can
   still read its channels and its recordings, and give others access to them.
 - Your directory decides if you can make agents. When it says no, parley shows
   its answer and the other ways.
 - In a project that has an agent, `parley login` signs you in, not the agent.
   It asks nothing more.
+- When all agents on this machine use one agent, the first choice keeps it here
+  too.
+- These questions are for a person at a terminal. So is `parley profile use`,
+  except for `--session` in an agent session: an agent chooses for itself only.
 
-A flag answers each question, so that a command can do it all:
+A flag answers each question. parley still shows the summary and asks for your
+yes, so a wrong name makes no agent:
 
 ```sh
 parley login --agent shop --project        # an agent that you have, or a new one
@@ -235,7 +241,7 @@ parley login --no-guide                    # only sign in
 profile.
 
 `parley agent create <name>` and `parley agent attach` take `--project`,
-`--session` (with `--session-id <id>`) and `--default` too, and sign you in
+`--session` (with an id or without one) and `--default` too, and sign you in
 first when that is necessary. An agent session cannot make an agent. When you
 ask it to, it prints the whole command, with its session id, for you to copy.
 

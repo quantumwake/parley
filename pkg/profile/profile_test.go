@@ -2,6 +2,7 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -483,7 +484,7 @@ func TestATerminalPinWinsOverTheProject(t *testing.T) {
 	t.Setenv("PARLEY_HOME", t.TempDir())
 	dir := t.TempDir()
 	for name, pin := range map[string]func(string) error{
-		"tab":     func(n string) error { return PinSession("tab-1", n) },
+		"tab":     func(n string) error { return PinTerminal("tab-1", n) },
 		"project": func(n string) error { return PinProject(dir, n) },
 	} {
 		if err := Create(File{Version: Version, Name: name, Directory: "http://127.0.0.1:1", Network: Network{Scope: "loopback"}, Auth: Auth{Kind: AuthKeypair}}); err != nil {
@@ -497,5 +498,54 @@ func TestATerminalPinWinsOverTheProject(t *testing.T) {
 
 	if got, err := Select(Inputs{Session: "s", Terminal: []string{"tab-1"}, CWD: dir}); got.Name != "tab" || err != nil {
 		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// parley 0.9.0 wrote the session pin of a tab for the person's own commands
+// there. After the update an agent that runs in the tab is who it was, and a
+// new choice for the terminal takes the place of the old pin.
+func TestAnEarlierPinOfATabIsNotForItsAgents(t *testing.T) {
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	dir := t.TempDir()
+	for _, name := range []string{"b", "c", "d"} {
+		if err := Create(File{Version: Version, Name: name, Directory: "http://127.0.0.1:1", Network: Network{Scope: "loopback"}, Auth: Auth{Kind: AuthKeypair}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := errors.Join(PinProject(dir, "b"), PinSession("tab-1", "c")); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, person := Inputs{Session: "s-1", Terminal: []string{"tab-1"}, CWD: dir}, Inputs{Session: "tab-1", Terminal: []string{"tab-1"}, CWD: dir}
+	check := func(when string, in Inputs, want string) {
+		t.Helper()
+		if got, err := Select(in); err != nil || got.Name != want {
+			t.Errorf("%s: %+v, %v; want %s", when, got, err, want)
+		}
+	}
+	check("the agent after the update", agent, "b")
+	check("the person after the update", person, "c")
+	if err := PinTerminal("tab-1", "d"); err != nil {
+		t.Fatal(err)
+	}
+
+	check("the agent after a new choice", agent, "d")
+	check("the person after a new choice", person, "d")
+	if PinTerminal("../x", "d") == nil || PinTerminal("tab-1", "none") == nil {
+		t.Error("it pinned an id or a profile that cannot be")
+	}
+}
+
+// A terminal's choice that cannot be read is an error, not "no choice".
+func TestABrokenTerminalPinDoesNotFallThrough(t *testing.T) {
+	home(t)
+	create(t, "p", "")
+	if err := errors.Join(UseDefault("p"), PinTerminal("tab-1", "p"), os.WriteFile(terminalPinPath("tab-1"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := Select(Inputs{Terminal: []string{"tab-1"}}); err == nil {
+		t.Errorf("an empty one fell through to %+v", got)
 	}
 }

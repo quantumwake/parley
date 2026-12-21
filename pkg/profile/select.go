@@ -51,7 +51,8 @@ type Inputs struct {
 //  1. --profile
 //  2. PARLEY_PROFILE
 //  3. the session pin, ~/.parley/sessions/<sid>/profile
-//  4. the same pin of the terminal session that this process was started in
+//  4. the pin of the terminal session that this process was started in,
+//     ~/.parley/sessions/<sid>/terminal-profile
 //  5. .parley-profile in cwd, or inside a git repository in a parent up to its root
 //  6. ~/.parley/default
 //  7. legacy
@@ -76,7 +77,7 @@ func Select(in Inputs) (Selection, error) {
 	}
 
 	for _, id := range in.Terminal {
-		path := SessionPinPath(id)
+		path := terminalPinPath(id)
 		if path == "" {
 			continue
 		}
@@ -173,6 +174,13 @@ func PinDir(cwd string) string {
 	}
 
 	return root
+}
+
+// IsMainCheckout says that dir is the root of a repository with linked
+// worktrees. A project pin there is for all of them.
+func IsMainCheckout(dir string) bool {
+	trees, err := os.ReadDir(filepath.Join(dir, ".git", "worktrees"))
+	return err == nil && len(trees) > 0
 }
 
 // skipCheckout is a repository root whose project files are not read.
@@ -322,6 +330,12 @@ func DefaultPinPath() string { return filepath.Join(Home(), "default") }
 // id that could not be a directory name.
 func SessionPinPath(session string) string { return SessionFile(session, "profile") }
 
+// terminalPinPath is the choice for the agents of a terminal session. It is a
+// file of its own: the session pin of a tab, which parley 0.9.0 wrote too, is
+// for the person's own commands there, and an agent that runs in the tab must
+// not change who it is when parley is updated.
+func terminalPinPath(session string) string { return SessionFile(session, "terminal-profile") }
+
 // SessionFile is ~/.parley/sessions/<sid>/<name>, or "" for a session id
 // that could not be a directory name.
 func SessionFile(session, name string) string {
@@ -375,6 +389,29 @@ func PinSession(session, name string) error {
 	}
 
 	return writeAtomic(path, []byte(name+"\n"), 0o600)
+}
+
+// PinTerminal makes a terminal session use name: the agents that are started in
+// it, and the person's own commands, whose earlier pin there ends.
+func PinTerminal(session, name string) error {
+	path := terminalPinPath(session)
+	if path == "" {
+		return errors.New("profile use --session: no usable session id")
+	}
+
+	if err := checkUsable(name); err != nil {
+		return err
+	}
+
+	if err := writeAtomic(path, []byte(name+"\n"), 0o600); err != nil {
+		return err
+	}
+
+	if err := os.Remove(SessionPinPath(session)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(err, os.Remove(path))
+	}
+
+	return nil
 }
 
 // PinProject makes cwd use name (all harnesses that run there).

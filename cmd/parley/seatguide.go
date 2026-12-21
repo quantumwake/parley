@@ -16,8 +16,8 @@ package main
 // parley does not ask if the person may make an agent. The directory answers
 // that, and after its no the guide offers the other ways.
 //
-// A flag answers each question (seatAnswers). When the flags answer all of
-// them they are the yes too.
+// A flag answers each question (seatAnswers). The yes is always asked, so a
+// wrong name in a flag makes no seat.
 
 import (
 	"context"
@@ -102,9 +102,18 @@ type seatGuide struct {
 	p       *prompt
 	out     io.Writer
 	given   seatAnswers
-	setup   bool   // parley setup runs it, and has the last word
-	refused string // why the directory makes no agent for this person, once it said so
+	setup   *setupFirst // parley setup runs it, and has the last word
+	refused string      // why the directory makes no agent for this person, once it said so
 }
+
+// setupFirst is what parley setup does after the one yes and before the agent.
+type setupFirst struct {
+	lines []string
+	do    func(ctx context.Context) error
+}
+
+// errSaidNo is a "no" in parley setup, which then does not say what is next.
+var errSaidNo = errors.New("the person said no")
 
 // seatPlan is what the person chose.
 type seatPlan struct {
@@ -122,74 +131,117 @@ type seatChoice struct {
 	agent, profile, label string
 }
 
-// errNobody is "nobody now".
-var errNobody = errors.New("nobody")
+// errNobodyToAsk is the guide where nobody can say yes.
+var errNobodyToAsk = errors.New("parley login asks before it changes something, and there is nobody to ask here. Run it in your own terminal, or only sign in: parley login --no-guide")
+
+// errNobody is "nobody now", and errKeep "as everywhere on this machine".
+var errNobody, errKeep = errors.New("nobody"), errors.New("keep")
 
 // run asks what the flags did not answer, and does it. A "no" and a stop
 // before the yes are not failures.
 func (g seatGuide) run(ctx context.Context) error {
+	if err := atTerminal("a choice of who acts in the agent sessions"); err != nil {
+		return err // whoever calls it: an agent can have a terminal too, and could answer
+	}
+
 	if err := g.given.check("login"); err != nil { // it also finds the project
 		return err
 	}
 
-	if !g.given.any() {
-		if line := g.answered(); line != "" {
-			fmt.Fprintln(g.out, line)
-			return nil
-		}
-	}
-
-	plan, asked, err := g.ask(ctx)
+	plan, err := g.plan(ctx)
 	switch {
 	case errors.Is(err, errNobody):
 		return nil
-	case errors.Is(err, errInterrupted), errors.Is(err, errNoAnswer):
+	case errors.Is(err, errInterrupted), errors.Is(err, errNoAnswer), err != nil && ctx.Err() != nil:
 		return g.nothing()
 	case err != nil:
 		return err
+	case plan.who == signInKeep && g.setup == nil:
+		return nil
 	}
 
 	fmt.Fprintln(g.out, "\nparley will:")
+	if g.setup != nil {
+		for _, line := range g.setup.lines {
+			fmt.Fprintln(g.out, "  - "+line)
+		}
+	}
+
 	for _, line := range plan.lines(g.env) {
 		fmt.Fprintln(g.out, "  - "+line)
 	}
 
-	if plan.place.use {
-		fmt.Fprintln(g.out, "A project or a session with its own choice keeps it.")
-	} else {
-		fmt.Fprintln(g.out, "Other projects and sessions do not change.")
-	}
-
-	if line := plan.leaves(g.env); line != "" {
+	for _, line := range plan.notes(g.env) {
 		fmt.Fprintln(g.out, line)
 	}
 
-	if asked {
-		no, err := g.p.choose("Go ahead?", []choice{{Label: "Yes"}, {Label: "No, change nothing"}})
-		if err != nil || no == 1 {
-			return g.nothing()
+	if no, err := g.p.choose("Go ahead?", []choice{{Label: "Yes"}, {Label: "No, change nothing"}}); err != nil || no == 1 {
+		return g.nothing()
+	}
+
+	if g.setup != nil && g.setup.do != nil {
+		if err := g.setup.do(ctx); err != nil {
+			return err
 		}
+
+		g.setup = &setupFirst{}
+	}
+
+	if plan.who == signInKeep {
+		return nil
 	}
 
 	err = g.do(ctx, plan)
 	var no *refusedError
-	if g.p == nil || !errors.As(err, &no) {
+	if !errors.As(err, &no) {
 		return err
 	}
 
-	// Nothing was made. The place stays as the person said it.
+	// No agent was made. An organization that was made for it stays. The place
+	// stays as the person said it.
+	g.env = reread(g.env)
 	g.refused = g.saysNo(ctx, no)
+	if plan.org != "" {
+		g.refused = "The organization " + plan.org + " is made. " + g.refused
+	}
+
 	g.given = seatAnswers{place: plan.place}
 	return g.run(ctx)
 }
 
+// plan is the answers. A place that has its answer already is not asked again:
+// the person only signed in.
+func (g seatGuide) plan(ctx context.Context) (seatPlan, error) {
+	if !g.given.any() {
+		if line := g.answered(); line != "" {
+			fmt.Fprintln(g.out, line)
+			return seatPlan{who: signInKeep}, nil
+		}
+	}
+
+	plan, err := g.ask(ctx)
+	if errors.Is(err, errKeep) {
+		if g.setup == nil {
+			fmt.Fprintln(g.out, "\nNothing changed. For an agent of its own here, choose \"A new agent\" next time: parley login")
+		}
+
+		return seatPlan{who: signInKeep}, nil
+	}
+
+	return plan, err
+}
+
 // saysNo is the directory's no in the words of the guide.
 func (g seatGuide) saysNo(ctx context.Context, no *refusedError) string {
+	if no.full {
+		return no.Error() + ". Or choose another way:"
+	}
+
 	org := reread(g.env).Tenant
 	if acct, err := plugin.ReadAccount(ctx, g.env); err == nil {
 		for _, o := range acct.Orgs() {
 			if o.Slug == org && !o.IsAdmin {
-				return org + " does not let members make agents yet. Ask an administrator, or choose another way:"
+				return org + " does not let members make agents yet (the directory says: " + no.reason + "). Ask an administrator, or choose another way:"
 			}
 		}
 	}
@@ -199,7 +251,22 @@ func (g seatGuide) saysNo(ctx context.Context, no *refusedError) string {
 
 // nothing says what there is when the person did not say yes.
 func (g seatGuide) nothing() error {
-	fmt.Fprintln(g.out, "\nYou are signed in. No agent was made, and nothing else changed. To go on later: parley login")
+	signedIn := "You are signed in. "
+	if !plugin.UsesOIDC(g.env) {
+		signedIn = ""
+	}
+
+	if g.setup != nil && g.setup.do == nil { // the machine is set up by now
+		fmt.Fprintln(g.out, "\n"+signedIn+"parley is set up, and no agent session uses it here yet. To go on: parley login")
+		return errSaidNo
+	}
+
+	if g.setup != nil {
+		fmt.Fprintln(g.out, "\n"+signedIn+"Nothing else changed. To go on later: parley setup")
+		return errSaidNo
+	}
+
+	fmt.Fprintln(g.out, "\n"+signedIn+"No agent was made, and nothing else changed. To go on later: parley login")
 	return nil
 }
 
@@ -207,8 +274,8 @@ func (g seatGuide) nothing() error {
 // the person only signed in again. "" when there is none.
 func (g seatGuide) answered() string {
 	sel, err := plugin.ProfileHere()
-	if err != nil || sel.Legacy() {
-		return ""
+	if err != nil || sel.Legacy() || sel.Source == profile.SourceDefault {
+		return "" // the machine's default is no answer for this place
 	}
 
 	f, paths, err := profile.Load(sel.Name)
@@ -216,21 +283,16 @@ func (g seatGuide) answered() string {
 		return ""
 	}
 
-	where, option := "All agents on this machine use ", "--default"
+	where, option := "This session uses ", "--session"
 	switch sel.Source {
 	case profile.SourceProject:
 		where, option = "This project uses ", "--project"
 	case profile.SourceTerminal:
-		where, option = "This terminal session uses ", "--session"
+		where = "This terminal session uses "
 	}
 
 	change := ". To change it: parley login --agent <name> " + option
 	if f.UsesOIDC() {
-		// The person's own profile as the default is no answer for this place.
-		if sel.Source == profile.SourceDefault {
-			return ""
-		}
-
 		return where + "your own account (profile " + sel.Name + ")" + change
 	}
 
@@ -239,27 +301,48 @@ func (g seatGuide) answered() string {
 		return ""
 	}
 
-	return where + "the agent " + id.Username + change
+	return where + "the agent " + plainText(id.Username) + change
 }
 
-// ask fills the plan. asked says that the person answered a question.
-func (g seatGuide) ask(ctx context.Context) (plan seatPlan, asked bool, err error) {
+// everywhere is the agent that is the machine's default and acts here too, ""
+// when there is none.
+func (g seatGuide) everywhere() string {
+	sel, err := plugin.ProfileHere()
+	if err != nil || sel.Source != profile.SourceDefault {
+		return ""
+	}
+
+	f, paths, err := profile.Load(sel.Name)
+	if err != nil || f.UsesOIDC() || !plugin.SameDirectory(f.Directory, g.env.Directory) {
+		return ""
+	}
+
+	id, err := identityfile.Read(paths.IdentityPath(f))
+	if err != nil {
+		return ""
+	}
+
+	return plainText(id.Username)
+}
+
+// ask fills the plan.
+func (g seatGuide) ask(ctx context.Context) (plan seatPlan, err error) {
 	plan.place = g.given.place
-	if g.p == nil && (!g.given.where() || (!g.given.who() && plugin.UsesOIDC(g.env))) {
-		return plan, false, errors.New("there is nobody to ask here: say who acts with --agent <name> or --own-account, and where with --project, --session or --default")
+	if g.p == nil {
+		return plan, errNobodyToAsk
 	}
 
 	if err := g.askWho(ctx, &plan); err != nil {
-		return plan, false, err
+		return plan, err
 	}
 
 	if !g.given.where() {
 		if err := g.askWhere(&plan); err != nil {
-			return plan, false, err
+			return plan, err
 		}
 	}
 
-	return plan, !g.given.who() || !g.given.where() || plan.org != "", nil
+	return plan, nil
 }
 
 // askWho settles who acts.
@@ -285,10 +368,6 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 			return err
 		}
 
-		if g.p == nil {
-			return hasOrg(g.env, "login")
-		}
-
 		return g.askOrg(plan)
 	}
 
@@ -298,11 +377,16 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 		ways, choices = append(ways, way), append(choices, choice{Label: label})
 	}
 	question := "Who acts in your agent sessions?"
+	if name := g.everywhere(); name != "" && !g.given.any() {
+		add(signInKeep, "Use "+name+", as everywhere on this machine")
+	}
+
 	if g.refused == "" {
 		question += "\nAn agent of its own is safer: you can end it alone, and its posts have its name."
 		add(signInAgent, "A new agent. It has its own seat and key, and it is tied to you")
 	} else {
 		fmt.Fprintln(g.p.out, "\n"+g.refused)
+		add(signInLater, "Nobody now. I ask an administrator for an enrollment URL") // Enter gives nothing away
 	}
 
 	if len(have) > 0 {
@@ -310,9 +394,6 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 	}
 
 	add(signInLogin, "My own account")
-	if g.refused != "" {
-		add(signInLater, "Nobody now. I ask an administrator for an enrollment URL")
-	}
 
 	i, err := g.p.choose(question, choices)
 	if err != nil {
@@ -324,6 +405,8 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 		return g.askNew(plan, newOrg)
 	case signInAttach:
 		return g.askHave(plan, have)
+	case signInKeep:
+		return errKeep
 	case signInLater:
 		fmt.Fprintln(g.out, "When you have the URL: parley setup, then \"With an enrollment URL\"")
 		return errNobody
@@ -378,7 +461,7 @@ func (g seatGuide) agents(ctx context.Context) ([]seatChoice, error) {
 
 // agentLabel is an agent in one line of a list.
 func agentLabel(a plugin.AgentSeat, keyHere bool) string {
-	label := a.Username
+	label := plainText(a.Username)
 	if !a.CreatedAt.IsZero() {
 		label += ", made " + a.CreatedAt.Local().Format("2006-01-02")
 	}
@@ -473,7 +556,7 @@ func (g seatGuide) askWhere(plan *seatPlan) error {
 	}
 
 	terminal, known := plugin.ThisTerminal()
-	session := "This terminal session only. It ends with the session"
+	session := "This terminal session only. The choice ends with the session"
 	if !known {
 		session = "One agent session only"
 	}
@@ -628,6 +711,10 @@ func ago(d time.Duration) string {
 
 // lines say what the plan does, one change each.
 func (plan seatPlan) lines(env plugin.Env) []string {
+	if plan.who == signInKeep {
+		return nil
+	}
+
 	var out []string
 	org := env.Tenant
 	if plan.org != "" {
@@ -640,10 +727,10 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 		out = append(out, "make the agent "+plan.name+" in "+org+". It can read, write and make channels",
 			"keep its key on this machine, in the profile "+plan.name)
 	case plan.who == signInAttach && plan.have.profile == "":
-		out = append(out, "make a key of the agent "+plan.have.agent+" on this machine, with the rights that its other keys have")
+		out = append(out, "make a key of the agent "+plainText(plan.have.agent)+" on this machine, with the rights that its other keys have")
 	}
 
-	who := map[signInWay]string{signInAgent: "it", signInAttach: "the agent " + plan.have.agent, signInLogin: "the profile " + env.Profile.Name}[plan.who]
+	who := map[signInWay]string{signInAgent: "it", signInAttach: "the agent " + plainText(plan.have.agent), signInLogin: "the profile " + env.Profile.Name}[plan.who]
 	switch {
 	case plan.place.use:
 		line := "use " + who + " for all agents on this machine, as the default"
@@ -654,7 +741,9 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 		out = append(out, line)
 	case plan.place.project:
 		line := "use " + who + " in " + plan.place.dir + ", with the file " + profile.ProjectFile
-		if scope.InGit(profile.ProjectRoot(plan.place.dir)) {
+		if _, err := os.Stat(filepath.Join(plan.place.dir, profile.ProjectFile)); err == nil {
+			line += ", which is there already" // git may track it, and then it stays in
+		} else if scope.InGit(profile.ProjectRoot(plan.place.dir)) {
 			line += ". The file is kept out of git commits"
 		}
 
@@ -677,6 +766,45 @@ func (plan seatPlan) lines(env plugin.Env) []string {
 	}
 
 	return out
+}
+
+// notes say what stays as it is, and what does not.
+func (plan seatPlan) notes(env plugin.Env) []string {
+	var out []string
+	if plan.who == signInKeep {
+		return nil
+	}
+
+	switch {
+	case plan.place.use:
+		out = append(out, "A project or a session with its own choice keeps it.")
+	case plan.place.project && profile.IsMainCheckout(plan.place.dir):
+		out = append(out, "This is the main checkout. Its worktrees use it too, from their next command. Other projects do not change.")
+	default:
+		out = append(out, "Other projects and sessions do not change.")
+	}
+
+	if by := multiplexer(); plan.place.terminal && by != "" {
+		out = append(out, "A new pane of "+by+" does not get this choice.")
+	}
+
+	if line := plan.leaves(env); line != "" {
+		out = append(out, line)
+	}
+
+	return out
+}
+
+// multiplexer names the program whose panes are not below this terminal.
+func multiplexer() string {
+	switch {
+	case os.Getenv("TMUX") != "":
+		return "tmux"
+	case os.Getenv("STY") != "":
+		return "screen"
+	}
+
+	return ""
 }
 
 // leaves says whose channels go out of sight: a new choice for a place that
@@ -716,11 +844,11 @@ func (plan seatPlan) leaves(env plugin.Env) string {
 			return ""
 		}
 
-		old = id.Username
+		old = plainText(id.Username)
 	}
 
 	if plan.who == signInAttach {
-		return where + old + " now. " + plan.have.agent + " does not see its channels, except the ones that it has access to already."
+		return where + old + " now. " + plainText(plan.have.agent) + " does not see its channels, except the ones that it has access to already."
 	}
 
 	return where + old + " now. The new agent does not see its channels until you give them."
@@ -739,10 +867,6 @@ func (g seatGuide) do(ctx context.Context, plan seatPlan) error {
 
 	switch {
 	case plan.who == signInAgent:
-		if err := atTerminal("a new agent seat"); err != nil {
-			return err
-		}
-
 		made, err := makeAgent(ctx, env, plan.name, agentCaps, plan.place)
 		if err != nil {
 			return fmt.Errorf("parley could not make the agent: %w", err)
@@ -770,6 +894,7 @@ func (g seatGuide) do(ctx context.Context, plan seatPlan) error {
 
 // done says what is there now, and what to do next.
 func (g seatGuide) done(env plugin.Env, agent string, plan seatPlan) {
+	agent = plainText(agent)
 	who := "The agent " + agent + " is ready, and it is"
 	if plan.who == signInLogin {
 		who = "The profile " + env.Profile.Name + " is"
@@ -786,7 +911,7 @@ func (g seatGuide) done(env plugin.Env, agent string, plan seatPlan) {
 	}
 
 	fmt.Fprintf(g.out, "\n%s used %s.\n", who, where)
-	if !g.setup || plan.place.terminal { // parley setup says the others at its end
+	if g.setup == nil { // parley setup says it at its end
 		fmt.Fprintln(g.out, next)
 	}
 
@@ -809,7 +934,7 @@ func (a agentPlace) args() []string {
 	case a.project:
 		return []string{"--project"}
 	case a.session:
-		return []string{"--session", "--session-id", a.sessionID}
+		return []string{"--session", a.sessionID}
 	}
 
 	return nil

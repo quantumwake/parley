@@ -314,12 +314,12 @@ organization, which the profile's tenant remembers)
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
                                 --project  use it in this project   --default (or --use)  on this machine
-                                --session  use it in this terminal session only (--session-id ID: in that
+                                --session  use it in this terminal session only (with an ID: in that
                                 agent session); such an agent ends when it is not used for 7 days
                                 It signs you in first when that is necessary
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
-                                 [--project | --session [--session-id ID] | --default]
+                                 [--project | --session [ID] | --default]
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
@@ -630,7 +630,11 @@ func enrollArgs(positional []string) []string {
 	return positional
 }
 
-func cmdEnroll(ctx context.Context, args []string) error {
+func cmdEnroll(ctx context.Context, args []string) error { return enrollWith(ctx, args, true) }
+
+// enrollWith is cmdEnroll; next says what a person can do then, which parley
+// setup says itself.
+func enrollWith(ctx context.Context, args []string, next bool) error {
 	env := plugin.EnvFromProcess()
 	if plugin.UsesOIDC(env) {
 		return fmt.Errorf("profile %s: %w (%s)", env.Profile.Name, plugin.ErrOIDCEnroll, plugin.LoginHint(env))
@@ -742,7 +746,7 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		say(ui, true, "extra identity (the machine's default stays %s); use it with STATEFS_KEY_FILE=%s, or re-run with --default", filepath.Base(filepath.Dir(cur.Identity))+"/"+filepath.Base(cur.Identity), res.Path)
 	}
 
-	if ui.Styled() {
+	if next && ui.Styled() {
 		enrollNext(ui, env)
 	}
 

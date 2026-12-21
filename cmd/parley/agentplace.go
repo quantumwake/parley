@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,8 +40,8 @@ func (a *agentPlace) flags(fs *flag.FlagSet) {
 	fs.BoolVar(&a.use, "default", false, "use the agent for all agents on this machine: its profile becomes the default")
 	fs.BoolVar(&a.use, "use", false, "the same as --default")
 	fs.BoolVar(&a.project, "project", false, "use the agent in this project only ("+profile.ProjectFile+" at the root of the git repository, or here)")
-	fs.BoolVar(&a.session, "session", false, "use the agent in this terminal session only")
-	fs.StringVar(&a.sessionID, "session-id", "", "with --session: use it in the agent session with this id")
+	fs.Var(sessionFlag{a}, "session", "use the agent in this terminal session only; with an id, in that agent session only")
+	fs.StringVar(&a.sessionID, "session-id", "", "the same as --session with an id")
 }
 
 // check reads the flags once they are parsed, before anything is made.
@@ -99,14 +100,12 @@ func (a agentPlace) forPerson(refused error, env plugin.Env, what string, args [
 	}
 
 	words := []string{"cd", plugin.ShellQuote(a.dir), "&&", parleyCmd(env), what}
-	named := false
-	for _, arg := range args {
-		named = named || strings.HasPrefix(strings.TrimLeft(arg, "-"), "session-id")
+	named := slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(strings.TrimLeft(arg, "-"), "session-id") })
+	for _, arg := range joinSession(args) {
 		words = append(words, plugin.ShellQuote(arg))
-	}
-
-	if a.session && !named {
-		words = append(words, "--session-id", plugin.ShellQuote(a.sessionID))
+		if !named && (arg == "--session" || arg == "-session") {
+			words = append(words, plugin.ShellQuote(a.sessionID))
+		}
 	}
 
 	return fmt.Errorf("%w:\n  %s", refused, strings.Join(words, " "))
@@ -129,6 +128,8 @@ func (a agentPlace) put(name string) error {
 		}
 
 		return nil
+	case a.terminal:
+		return profile.PinTerminal(a.sessionID, name)
 	case a.session:
 		return profile.PinSession(a.sessionID, name)
 	}

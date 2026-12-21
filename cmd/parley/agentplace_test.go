@@ -54,7 +54,7 @@ func create(t *testing.T, env plugin.Env, args ...string) (said string, err erro
 // chosen is the profile that a session in dir acts with.
 func chosenIn(t *testing.T, session, dir string) string {
 	t.Helper()
-	s, err := profile.Select(profile.Inputs{Session: session, CWD: dir})
+	s, err := profile.Select(profile.Inputs{Session: session, Terminal: []string{session}, CWD: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +148,9 @@ func TestAnAgentSessionGetsTheCommandForThePerson(t *testing.T) {
 	env, d, dir := inProject(t)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-9")
 	for args, want := range map[string]string{
-		"bot --session":                  "cd " + plugin.ShellQuote(dir) + " && parley --profile sso agent create bot --session --session-id s-9",
+		"bot --session":                  "cd " + plugin.ShellQuote(dir) + " && parley --profile sso agent create bot --session s-9",
 		"bot --project":                  "agent create bot --project",
+		"bot --session s-8":              "agent create bot '--session=s-8'",
 		"bot --session --session-id=s-8": "agent create bot --session '--session-id=s-8'",
 	} {
 		_, err := createWith(t, env, strings.Fields(args)...)

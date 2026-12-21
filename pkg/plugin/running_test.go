@@ -121,7 +121,7 @@ func TestTheTerminalsProfileCounts(t *testing.T) {
 		}
 	}
 
-	if err := errors.Join(profile.UseDefault("mine"), profile.PinSession("tab-1", "bot")); err != nil {
+	if err := errors.Join(profile.UseDefault("mine"), profile.PinTerminal("tab-1", "bot")); err != nil {
 		t.Fatal(err)
 	}
 

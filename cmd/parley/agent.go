@@ -44,8 +44,8 @@ import (
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [--use | --project | --session [--session-id <id>]]
-       parley agent attach [<agent>] [--as <profile>] [--caps read,write,own] [--use | --project | --session [--session-id <id>]]
+const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [--project | --session [<id>] | --default]
+       parley agent attach [<agent>] [--as <profile>] [--caps read,write,own] [--project | --session [<id>] | --default]
        parley agent list [--all]
        parley agent remove <agent> [--yes]`
 
@@ -154,11 +154,11 @@ func personProfile(env plugin.Env, what string) error {
 }
 
 // personProfiles are the profiles on this machine that sign a person in at
-// the directory.
+// the directory; at any, for "".
 func personProfiles(directory string) []string {
 	var out []string
 	for _, name := range profile.List() {
-		if f, _, err := profile.Load(name); err == nil && f.UsesOIDC() && plugin.SameDirectory(f.Directory, directory) {
+		if f, _, err := profile.Load(name); err == nil && f.UsesOIDC() && (directory == "" || plugin.SameDirectory(f.Directory, directory)) {
 			out = append(out, name)
 		}
 	}
@@ -247,7 +247,7 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	capsFlag := fs.String("caps", strings.Join(agentCaps, ","), "what the agent may do: some of read,write,own (own: make channels)")
 	var place agentPlace
 	place.flags(fs)
-	if err := fs.Parse(rest); err != nil {
+	if err := fs.Parse(joinSession(rest)); err != nil {
 		return err
 	}
 
@@ -291,7 +291,7 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return fmt.Errorf("agent create: %w", err)
 	}
 
-	fmt.Fprintf(out, "the agent %s is ready. Its key is in the profile %s\n", agent, name)
+	fmt.Fprintf(out, "the agent %s is ready. Its key is in the profile %s\n", plainText(agent), name)
 	place.say(name, out)
 	if place.session {
 		fmt.Fprintf(out, "the seat ends when the session does not use it for %d days\n", int(sessionSeatIdle.Hours())/24)
@@ -308,8 +308,12 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 // that it made stays, or the error names what does.
 func makeAgent(ctx context.Context, env plugin.Env, name string, caps []string, place agentPlace) (string, error) {
 	inv, err := plugin.InviteAgent(ctx, env, name, caps, madeWhere(), place.idle())
+	if de := (*plugin.DirectoryError)(nil); err != nil && !errors.As(err, &de) && !errors.Is(err, plugin.ErrNoAccounts) {
+		return "", fmt.Errorf("%w\nNo agent was made. If the directory made an invitation, it ends by itself in some minutes", err) // its answer did not arrive
+	}
+
 	if err != nil {
-		return "", agentRefusal(err)
+		return "", agentRefusal(env, err)
 	}
 
 	if err := agentProfile(env, name); err != nil {
@@ -413,6 +417,7 @@ func checkCaps(what, capsFlag string) ([]string, error) {
 type refusedError struct {
 	reason string // the directory's own words
 	advice string
+	full   bool // the person has as many agents as the organization permits
 }
 
 func (e *refusedError) Error() string {
@@ -420,12 +425,19 @@ func (e *refusedError) Error() string {
 }
 
 // agentRefusal is the directory's no, and what to do about it.
-func agentRefusal(err error) error {
+func agentRefusal(env plugin.Env, err error) error {
 	var de *plugin.DirectoryError
 	switch {
 	case errors.Is(err, plugin.ErrNoAccounts):
 		return &refusedError{reason: "it makes no agents from a person's sign-in", advice: askForURL}
-	case errors.As(err, &de) && (de.Code == "identity_provider_session" || de.Status == 403):
+	case errors.As(err, &de) && de.Code == "sponsor_seat_limit" && (de.Limit == nil || *de.Limit > 0):
+		reason := de.Message
+		if de.Limit != nil {
+			reason = fmt.Sprintf("the limit in %s is %d agents for each member, and you have reached it", env.Tenant, *de.Limit)
+		}
+
+		return &refusedError{full: true, reason: reason, advice: fmt.Sprintf("See your agents, and end one that you do not need: %s agent list. Or ask an administrator for a higher limit", parleyCmd(env))}
+	case errors.As(err, &de) && (de.Code == "sponsor_seat_limit" || de.Code == "identity_provider_session" || de.Status == 403):
 		return &refusedError{reason: de.Message, advice: "This organization may not let its members make agents yet. " + askForURL}
 	}
 
@@ -627,7 +639,7 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 			return errors.New("agent remove asks first, so it needs a terminal. To go ahead without the question, add --yes")
 		}
 
-		if _, err := p.ask("Agent "+agent+", "+whose+".\nType its name to end it: ", func(s string) error {
+		if _, err := p.ask("Agent "+plainText(agent)+", "+plainText(whose)+".\nType its name to end it: ", func(s string) error {
 			if s != agent {
 				return errors.New("that is not the name")
 			}

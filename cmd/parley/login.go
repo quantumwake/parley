@@ -74,20 +74,23 @@ func cmdLogin(ctx context.Context, args []string) error {
 		opts = append(opts, oidcauth.WithOpener(func(string) error { return errors.New("--no-browser") }))
 	}
 
-	env, p, person := plugin.EnvFromProcess(), promptFromTerminal(), atTerminal("a choice of who acts in the agent sessions")
-	if person != nil && given.any() {
-		return person // before the sign-in: the answers cannot be used
+	env, p := plugin.EnvFromProcess(), promptFromTerminal()
+	guide, err := guides(p, *noGuide, given)
+	if err != nil {
+		return err // before the sign-in: the answers cannot be used
 	}
 
-	guide := !*noGuide && person == nil && (p != nil || given.any())
 	if guide {
-		var err error
 		if env, err = personHere(ctx, env, p); err != nil {
 			return err
 		}
 	}
 
 	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
+		if guide {
+			return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
+		}
+
 		return err
 	}
 
@@ -117,12 +120,13 @@ func personHere(ctx context.Context, env plugin.Env, p *prompt) (plugin.Env, err
 		return env, nil
 	}
 
-	directory := env.Directory
+	// With no directory chosen, any profile of a person counts: a parley setup
+	// that was stopped leaves one. Only a machine with none gets statefs.io.
+	directory, names := env.Directory, personProfiles(env.Directory)
 	if directory == "" {
 		directory = defaultDirectory
 	}
 
-	names := personProfiles(directory)
 	if len(names) > 1 {
 		if same := inOrg(names, env.Tenant); len(same) > 0 {
 			names = same
@@ -158,6 +162,20 @@ func personHere(ctx context.Context, env plugin.Env, p *prompt) (plugin.Env, err
 
 	plugin.SetProfileFlag(name)
 	return reread(env), nil
+}
+
+// guides says whether a sign-in goes on with the questions: only where a person
+// can answer them. An agent session, and a script, only sign in.
+func guides(p *prompt, noGuide bool, given seatAnswers) (bool, error) {
+	person := atTerminal("a choice of who acts in the agent sessions")
+	switch {
+	case person != nil && given.any():
+		return false, person
+	case p == nil && given.any():
+		return false, errNobodyToAsk
+	}
+
+	return !noGuide && person == nil && p != nil, nil
 }
 
 // makePerson makes a person's profile. Tests replace it.
