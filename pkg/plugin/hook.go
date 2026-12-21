@@ -133,6 +133,18 @@ func HostSessionFromEnv() string {
 	return id
 }
 
+// AgentSessionFromEnv is the session that the agent host itself names, and
+// never PARLEY_SESSION. "" when no host names one.
+func AgentSessionFromEnv() string {
+	for _, k := range sessionVars {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" && k != "PARLEY_SESSION" {
+			return v
+		}
+	}
+
+	return antigravityConversationID(os.Getenv("ANTIGRAVITY_SOURCE_METADATA"))
+}
+
 // hostSession is HostSessionFromEnv and the variable it came from.
 func hostSession() (string, string) {
 	for _, k := range sessionVars {

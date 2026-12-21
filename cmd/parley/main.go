@@ -232,7 +232,7 @@ func main() {
 	}
 
 	if err != nil {
-		termui.Error(os.Stderr, err)
+		termui.Error(os.Stderr, readable(err))
 		if plugin.NoSeat(err) {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
@@ -249,6 +249,9 @@ func main() {
 		os.Exit(4)
 	}
 }
+
+// readable is err for a person: no error shows an enrollment token.
+func readable(err error) error { return errors.New(enroll.Hide(err.Error())) }
 
 // usageText is the whole help text.
 func usageText() string {
@@ -319,9 +322,10 @@ organization, which the profile's tenant remembers)
                                 It signs you in first when that is necessary
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
+                                 with its enrollment link, no sign-in is necessary: attach '<link>'
                                  [--project | --session [ID] | --default]
   parley agent list             your agents, where each was made, and its profile here   [--all]
-  parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
+  parley agent remove <agent>   end an agent: its seat, or its keys when the directory keeps the seat   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs client (refreshing it when
                                 due); never signs in: with no usable sign-in it exits 3

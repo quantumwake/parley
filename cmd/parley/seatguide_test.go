@@ -523,6 +523,10 @@ func TestLoginOnANewMachine(t *testing.T) {
 		return profile.Create(profile.File{Version: profile.Version, Name: args[0], Directory: args[2], Network: profile.Network{Scope: "any"},
 			Auth: profile.Auth{Kind: profile.AuthOIDC, Issuer: "https://id.example.com", ClientID: "parley"}})
 	}
+	if got, _ := personHere(context.Background(), plugin.EnvFromProcess(), nil); signInAt(got) != "You sign in at "+got.Directory+", with the profile "+got.Profile.Name+".\n" || got.Directory == "" {
+		t.Errorf("before the sign-in: %q", signInAt(got))
+	}
+
 	got, err := personHere(context.Background(), plugin.EnvFromProcess(), nil)
 	if err != nil || got.Profile.Name != "statefs-io" {
 		t.Fatalf("%s, %v", got.Profile.Name, err)
@@ -581,7 +585,7 @@ func TestSeatGuideSaysWhatGoesOutOfSight(t *testing.T) {
 		"so has this terminal":      {agentPlace{session: true, terminal: true, sessionID: "tab-1"}, seatAnswers{agent: "bot", place: agentPlace{session: true}}, "This terminal session uses " + old + lost},
 		"so has that session":       {agentPlace{session: true, sessionID: "s-9"}, seatAnswers{agent: "bot", place: agentPlace{session: true, sessionID: "s-9"}}, "That session uses " + old + lost},
 		"the machine":               {agentPlace{project: true}, seatAnswers{agent: "bot", place: agentPlace{use: true}}, "The agents on this machine use your own account" + lost},
-		"an agent that is there":    {agentPlace{}, seatAnswers{agent: "old", place: agentPlace{project: true}}, old + " does not see its channels, except the ones that it has access to already."},
+		"an agent that is there":    {agentPlace{}, seatAnswers{agent: "old", place: agentPlace{project: true}}, "The agent " + old + " does not see its channels, except the ones that it has access to already."},
 		"the same agent again":      {agentPlace{project: true}, seatAnswers{agent: "old", place: agentPlace{project: true}}, ""},
 		"their own account":         {agentPlace{project: true}, seatAnswers{own: true, place: agentPlace{project: true}}, ""},
 	} {
@@ -697,7 +701,7 @@ func TestProfileUseIsForAPerson(t *testing.T) {
 	wide := [][]string{{"c"}, {"c", "--project"}, {"c", "--session", "--session-id", "s-other"}, {"c", "--session", "--project"}}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
 	for _, args := range wide {
-		if err := profileUse(args); !errors.Is(err, plugin.ErrActAsRefused) {
+		if err := profileUse(args); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "PARLEY_PROFILE") {
 			t.Errorf("an agent, %v: %v", args, err)
 		}
 	}
@@ -715,8 +719,38 @@ func TestProfileUseIsForAPerson(t *testing.T) {
 		t.Error("an agent cannot choose for its own session")
 	}
 
+	// PARLEY_SESSION on one command does not make another session its own.
+	t.Setenv("PARLEY_SESSION", "s-other")
+	if err := profileUse([]string{"c", "--session", "--session-id", "s-other"}); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("another session by PARLEY_SESSION: %v", err)
+	}
+
+	said := captureStdout(t, func() {
+		if err := profileUse([]string{"sso", "--session"}); err != nil {
+			t.Error(err)
+		}
+	})
+	if chosenIn(t, "s-other", t.TempDir()) != "sso" || chosenIn(t, "s-own", t.TempDir()) != "sso" || !strings.Contains(said, "note: PARLEY_SESSION is s-other") {
+		t.Errorf("it is not the session of the agent:\n%s", said)
+	}
+
+	if err := profileUse([]string{"c", "--session"}); err != nil || chosenIn(t, "s-other", shop) != "sso" || chosenIn(t, "s-own", shop) != "c" {
+		t.Errorf("%v: the other session uses %s", err, chosenIn(t, "s-other", shop))
+	}
+
+	t.Setenv("PARLEY_SESSION", "")
+
+	// The default of the machine is for a person, or for their script.
+	if err := profileCreate([]string{"d", "--directory", "http://127.0.0.1:1", "--auth", "keypair", "--use"}); !errors.Is(err, plugin.ErrActAsRefused) || profileTaken("d") {
+		t.Errorf("an agent makes the default: %v", err)
+	}
+
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	hasTerminal = func() bool { return false }
+	if err := profileUse([]string{"c"}); err == nil || !strings.Contains(err.Error(), "A script sets PARLEY_PROFILE=c") {
+		t.Errorf("a script: %v", err)
+	}
+
 	for _, args := range append(wide, []string{"c", "--session"}) {
 		if err := profileUse(args); !errors.Is(err, plugin.ErrActAsRefused) {
 			t.Errorf("without a terminal, %v: %v", args, err)
@@ -751,7 +785,7 @@ func TestSeatGuideNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := strings.Join(project.notes(env), ""); !strings.Contains(got, "This is the main checkout. Its worktrees use it too, from their next command.") || strings.Contains(got, "and sessions") {
+	if got := strings.Join(project.notes(env), ""); !strings.Contains(got, " is the main checkout. Its worktrees use it too, from their next command.") || strings.Contains(got, "and sessions") {
 		t.Errorf("worktrees: %s", got)
 	}
 

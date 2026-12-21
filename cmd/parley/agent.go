@@ -650,17 +650,25 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		}
 	}
 
-	stays, err := plugin.EndAgent(ctx, env, agent)
+	ended, err := plugin.EndAgent(ctx, env, agent)
 	if err != nil {
 		return fmt.Errorf("agent remove: %w", err)
 	}
 
-	if stays {
+	if ended.SeatStays {
 		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", agent, whose)
 		fmt.Fprintln(out, "Its seat stays, because it owns channels. What it already holds works for some minutes, and an agent that works against you can use them to add a key to itself and go on.")
 		fmt.Fprintln(out, "Only the end of the seat stops it for sure. For that, an operator of the directory gives its channels another owner; then run this command again.")
 	} else {
 		fmt.Fprintf(out, "agent %s (%s) is removed\n", agent, whose)
+		if n := ended.Namespaces; n > 0 {
+			who := "you"
+			if by := agents[i].Sponsor; by != plugin.MyClaims(ctx, env).Sub {
+				who = plainText(by)
+			}
+
+			fmt.Fprintf(out, "It owned %d of the channels and recordings here. They stay, and %s can still open them.\n", n, who)
+		}
 	}
 
 	if prof := here[agent]; prof != "" {

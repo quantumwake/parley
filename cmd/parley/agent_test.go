@@ -33,6 +33,8 @@ type agentDirectory struct {
 	blind       bool                        // the members cannot be listed
 	owns        bool                        // the seats own channels
 	keep        bool                        // no seat can be removed
+	askedCaps   []string                    // of the last key
+	left        int                         // the namespaces of a seat that is removed
 	seats       []map[string]any
 	minted      []map[string]any
 	bearers     []string
@@ -75,7 +77,7 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": append([]map[string]any{}, d.keys...)})
 	case r.Method == http.MethodDelete:
 		d.ended = append(d.ended, path+strings.TrimSuffix("?"+r.URL.RawQuery, "?"))
-		writeJSONAnswer(w, http.StatusOK, map[string]any{})
+		writeJSONAnswer(w, http.StatusOK, map[string]any{"namespaces": d.left})
 	case r.URL.Path == "/auth/enroll":
 		d.enroll(w, r)
 	case r.URL.Path == "/auth/token":
@@ -142,9 +144,11 @@ func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 	_, _ = buf.ReadFrom(r.Body)
 	r.Body = readCloser{bytes.NewReader(buf.Bytes())}
 	var sent struct {
-		PublicKey string `json:"public_key"`
+		PublicKey string   `json:"public_key"`
+		Caps      []string `json:"caps"`
 	}
 	_ = json.Unmarshal(buf.Bytes(), &sent)
+	d.askedCaps = sent.Caps
 	rec := httptest.NewRecorder()
 	d.enrolls.Server.Config.Handler.ServeHTTP(rec, r)
 	var out struct {
@@ -592,6 +596,16 @@ func TestAgentListAndRemove(t *testing.T) {
 	out, err := remove(answers(mine+"\n"), "bot")
 	if err != nil || !strings.Contains(out, "(made by acct-ana-1)") || !slices.Equal(d.ended, []string{"members/" + mine}) || !strings.Contains(out, "is removed") || !strings.Contains(out, "parley profile remove bot") {
 		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
+	}
+
+	// The channels of an agent that is gone stay with its person.
+	d.ended, d.left = nil, 2
+	if out, err = remove(nil, "bens-bot", "--yes"); err != nil || !slices.Equal(d.ended, []string{"members/bens-bot"}) || !strings.Contains(out, "is removed\nIt owned 2 of the channels and recordings here. They stay, and acct-ben can still open them.") {
+		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
+	}
+
+	if out, err = remove(nil, mine, "--yes"); err != nil || !strings.Contains(out, "They stay, and you can still open them.") {
+		t.Errorf("%v:\n%s", err, out)
 	}
 
 	// A seat that owns channels stays, and cannot sign in again.

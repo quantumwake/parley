@@ -779,7 +779,7 @@ func (plan seatPlan) notes(env plugin.Env) []string {
 	case plan.place.use:
 		out = append(out, "A project or a session with its own choice keeps it.")
 	case plan.place.project && profile.IsMainCheckout(plan.place.dir):
-		out = append(out, "This is the main checkout. Its worktrees use it too, from their next command. Other projects do not change.")
+		out = append(out, plan.place.dir+" is the main checkout. Its worktrees use it too, from their next command. Other projects do not change.")
 	default:
 		out = append(out, "Other projects and sessions do not change.")
 	}
@@ -848,7 +848,7 @@ func (plan seatPlan) leaves(env plugin.Env) string {
 	}
 
 	if plan.who == signInAttach {
-		return where + old + " now. " + plainText(plan.have.agent) + " does not see its channels, except the ones that it has access to already."
+		return where + old + " now. The agent " + plainText(plan.have.agent) + " does not see its channels, except the ones that it has access to already."
 	}
 
 	return where + old + " now. The new agent does not see its channels until you give them."

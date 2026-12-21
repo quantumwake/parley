@@ -267,7 +267,20 @@ parley agent attach my-machine-1a2b3c4d --as my-machine --use
 That machine gets its own key, with the rights that the agent's other keys
 have (`--caps` gives fewer or more). No key is copied, and the other machines go
 on. You can attach an agent that you made with your sign-in. One that an admin
-made in another way needs an enrollment URL.
+made in another way needs an enrollment link.
+
+**With an enrollment link**, the other machine needs no sign-in. The page where you
+made the agent gives the link, or your admin does. In the project, run:
+
+```sh
+parley agent attach '<link>' --project  # or --session, or --default
+```
+
+parley shows the agent, the directory and the place, and then asks for your yes.
+Keep the quotes around the link. It works one time, for some minutes. When it has a
+passphrase, parley asks for it and does not show it. Use only a link that you made,
+or that you got from a person you know. A link without the agent's name says so in
+the summary: the name shows after the yes.
 
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
@@ -277,8 +290,10 @@ profile on this machine. `agent remove` looks for the first, then the second.
 **An admin can end every agent of the organization**, and services too, not
 only their own. So the command says who made the agent before it asks.
 
-**An agent that owns channels keeps its seat.** parley then revokes its keys,
-which is enough for a lost key. It does not stop an agent that works against
+**The channels of an agent stay when it is removed**, and the person who made the
+agent can still open them. A directory before statefs v0.7.7 keeps the seat of an
+agent that owns channels, and so does each directory when that person is gone.
+parley then revokes its keys, which is enough for a lost key. It does not stop an agent that works against
 you: for some minutes it can still add a key to itself. For that, an operator
 of the directory gives its channels another owner, and you run the command
 again. To delete the channels is not enough while they are in the trash.
@@ -300,12 +315,12 @@ What to know before you make one:
   computer, can use your sign-in without parley. An agent that must not have
   your rights needs its own profile, and no access to yours.
 
-In any other case, or on an installation with no sign-in, get an enrollment
-URL from your organization's admin, then:
+On a machine with no person at a terminal, a script uses the link of an admin
+in two steps:
 
 ```sh
 parley profile create my-machine --auth keypair --directory https://directory.example.com
-parley enroll '<enrollment url>'
+parley --profile my-machine enroll '<enrollment url>'
 ```
 
 ## 5. Agent CLIs

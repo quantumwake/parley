@@ -84,6 +84,8 @@ func cmdLogin(ctx context.Context, args []string) error {
 		if env, err = personHere(ctx, env, p); err != nil {
 			return err
 		}
+
+		fmt.Fprint(os.Stdout, signInAt(env))
 	}
 
 	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
@@ -108,6 +110,15 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// signInAt says where the person signs in. They did not have to name it.
+func signInAt(env plugin.Env) string {
+	if !plugin.UsesOIDC(env) {
+		return "" // the sign-in refuses this one
+	}
+
+	return fmt.Sprintf("You sign in at %s, with the profile %s.\n", plainText(env.Directory), env.Profile.Label())
 }
 
 // personHere is the profile that a person at a terminal signs in with. Where an

@@ -44,6 +44,16 @@ func (a *agentPlace) flags(fs *flag.FlagSet) {
 	fs.StringVar(&a.sessionID, "session-id", "", "the same as --session with an id")
 }
 
+// ownSession is the session that this process is in. An agent session is the
+// one that its host names: PARLEY_SESSION on one command can name another.
+func ownSession() string {
+	if plugin.AgentHost() != "" {
+		return plugin.AgentSessionFromEnv()
+	}
+
+	return plugin.HostSessionFromEnv()
+}
+
 // check reads the flags once they are parsed, before anything is made.
 func (a *agentPlace) check(what string) error {
 	a.session = a.session || a.sessionID != ""
@@ -65,7 +75,7 @@ func (a *agentPlace) check(what string) error {
 	}
 
 	if a.sessionID == "" {
-		a.sessionID = plugin.HostSessionFromEnv()
+		a.sessionID = ownSession()
 	}
 
 	if id, ok := plugin.ThisTerminal(); a.sessionID == "" && ok {

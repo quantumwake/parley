@@ -3,6 +3,23 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.2 — one line for the link of an agent
+
+- **`parley agent attach '<link>' --project`** takes the enrollment link of an agent.
+  Before you say yes, it shows the agent's name, the directory and the place. It works
+  on a new machine, and on one where you are signed in: your own sign-in is not used,
+  and it does not change. `--session` and `--default` are the other places, and with
+  none of them parley asks. When a step fails, the new key is ended and the profile is
+  put aside.
+- A link never shows in an error message of parley.
+- `parley agent remove` ends the seat of an agent that owns channels too, when the
+  directory permits it (statefs v0.7.7). The channels stay, and you can still open them.
+  An older directory keeps the seat, and parley revokes its keys, as before.
+- `parley login` says where you sign in, and with which profile, before the sign-in.
+- `parley profile create <name> --use` is for a person or a script. In an agent session,
+  make the profile without `--use`.
+- `parley profile use <name>` in a script says what to do there: set `PARLEY_PROFILE`.
+
 ## 0.9.1 — sign in, and give a project or a session its own agent
 
 - **`parley login` is a guide now.** On a terminal it signs you in, then asks who

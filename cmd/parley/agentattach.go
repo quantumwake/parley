@@ -10,6 +10,8 @@ package main
 // decides who may (statefs cluster/pkg/api/sponsors.go): an agent that is
 // tied to the person, or a seat that has no key yet.
 //
+// With an enrollment link in place of the name, attachlink.go does the work.
+//
 // The guards are those of `agent create`: a person at a terminal, and a
 // token that is never printed.
 
@@ -30,7 +32,7 @@ import (
 	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
-func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) error {
+func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) (err error) {
 	name, rest := leadingArg(args)
 	fs := flag.NewFlagSet("agent attach", flag.ContinueOnError)
 	as := fs.String("as", "", "the name of the profile that holds the key (default: the agent's name)")
@@ -47,7 +49,18 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		return fmt.Errorf("agent attach: unexpected %q", fs.Arg(0))
 	}
 
-	if err := personProfile(env, "agent attach"); err != nil {
+	link := linkAttach{env: env, as: *as, p: p, out: out}
+	if isLink(name) {
+		if link.req, err = attachTarget(name); err != nil {
+			return err
+		}
+
+		if *capsFlag != "" {
+			if link.caps, err = checkCaps("agent attach", *capsFlag); err != nil {
+				return err
+			}
+		}
+	} else if err := personProfile(env, "agent attach"); err != nil {
 		return err
 	}
 
@@ -56,10 +69,18 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	if err := atTerminal("a new key for an agent"); err != nil {
-		return place.forPerson(err, env, "agent attach", args)
+		if isLink(name) {
+			env = plugin.Env{} // no profile of this machine has a part in it
+		}
+
+		return place.forPerson(err, env, "agent attach", withoutLink(args))
 	}
 
-	env, err := signedIn(ctx, env, p, out)
+	if isLink(name) {
+		return link.run(ctx, place)
+	}
+
+	env, err = signedIn(ctx, env, p, out)
 	if err != nil {
 		return fmt.Errorf("agent attach: %w", err)
 	}
@@ -267,18 +288,25 @@ func undoAttach(ctx context.Context, env plugin.Env, agent, prof, token string, 
 // endNewKey revokes the key that the profile holds: the one with its
 // fingerprint, so never a key of another machine. It answers what is left.
 func endNewKey(ctx context.Context, env plugin.Env, agent, prof string) string {
+	return endKeyAt(ctx, env, agent, profile.PathsFor(prof).IdentityPath(profile.File{}))
+}
+
+// endKeyAt is endNewKey for the key in a file. env is who ends it: the person,
+// or the key itself.
+func endKeyAt(ctx context.Context, env plugin.Env, agent, path string) string {
+	agent = plainText(agent)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
 	defer cancel()
-	id, err := identityfile.Read(profile.PathsFor(prof).IdentityPath(profile.File{}))
+	id, err := identityfile.Read(path)
 	if err != nil {
 		return " " + agent + " has one more key at the directory now. An admin can end it in the console."
 	}
 
 	print := plugin.KeyFingerprint(id.PublicKey)
-	keys, err := plugin.AgentKeys(ctx, env, agent)
+	keys, err := plugin.AgentKeys(ctx, env, id.Username)
 	i := slices.IndexFunc(keys, func(k plugin.AgentKey) bool { return print != "" && k.Fingerprint == print })
 	if err == nil && i >= 0 {
-		err = plugin.EndAgentKey(ctx, env, agent, keys[i].ID)
+		err = plugin.EndAgentKey(ctx, env, id.Username, keys[i].ID)
 	}
 
 	if err != nil || i < 0 {

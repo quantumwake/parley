@@ -21,6 +21,7 @@ import (
 
 	"github.com/quantumwake/parley/internal/catalog"
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
@@ -207,6 +208,7 @@ func styleHelp(p *termui.Printer, text string) string {
 
 // unknownCommand says which command was not found, and the nearest ones.
 func unknownCommand(w io.Writer, name string) {
+	name = enroll.Hide(name) // a link that was pasted without its command
 	fmt.Fprintf(w, "parley: there is no command %q%s\n", name, didYouMean(name))
 }
 

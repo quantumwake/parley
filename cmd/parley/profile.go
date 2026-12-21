@@ -321,6 +321,12 @@ func newProfile(args []string) (f profile.File, use bool, err error) {
 		return f, false, fmt.Errorf("profile create: unexpected %q", fs.Arg(0))
 	}
 
+	if *useIt && plugin.AgentHost() != "" {
+		if err := atTerminal("the default profile of this machine"); err != nil {
+			return f, false, fmt.Errorf("%w. Without --use, you can make the profile here", err)
+		}
+	}
+
 	given := map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
 	// Fall back to keypair only when the person chose nothing about the
@@ -545,9 +551,13 @@ func profileUse(args []string) error {
 	}
 
 	// An agent chooses for its own session only. The rest is for a person.
-	host := plugin.HostSessionFromEnv()
+	host := ownSession()
 	if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
 		if err := atTerminal("the profile of a project, a terminal or this machine"); err != nil {
+			if plugin.AgentHost() == "" { // a script, not an agent
+				return fmt.Errorf("%w. A script sets PARLEY_PROFILE=%s for its own commands", err, plugin.ShellQuote(name))
+			}
+
 			return err
 		}
 	}
@@ -556,6 +566,10 @@ func profileUse(args []string) error {
 		here := agentPlace{session: true, sessionID: *sessionID}
 		if id, ok := plugin.ThisTerminal(); here.sessionID == "" && ok && host == "" {
 			here.sessionID, here.terminal = id, true
+		}
+
+		if here.sessionID == "" {
+			here.sessionID = host
 		}
 
 		if here.sessionID == "" {
@@ -569,6 +583,9 @@ func profileUse(args []string) error {
 			return err
 		}
 		fmt.Printf("this session uses profile %s\n", name)
+		if by := strings.TrimSpace(os.Getenv("PARLEY_SESSION")); by != "" && by != here.sessionID && !here.terminal {
+			fmt.Printf("note: PARLEY_SESSION is %s in this shell, so commands here act for that session and not for %s\n", by, here.sessionID)
+		}
 	}
 
 	if *project {
