@@ -36,6 +36,8 @@
 //   - gate.go: Check, the use case. It reads approvals through the
 //     Approvals port, marks them used on this machine through the Marker
 //     port, and records the use in the channel through the Recorder port.
+//   - ask.go: the question to the person at the terminal, for an agent CLI
+//     that can ask; github.go: the adapter of GitHub, which gives its facts.
 //   - marker.go: the file adapter of Marker, and the fakes of Marker,
 //     Approvals, Recorder and Repos; gitrepo.go: the file adapter of Repos.
 //   - pkg/plugin/gateevidence.go: the adapter of Approvals and Recorder on
@@ -48,6 +50,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -110,19 +113,25 @@ type Deps struct {
 	Marker    Marker
 	Recorder  Recorder
 	Repos     Repos
+	GitHub    GitHub // the facts of a question to the person at the terminal; nil when nothing asks
 }
 
 // Request is one command to check.
 type Request struct {
 	Line    string    // the shell command line
 	Dir     string    // where it runs; "" when not known
+	InDir   bool      // the shell is known to be in Dir now, also after a cd in an earlier command
 	Session string    // the session that runs it
 	Now     time.Time // the time of the check
+	// CanAsk says that the agent CLI shows a question to the person at the
+	// terminal, and runs nothing when no person answers.
+	CanAsk bool
 }
 
 // Result is the gate's answer. It prints as one line of JSON.
 type Result struct {
 	Allow  bool   `json:"allow"`
+	Ask    bool   `json:"ask,omitempty"` // the person at the terminal decides; Reason is the question
 	Reason string `json:"reason"`
 	Exit   int    `json:"-"`
 }
@@ -145,13 +154,27 @@ func Check(ctx context.Context, req Request, d Deps) Result {
 		return refuse(fmt.Sprintf("the command is longer than %d KB. Put the text in a file first", maxLine/1024))
 	}
 
-	found, why := gatedIn(ctx, req, d)
+	found, others, why := gatedIn(ctx, req, d)
 	if why != "" {
 		return refuse(why)
 	}
 
 	if len(found) == 0 {
 		return allow("not a gated command")
+	}
+
+	if req.CanAsk && !namesApproval(found) {
+		return askPerson(ctx, req, d, found, others)
+	}
+
+	for _, g := range found {
+		if g.op.Kind == Force || g.op.Kind == Rerun {
+			return refuse(g.op.What + " needs the yes of your user at the terminal, and this CLI does not ask, or the command names an approval of Slack. Ask your user to run it")
+		}
+
+		if why := isTag(ctx, g.op, d.GitHub); why != "" {
+			return refuse(g.op.What + ": " + why)
+		}
 	}
 
 	kind, qid, channel, why := oneApproval(found)
@@ -168,44 +191,140 @@ const maxLine = 256 * 1024
 
 // gatedIn finds the gated commands of the line, or why it is refused. It ends
 // with ctx: a hook that takes too long lets the command run.
-func gatedIn(ctx context.Context, req Request, d Deps) ([]gated, string) {
+// others are the programs of the line that are not gated. A cd is none of them:
+// the reader follows it.
+func gatedIn(ctx context.Context, req Request, d Deps) (found []gated, others []string, why string) {
 	type answer struct {
-		found []gated
-		why   string
+		found  []gated
+		others []string
+		why    string
 	}
 	done := make(chan answer, 1)
 	go func() {
-		found, why := readGated(req, d)
-		done <- answer{found, why}
+		found, others, why := readGated(req, d)
+		done <- answer{found, others, why}
 	}()
 
 	select {
 	case a := <-done:
-		return a.found, a.why
+		return a.found, a.others, a.why
 	case <-ctx.Done():
-		return nil, "the gate did not finish in time. Write the command more simply"
+		return nil, nil, "the gate did not finish in time. Write the command more simply"
 	}
 }
 
-func readGated(req Request, d Deps) ([]gated, string) {
+func readGated(req Request, d Deps) (found []gated, others []string, why string) {
 	cmds, err := Parse(req.Line, req.Dir)
 	if err != nil {
-		return nil, err.Error() + "; write it plainly"
+		return nil, nil, err.Error() + "; write it plainly"
 	}
 
-	var found []gated
+	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
 		op := Classify(c, d.Repos)
-		if op.Deny != "" {
-			return nil, op.What + ": " + op.Deny
+		if op.pushesHead {
+			op.Deny = headWhy(op.dir, moved, d.Repos)
 		}
 
-		if op.Kind != "" {
+		moved = moved || movesHead(c)
+		switch {
+		case op.Deny != "":
+			return nil, nil, op.What + ": " + op.Deny
+		case op.Kind != "" && c.Repeats:
+			return nil, nil, op.What + ": watch runs the step again and again; run it alone"
+		case op.Kind != "":
 			found = append(found, gated{op: op, approval: c.Env[EnvApproval], channel: c.Env[EnvChannel]})
+		case len(found) > 0 && onlyShows(c):
+		default:
+			others = append(others, c.Program())
 		}
 	}
 
-	return found, ""
+	return found, others, ""
+}
+
+// onlyShows says whether a command behind a step can only show its result:
+// | tail -5, && echo done, || true.
+func onlyShows(c Simple) bool {
+	if c.Writes || c.Args[0].Dynamic || c.Args[0].Text != c.Program() {
+		return false
+	}
+
+	args := c.Args[1:]
+	for _, a := range args {
+		if a.Dynamic {
+			return false
+		}
+	}
+
+	switch c.Program() {
+	case "true", "cat":
+		return len(args) == 0
+	case "echo":
+		return true
+	case "head", "tail":
+		for _, a := range args {
+			if !showCount.MatchString(a.Text) {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return false
+}
+
+// showCount is a word of head or tail that names no file.
+var showCount = regexp.MustCompile(`^(-[nc]?[+-]?[0-9]*|[+-]?[0-9]+)$`)
+
+// staysOnBranch are the git commands that never change the branch that is
+// checked out.
+var staysOnBranch = words("add commit status diff log show fetch pull merge reset restore rev-parse push remote ls-files config")
+
+// changesDir finds a change of the directory anywhere in a line. The gate follows
+// a cd, but it does not know if the cd worked, or if it ran in a subshell. That is
+// good enough to name a repo, and not to say which branch HEAD is.
+var changesDir = regexp.MustCompile(`\b(cd|chdir|pushd|popd)\b`)
+
+// movesHead says whether a command can change the branch that is checked out.
+func movesHead(c Simple) bool {
+	prog, args := c.Program(), c.Args[1:]
+	if prog == "gh" {
+		return len(args) > 1 && args[0].Text == "pr" && args[1].Text == "checkout"
+	}
+
+	for prog == "git" && len(args) > 0 && strings.HasPrefix(args[0].Text, "-") {
+		if (args[0].Text == "-C" || args[0].Text == "-c") && len(args) > 1 {
+			args = args[1:]
+		}
+
+		args = args[1:]
+	}
+
+	return prog == "git" && len(args) > 0 && !staysOnBranch[args[0].Text]
+}
+
+// headWhy says why HEAD may not be pushed from dir; "" when it may. moved says
+// that the line can change the branch or the directory before the push.
+func headWhy(dir string, moved bool, repos Repos) string {
+	branch := repos.Branch(dir)
+	if moved || branch == "" {
+		return "the gate cannot tell which branch HEAD is at that time. Write it out: git push -u <remote> HEAD:refs/heads/<branch>"
+	}
+
+	return plainBranch(branch)
+}
+
+// namesApproval says whether a command of the line names an approval of Slack.
+func namesApproval(found []gated) bool {
+	for _, g := range found {
+		if g.approval != (Word{}) || g.channel != (Word{}) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // oneApproval is the one approval that every gated command of a line names.

@@ -246,7 +246,7 @@ func TestCheckMatchesEachKind(t *testing.T) {
 		{"an approval with no repo", Action{Kind: Delete, Target: "v1.2.3"}, prefix + "gh release delete v1.2.3 -R acme/app -y", "does not name the repo acme/app"},
 		{"an API path outside a repo", delNoRepo, prefix + "gh api -X DELETE orgs/acme/hooks/1", "not on the gate's safe list"},
 		{"a delete the gate cannot place", Action{Kind: Delete, Target: "x", Repo: "acme/app"}, prefix + "git push other --delete x", "the gate cannot tell which repo the remote is"},
-		{"gh repo delete", delRepo, prefix + "gh repo delete acme/app --yes", ""},
+		{"gh repo delete", delRepo, prefix + "gh repo delete acme/app --yes", "an agent never deletes a repo"},
 	} {
 		d, _, _ := deps(approved(c.a, time.Minute))
 		r := run(c.line, d)

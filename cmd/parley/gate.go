@@ -34,6 +34,7 @@ func realGateDeps(session string) gate.Deps {
 		Marker:    lazyMarker{},
 		Recorder:  lazyApprovals{session: session},
 		Repos:     gate.GitFiles{},
+		GitHub:    gate.GHProgram{},
 	}
 }
 

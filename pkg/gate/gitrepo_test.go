@@ -40,6 +40,15 @@ func TestGitFilesReadsACheckout(t *testing.T) {
 	_ = os.MkdirAll(sub, 0o700)
 
 	g := GitFiles{}
+	if b := g.Branch(sub); b != "feature/x" {
+		t.Errorf("branch %q", b)
+	}
+
+	write(t, filepath.Join(root, ".git", "HEAD"), "154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0\n")
+	if a, b := g.Branch(sub), g.Branch("/"); a != "" || b != "" {
+		t.Errorf("no branch is checked out: %q %q", a, b)
+	}
+
 	for _, c := range []struct{ remote, want string }{
 		{"", "acme/app"}, {"origin", "acme/app"}, {"up", "acme/up"},
 		{"https://github.com/o/n.git", "o/n"}, {"ssh://git@github.com:22/o/n.git", "o/n"}, {"git@example.test:o/n", "o/n"},
@@ -153,6 +162,16 @@ func TestExplicitPushIgnoresConfiguredPushRefspecs(t *testing.T) {
 		t.Fatal("the explicit push did not land on feature")
 	}
 
+	// HEAD alone goes to the branch of the same name, whatever the settings say.
+	run(work, "config", "push.default", "upstream")
+	run(work, "config", "branch.feature.merge", "refs/heads/main")
+	run(work, "commit", "-q", "--allow-empty", "-m", "second")
+	run(work, "push", "-q", "-u", "origin", "HEAD")
+	if main, feature := run(remote, "rev-parse", "refs/heads/main"), run(remote, "rev-parse", "refs/heads/feature"); main != base || feature != run(work, "rev-parse", "HEAD") {
+		t.Fatalf("the push of HEAD: main %s, want %s; feature %s", main, base, feature)
+	}
+
+	run(work, "commit", "-q", "--allow-empty", "-m", "third")
 	// The control: the short form follows the config, and the gate denies it.
 	if op := opOf(t, "git push origin feature", testRepos); op.Deny == "" {
 		t.Fatal("the short form is allowed")

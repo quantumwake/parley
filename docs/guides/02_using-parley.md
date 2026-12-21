@@ -390,7 +390,15 @@ delete, ask me first."
 
 ### Ask for an approval, and check the answer
 
-An agent must ask a person before a merge, a release or a delete. It asks
+An agent must ask a person before a merge, a release or a delete.
+
+**At the terminal, in Claude Code and Grok,** the agent runs the exact command,
+and the CLI asks you, for example: *parley gate asks you: Merge PR 42 of
+acme/app into main, at commit 154bec2…?* Yes runs that command one time. No
+stops it. When you skip permissions in Claude Code, and in the other CLIs, there
+is no question, and the way is Slack.
+
+**In Slack,** for example when you are away, the agent asks
 in a channel that a Slack gateway links to Slack. A person answers with a
 button. parley then checks the answer, so that no agent needs its own script.
 
@@ -449,13 +457,15 @@ as the command names it:
 | Command | `target` |
 |---|---|
 | `git push origin --delete <branch>` or `git push origin :<branch>` | the branch name, without `refs/heads/` |
+| `gh pr close <n> -R owner/name` | `PR <n>` |
+| `gh issue close <n> -R owner/name` | `issue <n>` |
 | `gh release delete <tag> -R owner/name` | the tag |
-| `gh repo delete owner/name` | `owner/name` |
 | `gh api -X DELETE repos/...` | the API path from `repos/`, with no leading `/` |
 
 The target is a name, not an object: one approval for the tag `v1.2.3`
-passes each delete of that name in the repo, `gh release delete` (also with
-`--cleanup-tag`) and `git push origin --delete v1.2.3` or `:v1.2.3`. A
+passes only `gh release delete v1.2.3` in that repo. Some deletes are refused
+also with an approval: a repo, its main branch, a tag, and the protection of a
+branch. A
 delete outside GitHub, for example of a statefs namespace, is not a gated
 command. Ask first, and act only when `parley approve check` says
 `approved: `.
@@ -466,7 +476,7 @@ workflow name and `--ref` are not part of the approval.
 
 **The approval gate.** In Claude Code, Codex, Cursor and Grok, parley checks
 each shell command before it runs (`parley gate check`). A merge, a release
-or a delete runs only with `PARLEY_APPROVAL=<question id>
+or a delete runs after your yes at the terminal, or with `PARLEY_APPROVAL=<question id>
 PARLEY_CHANNEL=<channel>` in front, and only when the approval is for that
 repo, PR, commit, tag or target, from this session, not used before, and
 new: 1 hour for a merge, 15 minutes for a release or a delete. The gate

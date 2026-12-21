@@ -111,6 +111,22 @@ func (GitFiles) RemoteRepo(dir, remote string) (string, bool) {
 	return "", false
 }
 
+// Branch is the branch that is checked out in dir; "" when there is none.
+func (GitFiles) Branch(dir string) string {
+	gitDir, _, ok := gitDirs(dir)
+	if !ok {
+		return ""
+	}
+
+	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	branch, found := strings.CutPrefix(strings.TrimSpace(string(b)), "ref: refs/heads/")
+	if err != nil || !found {
+		return ""
+	}
+
+	return branch
+}
+
 func repoOfURL(url string) (string, bool) {
 	m := remoteURLRe.FindStringSubmatch(url)
 	if m == nil || !repoRe.MatchString(m[1]) {

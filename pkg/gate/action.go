@@ -23,6 +23,11 @@ const (
 	Merge   Kind = "merge"
 	Release Kind = "release"
 	Delete  Kind = "delete"
+	// Force is a force push, and Rerun starts a run of a workflow again. Only
+	// the person at the terminal can say yes to them: Slack has no question of
+	// these kinds.
+	Force Kind = "force"
+	Rerun Kind = "rerun"
 )
 
 // Action is content.action of a question.

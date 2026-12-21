@@ -3,6 +3,26 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.0 — the approval gate asks you at the terminal
+
+- **The approval gate asks you at the terminal.** In Claude Code and Grok, an
+  agent that wants to merge, release or delete runs the exact command, and you
+  answer yes or no in the CLI. The question names the repo, the PR or tag, and
+  the commit, which the gate checks on GitHub first. Slack stays the way when you
+  are away, and for Codex and Cursor.
+- An agent never deletes a repo, its main branch, a tag, or the protection of a
+  branch, also with an approval.
+- Closing a PR or an issue, starting a run again, and a force push to a branch that
+  is not the main one ask you too. A force push must name the old and the new
+  commit.
+- The gate stops less normal work. These run with no question: `git push -u origin HEAD`
+  in Claude Code, `gh pr view "$N" -R "$R"`, `gh run watch` of a variable, `gh search`,
+  `gh api user`, `gh pr ready`, `gh pr review --comment`, `git ls-remote`,
+  `git fetch origin pull/31/head:pr31`, `GIT_EDITOR=true git rebase --continue`,
+  `curl "$BASE_URL/health"`, `"$HOME/bin/tool"`, and pushes to a branch such as
+  `vendor-update`.
+- The gate reads more of a command line.
+
 ## 0.8.1 — kubectl and helm on a local kind cluster
 
 - `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
