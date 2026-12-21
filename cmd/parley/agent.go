@@ -6,7 +6,7 @@ package main
 //
 // Problem: an agent either acted with the person's whole account, or needed
 // an enrollment URL that an admin made in the console. For a person who is
-// the admin of their own organization that is a detour through a web page.
+// a person who may make agents that is a detour through a web page.
 //
 // Decision: use the door the directory has for this (statefs RFC-0031,
 // cluster/pkg/api/sponsors.go). The person's sign-in mints one invitation
