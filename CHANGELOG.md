@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## 0.8.1 — kubectl and helm on a local kind cluster
+## Unreleased
 
 - **The approval gate asks you at the terminal.** In Claude Code and Grok, an
   agent that wants to merge, release or delete runs the exact command, and you
@@ -16,6 +16,8 @@ its GitHub release.
   of a variable, `git ls-remote`, `git archive`, `git push -q`, and `curl` with a
   variable in the path.
 - The gate reads more of a command line.
+
+## 0.8.1 — kubectl and helm on a local kind cluster
 
 - `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
   kind cluster, and on no other. An agent can use it: the approval gate still
