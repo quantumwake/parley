@@ -92,12 +92,7 @@ func main() {
 			out = os.Stdout
 		}
 
-		if err := cmdHelp(asked, out); err != nil {
-			termui.Error(os.Stderr, readable(err))
-			os.Exit(2)
-		}
-
-		os.Exit(0)
+		os.Exit(runHelp(asked, out, os.Stderr))
 	}
 
 	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
@@ -250,6 +245,16 @@ func main() {
 
 		os.Exit(4)
 	}
+}
+
+// runHelp is help that was asked for, and its exit code. An error says no link.
+func runHelp(asked []string, out, errs io.Writer) int {
+	if err := cmdHelp(asked, out); err != nil {
+		termui.Error(errs, errors.New(withoutLinks(err.Error(), asked)))
+		return 2
+	}
+
+	return 0
 }
 
 // readable is err for a person: no error shows an enrollment token, or a link
@@ -879,15 +884,29 @@ func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault 
 		out = identityfile.DefaultPath()
 	}
 
-	// The first enrollment also says the directory of a profile with none.
-	isDefault := makeDefault || out == plugin.DefaultIdentityPath(env) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
 	err := notForAgent("the identity that this machine acts as")
-	if err == nil || !isDefault {
+	if err == nil {
 		return nil
 	}
 
+	// An agent writes only a new key, and only into the profile it acts in.
+	if !plugin.InIdentityFolder(env, out) {
+		return notForAgent("a key outside the keys of profile " + env.Profile.Label())
+	}
+
+	if _, serr := os.Stat(out); serr == nil {
+		return notForAgent("a key that is there already (" + out + ")")
+	}
+
+	// The first enrollment also says the directory of a profile with none.
+	isDefault := makeDefault || out == plugin.DefaultIdentityPath(env) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
+	if !isDefault {
+		return nil
+	}
+
+	// The first key of a profile that nothing uses yet.
 	named := env.Profile.Named() && (env.Profile.Source == profile.SourceFlag || env.Profile.Source == profile.SourceEnv)
-	if _, serr := os.Stat(env.IdentityPath); named && os.IsNotExist(serr) {
+	if _, serr := os.Stat(env.IdentityPath); named && os.IsNotExist(serr) && agentProfileUsers(env) == "" {
 		return nil
 	}
 

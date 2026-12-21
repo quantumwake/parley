@@ -30,6 +30,9 @@ import (
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
+// createProfile is profile.Create. Tests replace it.
+var createProfile = profile.Create
+
 // askPassphrase asks for the second secret of a protected link, and askSecret
 // for the link. Neither shows on the terminal. Tests replace them.
 var (
@@ -360,10 +363,12 @@ func (l linkAttach) keep(prof, from, to string) (made bool, err error) {
 		return false, fmt.Errorf("another command made the profile %s in the meantime", prof)
 	}
 
-	if err := profile.Create(profile.File{
+	if err := createProfile(profile.File{
 		Version: profile.Version, Name: prof, Directory: l.req.Directory, Tenant: l.req.Tenant,
 		Network: profile.Network{Scope: l.scope}, Auth: profile.Auth{Kind: profile.AuthKeypair},
-	}); err != nil {
+	}); errors.Is(err, profile.ErrExists) {
+		return false, fmt.Errorf("another command made the profile %s in the meantime", prof)
+	} else if err != nil {
 		_ = os.Remove(root) // only when it is empty
 		return false, err
 	}

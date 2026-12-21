@@ -53,10 +53,13 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	// A link in the environment is not in the list of processes.
+	fromEnv := false
 	if given := os.Getenv(enrollURLEnv); name == "" && given != "" {
-		name, *askLink = given, true
+		name, *askLink, fromEnv = given, true, true
 	} else if *askLink && name != "" && !isLink(name) {
 		return errors.New("agent attach: give the name of an agent or --link, not both")
+	} else if given != "" && !isLink(name) {
+		fmt.Fprintf(out, "note: %s is set, and it is not used: this command names the agent %s. For the link: parley agent attach --link\n", enrollURLEnv, plainText(name))
 	}
 
 	link := linkAttach{env: env, as: *as, p: p, out: out}
@@ -85,7 +88,12 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 			env = plugin.Env{} // no profile of this machine has a part in it
 		}
 
-		return place.forPerson(err, env, "agent attach", withoutLink(args))
+		shown := withoutLink(args)
+		if fromEnv && !slices.Contains(shown, "--link") {
+			shown = append(shown, "--link") // the person's terminal has no such variable
+		}
+
+		return place.forPerson(err, env, "agent attach", shown)
 	}
 
 	if *askLink && name == "" {

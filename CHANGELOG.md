@@ -27,10 +27,19 @@ its GitHub release.
   `parley profile create <name> --use`, and for `parley config` with `--directory` or
   `--statefs-ai`. An agent session is refused, and shows the user what to run. It can
   still read these settings.
-- The same rule holds for the delivery gates (`parley config --gate`, `--no-gates`), for
-  `parley identity remove` of a key that the profile, the project or another session
-  uses, and for the organization of a profile: `parley org use`, `org create`,
-  `org join` and `login --org`.
+- The same rule holds for the delivery gates (`parley config --gate`, `--no-gates`,
+  `--gate-timeout-ms`), for `parley identity remove` of a key that the profile, the
+  project or another session uses, and for the organization of a profile: `parley org
+  use`, `org create`, `org join` and `login --org`.
+- In an agent session, `parley enroll` writes only a new key, and only into the profile
+  that the command acts in. It makes the first key of a profile only when no machine
+  default, project or other session uses that profile.
+- In an agent session, `parley profile remove` and `parley logout` refuse a profile
+  that the machine, a project or another session uses. `parley profile create` refuses
+  `--allow-env-override`. `parley enable` and `parley disable` change a feature for
+  the project only (`--project`).
+- When two commands make one profile at the same instant, one of them makes it, and the
+  other says so.
 - **`parley org use <slug> --session`** makes one session act in another organization.
   The profile and the other sessions keep theirs. This is the way for an agent session
   that works in more than one organization. `parley whoami` and `parley status` say

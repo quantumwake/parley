@@ -544,3 +544,70 @@ func TestReadableHidesAToken(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A profile that cannot be made leaves no empty folder, and the key ends.
+func TestAttachByLinkLeavesNoFolder(t *testing.T) {
+	d, shop, link := linkWorld(t)
+	old := createProfile
+	t.Cleanup(func() { createProfile = old })
+	createProfile = func(profile.File) error { return errors.New("the disk is full") }
+	if _, err := byLink(t, "1\n", link, "--project"); err == nil || len(d.ended) != 1 {
+		t.Errorf("%v; ended %v", err, d.ended)
+	}
+
+	if _, err := os.Stat(profile.PathsFor(helper).Root); !os.IsNotExist(err) {
+		t.Errorf("the folder: %v", err)
+	}
+
+	untouched(t, shop)
+}
+
+// parley help with a link says no link.
+func TestHelpOfALinkShowsNoLink(t *testing.T) {
+	const link = "https://d.example/enroll#en_AbCdEfGhIjKlMnOpQrStUvWx-_12AbCdEfGhIjKlMno"
+	var out, errs bytes.Buffer
+	if code := runHelp([]string{link}, &out, &errs); code != 2 || strings.Contains(out.String()+errs.String(), "AbCd") || !strings.Contains(errs.String(), "<link>") {
+		t.Errorf("%d\nout: %q\nerrs: %q", code, out.String(), errs.String())
+	}
+}
+
+// The link of the environment goes with --link to the person, and a name
+// says that the link is not used.
+func TestTheLinkOfTheEnvironmentIsNamed(t *testing.T) {
+	_, _, link := linkWorld(t)
+	t.Setenv(enrollURLEnv, link)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	if _, err := byLink(t, "-", "--project"); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "agent attach --project --link") {
+		t.Errorf("%v", err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	said, _ := byLink(t, "-", "bot-1", "--project")
+	if !strings.Contains(said, "PARLEY_ENROLL_URL is set, and it is not used: this command names the agent bot-1") {
+		t.Errorf("%s", said)
+	}
+}
+
+// Another run that makes the profile at the last moment keeps it.
+func TestAttachByLinkLosesTheLastMoment(t *testing.T) {
+	d, _, link := linkWorld(t)
+	dir, _, _ := strings.Cut(link, "/enroll")
+	old := createProfile
+	t.Cleanup(func() { createProfile = old })
+	createProfile = func(f profile.File) error {
+		if err := profile.Create(profile.File{Version: profile.Version, Name: f.Name, Directory: dir, Auth: profile.Auth{Kind: profile.AuthKeypair}, Tenant: "other"}); err != nil {
+			t.Fatal(err)
+		}
+
+		return profile.Create(f)
+	}
+
+	_, err := byLink(t, "1\n", link, "--project")
+	if err == nil || !strings.Contains(err.Error(), "another command made the profile acme.helper in the meantime") || len(d.ended) != 1 {
+		t.Errorf("%v; ended %v", err, d.ended)
+	}
+
+	if f, _, err := profile.Load(helper); err != nil || f.Tenant != "other" {
+		t.Errorf("the other profile: %+v, %v", f, err)
+	}
+}

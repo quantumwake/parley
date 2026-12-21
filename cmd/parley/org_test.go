@@ -675,3 +675,21 @@ func TestALoginOfAnAgentLeavesTheOrganization(t *testing.T) {
 		t.Errorf("%v, the profile is in %q", err, profileTenant(t))
 	}
 }
+
+// A sign-out of a profile that something else uses is the person's.
+func TestAnAgentDoesNotSignOutAProfileInUse(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
+	accountsWorld(t, f, "acme")
+	if err := profile.UseDefault("sso"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	if err := cmdLogout(context.Background(), nil); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "the machine default") {
+		t.Errorf("%v", err)
+	}
+
+	if st, err := plugin.SignInStatus(plugin.EnvFromProcess()); err != nil || !st.SignedIn {
+		t.Errorf("signed out: %+v, %v", st, err)
+	}
+}

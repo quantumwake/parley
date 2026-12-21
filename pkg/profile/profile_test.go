@@ -3,9 +3,11 @@ package profile
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -547,5 +549,38 @@ func TestABrokenTerminalPinDoesNotFallThrough(t *testing.T) {
 
 	if got, err := Select(Inputs{Terminal: []string{"tab-1"}}); err == nil {
 		t.Errorf("an empty one fell through to %+v", got)
+	}
+}
+
+// Runs that make one profile at the same instant: one makes it.
+func TestCreateMakesOneProfileForManyRuns(t *testing.T) {
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	var wg sync.WaitGroup
+	errs := make([]error, 16)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = Create(File{Version: Version, Name: "same", Directory: fmt.Sprintf("https://d%d.example.com", i), Auth: Auth{Kind: AuthKeypair}})
+		}()
+	}
+
+	wg.Wait()
+	made := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			made++
+		case !errors.Is(err, ErrExists):
+			t.Error(err)
+		}
+	}
+
+	if f, _, err := Load("same"); made != 1 || err != nil || f.Name != "same" {
+		t.Errorf("made %d: %+v, %v", made, f, err)
+	}
+
+	if left, _ := filepath.Glob(filepath.Join(PathsFor("same").Root, ".profile-*")); len(left) != 0 {
+		t.Errorf("left: %v", left)
 	}
 }

@@ -268,7 +268,14 @@ func cmdLogout(ctx context.Context, args []string) error {
 		return fmt.Errorf("logout: unexpected %q", args[0])
 	}
 
-	return logout(ctx, plugin.EnvFromProcess(), os.Stdout)
+	env := plugin.EnvFromProcess()
+	if used := agentProfileUsers(env); used != "" {
+		if err := notForAgent("the sign-in of profile " + env.Profile.Label() + ", which " + used + " uses,"); err != nil {
+			return err
+		}
+	}
+
+	return logout(ctx, env, os.Stdout)
 }
 
 // logout is `parley logout`, and the TUI's sign-out.

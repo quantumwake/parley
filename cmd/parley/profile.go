@@ -322,6 +322,12 @@ func newProfile(args []string) (f profile.File, use bool, err error) {
 		return f, false, fmt.Errorf("profile create: unexpected %q", fs.Arg(0))
 	}
 
+	if *envOverride {
+		if err := notForAgent("a profile that the environment can change"); err != nil {
+			return f, false, err
+		}
+	}
+
 	if *useIt && plugin.AgentHost() != "" {
 		if err := atTerminal("the default profile of this machine"); err != nil {
 			return f, false, fmt.Errorf("%w. Without --use, you can make the profile here", err)

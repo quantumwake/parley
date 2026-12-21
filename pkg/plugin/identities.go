@@ -473,6 +473,19 @@ func identityRoots(p Profile) (root, def string) {
 	return legacyIdentitiesRoot(), identityfile.DefaultPath()
 }
 
+// InIdentityFolder says that path is a key of env's profile: its default key
+// or one under its identities folder.
+func InIdentityFolder(env Env, path string) bool {
+	root, def := identityRoots(env.Profile)
+	p := absPath(path)
+	if p == absPath(def) {
+		return true
+	}
+
+	rel, err := filepath.Rel(absPath(root), p)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+}
+
 // legacyIdentitiesRoot is ~/.statefs/identities, shared with sfsctl.
 func legacyIdentitiesRoot() string {
 	home, err := os.UserHomeDir()

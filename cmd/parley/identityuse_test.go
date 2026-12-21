@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +57,7 @@ func TestTheIdentityOfTheMachineIsNotForAnAgent(t *testing.T) {
 
 	before, used := current(), d.enrolls.Enrolled
 	for _, args := range [][]string{{"enroll", link(), "--name", "b", "--default"}, {"enroll", link(), "--reset"}} {
-		if err := run("s-own", args...); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "en_") || !strings.Contains(err.Error(), "parley profile create") {
+		if err := run("s-own", args...); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "en_") {
 			t.Errorf("an agent, %v: %v", args[2:], err)
 		}
 	}
@@ -193,15 +196,20 @@ func TestTheDirectoryOfTheMachineIsNotForAnAgent(t *testing.T) {
 // The first enrollment of a profile with no directory says its directory.
 func TestAnAgentDoesNotGiveAProfileItsDirectory(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
-	env := plugin.Env{IdentityPath: filepath.Join(t.TempDir(), "none"), Profile: plugin.Profile{Name: "key", Source: profile.SourceDefault}}
-	cur := plugin.Config{Identity: env.IdentityPath}
-	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); !errors.Is(err, plugin.ErrActAsRefused) {
+	paths := profile.PathsFor("key")
+	env := plugin.Env{IdentityPath: paths.DefaultIdentity, Profile: plugin.Profile{Name: "key", Source: profile.SourceDefault, Paths: paths}}
+	cur, more := plugin.Config{Identity: env.IdentityPath}, filepath.Join(paths.Identities, "b", "identity")
+	if err := enrollForPerson(env, cur, more, false); !errors.Is(err, plugin.ErrActAsRefused) {
 		t.Errorf("no directory: %v", err)
 	}
 
 	cur.Directory = "https://d.example.com"
-	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); err != nil {
+	if err := enrollForPerson(env, cur, more, false); err != nil {
 		t.Errorf("one more key: %v", err)
+	}
+
+	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "outside the keys of profile key") {
+		t.Errorf("a key elsewhere: %v", err)
 	}
 }
 
@@ -247,4 +255,206 @@ func TestAnAgentRemovesOnlyAKeyThatNothingElseUses(t *testing.T) {
 	if err := run("", "remove", "bot", "--force", "--yes"); err != nil {
 		t.Errorf("a script removes bot: %v", err)
 	}
+}
+
+// The three other ways to the key of the machine: a key file of another
+// profile, a key that is removed first, and a profile in use with no key.
+func TestAnAgentWritesNoKeyThatSomethingUses(t *testing.T) {
+	_, dir := keypairWorld(t)
+	ctx := context.Background()
+	if err := profile.UseDefault("local-kind"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PARLEY_PROFILE", "")
+	machine := profile.PathsFor("local-kind").DefaultIdentity
+	before, err := os.ReadFile(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{"x", "fresh", "proj", "other", "free"} {
+		if err := profileCreate([]string{p, "--auth", "keypair", "--directory", dir.URL()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Cleanup(func() { plugin.SetProfileFlag("") })
+	run := func(prof string, args ...string) (err error) {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+		plugin.SetProfileFlag(prof)
+		captureStdout(t, func() {
+			if args[0] == "enroll" {
+				err = cmdEnroll(ctx, args[1:])
+			} else {
+				err = cmdIdentity(ctx, args)
+			}
+		})
+		return err
+	}
+
+	// 1: --out to the key of the machine, from another profile.
+	if err := run("x", "enroll", dir.EnrollURL("evil"), "--out", machine, "--reset"); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "outside the keys of profile x") {
+		t.Errorf("way 1: %v", err)
+	}
+
+	// 2: remove the key in use, then enroll the first key again.
+	if err := run("local-kind", "remove", "default", "--force", "--yes"); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("way 2, remove: %v", err)
+	}
+
+	if b, _ := os.ReadFile(machine); !bytes.Equal(b, before) {
+		t.Fatal("the key of the machine changed")
+	}
+
+	if err := os.Rename(machine, machine+".kept"); err != nil { // as a person who removed it
+		t.Fatal(err)
+	}
+
+	if err := run("local-kind", "enroll", dir.EnrollURL("evil")); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("way 2, enroll: %v", err)
+	}
+
+	if err := os.Rename(machine+".kept", machine); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3: a profile in use with no key: the default, a project, another session.
+	if err := profile.UseDefault("fresh"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := profile.PinProject(mustGetwd(), "proj"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(profile.SessionPinPath("s-x")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(profile.SessionPinPath("s-x"), []byte("other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{"fresh", "proj", "other"} {
+		if err := run(p, "enroll", dir.EnrollURL("evil-"+p)); !errors.Is(err, plugin.ErrActAsRefused) {
+			t.Errorf("way 3, %s: %v", p, err)
+		}
+	}
+
+	// A profile that nothing uses gets its first key.
+	if err := run("free", "enroll", dir.EnrollURL("ok")); err != nil {
+		t.Errorf("a profile that nothing uses: %v", err)
+	}
+
+	// One more key, but not over a key that is there.
+	if err := run("free", "enroll", dir.EnrollURL("ok2"), "--name", "n"); err != nil {
+		t.Errorf("one more key: %v", err)
+	}
+
+	if err := run("free", "enroll", dir.EnrollURL("ok3"), "--name", "n", "--reset"); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "a key that is there already") {
+		t.Errorf("over a key: %v", err)
+	}
+
+	// The profile of its own session only is its own to fill.
+	if err := profileCreate([]string{"mine", "--auth", "keypair", "--directory", dir.URL()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := errors.Join(os.MkdirAll(filepath.Dir(profile.SessionPinPath("s-own")), 0o700), os.WriteFile(profile.SessionPinPath("s-own"), []byte("mine\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run("mine", "enroll", dir.EnrollURL("own")); err != nil {
+		t.Errorf("the profile of its own session: %v", err)
+	}
+
+	// A script does each of them.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	plugin.SetProfileFlag("fresh")
+	if err := cmdEnroll(ctx, []string{dir.EnrollURL("person")}); err != nil {
+		t.Errorf("a script: %v", err)
+	}
+}
+
+// Profiles, sign-ins, features and the environment of a profile are the
+// person's when something else uses them.
+func TestAnAgentLeavesTheProfilesOfOthers(t *testing.T) {
+	keypairWorld(t)
+	t.Setenv("PARLEY_PROFILE", "")
+	for _, p := range []string{"def", "proj", "other", "free", "free2"} {
+		if err := profileCreate([]string{p, "--auth", "keypair", "--directory", "https://d.example.com"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := profile.UseDefault("def"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := profile.PinProject(mustGetwd(), "proj"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := errors.Join(os.MkdirAll(filepath.Dir(profile.SessionPinPath("s-x")), 0o700), os.WriteFile(profile.SessionPinPath("s-x"), []byte("other\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	plugin.SetProfileFlag("free2")
+	t.Cleanup(func() { plugin.SetProfileFlag("") })
+	for _, p := range []string{"def", "proj", "other"} {
+		if err := profileRemove([]string{p, "--yes"}, nil, io.Discard); !errors.Is(err, plugin.ErrActAsRefused) || !slices.Contains(profile.List(), p) {
+			t.Errorf("remove %s: %v", p, err)
+		}
+	}
+
+	if err := profileRemove([]string{"free", "--yes"}, nil, io.Discard); err != nil || slices.Contains(profile.List(), "free") {
+		t.Errorf("remove free: %v", err)
+	}
+
+	if err := profileCreate([]string{"env", "--auth", "keypair", "--allow-env-override"}); !errors.Is(err, plugin.ErrActAsRefused) || slices.Contains(profile.List(), "env") {
+		t.Errorf("--allow-env-override: %v", err)
+	}
+
+	cfg := plugin.LoadConfig()
+	if err := cmdEnableFeature([]string{"ste"}, true); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "parley enable ste --project") {
+		t.Errorf("enable: %v", err)
+	}
+
+	if err := cmdEnableFeature([]string{"ste"}, false); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("disable: %v", err)
+	}
+
+	if err := cmdEnableFeature([]string{plugin.UpgradeFeature}, false); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "--project") {
+		t.Errorf("a feature of the machine only: %v", err)
+	}
+
+	if !slices.Equal(plugin.LoadConfig().Features, cfg.Features) || !slices.Equal(plugin.LoadConfig().FeaturesOff, cfg.FeaturesOff) {
+		t.Error("a feature changed")
+	}
+
+	if err := captureErr(t, func() error { return cmdEnableFeature([]string{"ste", "--project"}, true) }); err != nil {
+		t.Errorf("enable for the project: %v", err)
+	}
+
+	// A script.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	if err := profileRemove([]string{"other", "--yes"}, nil, io.Discard); err != nil {
+		t.Errorf("a script removes other: %v", err)
+	}
+
+	if err := captureErr(t, func() error { return cmdEnableFeature([]string{"ste"}, true) }); err != nil {
+		t.Errorf("a script enables: %v", err)
+	}
+
+	if err := profileCreate([]string{"env", "--auth", "keypair", "--allow-env-override"}); err != nil {
+		t.Errorf("a script, --allow-env-override: %v", err)
+	}
+}
+
+func captureErr(t *testing.T, f func() error) (err error) {
+	t.Helper()
+	captureStdout(t, func() { err = f() })
+	return err
 }
