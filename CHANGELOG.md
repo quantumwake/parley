@@ -33,9 +33,10 @@ its GitHub release.
   use`, `org create`, `org join` and `login --org`.
 - In an agent session, `parley enroll` writes only a new key, and only into the profile
   that the command acts in. It makes the first key of a profile only when no machine
-  default, project or other session uses that profile.
+  default, project or other session that parley can see uses that profile.
 - In an agent session, `parley profile remove` and `parley logout` refuse a profile
-  that the machine, a project or another session uses. `parley profile create` refuses
+  that the machine, a project or another session uses, as far as parley can see. A
+  first `parley login` that would choose the organization of a profile is for a person. `parley profile create` refuses
   `--allow-env-override`. `parley enable` and `parley disable` change a feature for
   the project only (`--project`).
 - When two commands make one profile at the same instant, one of them makes it, and the
@@ -45,8 +46,14 @@ its GitHub release.
   `parley enroll`.
 - **`parley org use <slug> --session`** makes one session act in another organization.
   The profile and the other sessions keep theirs. This is the way for an agent session
-  that works in more than one organization. `parley whoami` and `parley status` say
-  when a session chose its organization. It can still choose for its own session, and make a key in a new profile
+  that works in more than one organization. parley saves the choice only when the
+  directory gives a token for that organization. `parley whoami` and `parley status` say
+  when a session chose its organization, and a choice that is not the name of an
+  organization is ignored, with a note.
+  Two limits: the names of channels and the subscriptions are one for each profile, so
+  such a session can get "namespace not found" for a channel name that the profile
+  used. Nothing goes to the wrong organization. And the recording of that session stays
+  in the organization of the profile. It can still choose for its own session, and make a key in a new profile
   that nothing uses yet. A script works as before.
 - In an agent session, `--session` of `parley profile use` and `parley identity use` is
   the session that the agent's host names. `PARLEY_SESSION` does not choose another one

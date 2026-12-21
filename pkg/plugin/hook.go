@@ -205,7 +205,15 @@ func newMachine(env Env) bool {
 		}
 	}
 
-	return true
+	// The layout from before profiles: more keys, or a directory that a person
+	// chose. STATEFS_DIRECTORY of a container is not a choice of this machine.
+	if keys, _ := os.ReadDir(legacyIdentitiesRoot()); len(keys) > 0 {
+		return false
+	}
+
+	var c Config
+	b, err := os.ReadFile(legacyConfigPath())
+	return err != nil || json.Unmarshal(b, &c) != nil || c.Directory == ""
 }
 
 // EnvFromProcess reads the environment, then the config file written by

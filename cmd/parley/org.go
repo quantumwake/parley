@@ -591,6 +591,12 @@ func orgUseForSession(ctx context.Context, env plugin.Env, slug string, out io.W
 		return fmt.Errorf("the directory %s did not let this sign-in act in %s, and nothing changed: %w", env.Directory, plainText(slug), err)
 	}
 
+	// An older directory can keep its own choice. Then the session would post
+	// in one organization and believe that it is in the other.
+	if cl.Tenant != slug {
+		return fmt.Errorf("the directory %s answered for organization %s, not for %s, and nothing changed", env.Directory, plainText(orNone(cl.Tenant)), plainText(slug))
+	}
+
 	if err := plugin.PinSessionOrg(env, sid, slug); err != nil {
 		return err
 	}

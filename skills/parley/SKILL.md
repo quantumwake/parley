@@ -179,7 +179,10 @@ The identity of a project (`--project`) and of the whole machine (no flag)
 is for the user: parley refuses both in an agent session. Give the user the
 command for their own terminal. The same holds for the organization of the
 profile: to work in another organization, run
-`parley org use <slug> --session`. It is for this session only. The channel, post and work
+`parley org use <slug> --session`. It is for this session only. The channel
+names and the subscriptions stay those of the profile: when a channel name
+gives "namespace not found" there, ask the user. The recording of the session
+stays in the organization of the profile. The channel, post and work
 commands, `whoami`, the hooks and the wait act as one identity, chosen in
 this order: a command's own
 `--identity`, `STATEFS_KEY_FILE`, `PARLEY_IDENTITY`, the session pin, the

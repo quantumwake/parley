@@ -934,7 +934,7 @@ reach running sessions without a restart.
 
 | Variable | Meaning |
 |---|---|
-| `STATEFS_ENROLL_URL` | enrollment URL used on first start or after a reset |
+| `STATEFS_ENROLL_URL` | enrollment URL that the start of a session uses on a new machine only (no profile and no key), as in a new container |
 | `STATEFS_KEY_FILE` | identity file (default `~/.statefs/identity`; more under `~/.statefs/identities/<name>/`) |
 | `STATEFS_AI_STORE` | `file:<dir>` for an offline store (no network) |
 | `STATEFS_AI_THINKING` | `off` to skip thinking blocks |

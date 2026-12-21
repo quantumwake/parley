@@ -115,16 +115,7 @@ func agentProfileUsers(env plugin.Env) string {
 		return "this machine"
 	}
 
-	if used := profile.UsedBy(env.Profile.Name, ownSession(), mustGetwd()); used != "" {
-		return used
-	}
-
-	// What a plain command here would use, without --profile.
-	if sel, err := profile.Select(profile.Inputs{CWD: mustGetwd(), Session: ownSession()}); err == nil && sel.Name == env.Profile.Name && sel.Source != profile.SourceSession {
-		return "the commands here"
-	}
-
-	return ""
+	return profile.UsedBy(env.Profile.Name, ownSession(), mustGetwd())
 }
 
 // signIn is `parley login` for the profile. Tests replace it.

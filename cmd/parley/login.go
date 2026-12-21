@@ -81,6 +81,14 @@ func cmdLogin(ctx context.Context, args []string) error {
 		}
 	}
 
+	// The first sign-in of a profile chooses its organization, for every
+	// session that uses it. The person signs in once, in their terminal.
+	if env.Refused == nil && plugin.UsesOIDC(env) && env.Tenant == "" {
+		if err := notForAgent("the first sign-in of profile " + env.Profile.Name + ", which chooses its organization for all sessions that use it,"); err != nil {
+			return err
+		}
+	}
+
 	guide, err := guides(p, *noGuide, given)
 	if err != nil {
 		return err // before the sign-in: the answers cannot be used

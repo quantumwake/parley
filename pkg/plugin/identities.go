@@ -279,16 +279,22 @@ func ActingEnvBy(base Env) (Env, string) {
 	// without an Env) from keeping another profile's rule.
 	netfence.Set(base.Profile.Policy())
 	cwd, _ := os.Getwd()
-	// A host's session beats the one base carries (a hook's payload), and
-	// that beats this process's derived one.
-	sid := HostSessionFromEnv()
-	if sid == "" {
-		sid = base.Session
+	return base.ActingPin(actingSession(base), cwd)
+}
+
+// actingSession is the session whose pins a command reads: a host's session
+// beats the one base carries (a hook's payload), and that beats this
+// process's derived one.
+func actingSession(base Env) string {
+	if sid := HostSessionFromEnv(); sid != "" {
+		return sid
 	}
-	if sid == "" {
-		sid = SessionFromEnv()
+
+	if base.Session != "" {
+		return base.Session
 	}
-	return base.ActingPin(sid, cwd)
+
+	return SessionFromEnv()
 }
 
 // ResolveActing applies per-session then per-project identity pins.
@@ -363,6 +369,10 @@ func actingIdentityPath(env Env, session string) string {
 
 // PinSessionIdentity makes this session act as name until it ends.
 func PinSessionIdentity(env Env, session, name string) error {
+	if !oneSessionID(session) {
+		return fmt.Errorf("%q is not a session id", session)
+	}
+
 	id, err := resolveIdentityIn(env.Profile, name)
 	if err != nil {
 		return err

@@ -342,6 +342,19 @@ func TestAnAgentWritesNoKeyThatSomethingUses(t *testing.T) {
 		}
 	}
 
+	// A disk that ignores capitals takes Default as default.
+	freshKey := profile.PathsFor("fresh").DefaultIdentity
+	upper := filepath.Join(filepath.Dir(filepath.Dir(freshKey)), "DEFAULT", "identity")
+	for _, args := range [][]string{{"--name", "Default"}, {"--out", upper}} {
+		if err := run("fresh", append([]string{"enroll", dir.EnrollURL("evil-case")}, args...)...); !errors.Is(err, plugin.ErrActAsRefused) {
+			t.Errorf("way 3 with capitals, %v: %v", args, err)
+		}
+	}
+
+	if _, err := os.Stat(freshKey); err == nil {
+		t.Error("the default key of fresh is there")
+	}
+
 	// A profile that nothing uses gets its first key.
 	if err := run("free", "enroll", dir.EnrollURL("ok")); err != nil {
 		t.Errorf("a profile that nothing uses: %v", err)

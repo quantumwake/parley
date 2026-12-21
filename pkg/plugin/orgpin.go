@@ -24,9 +24,15 @@ func sessionOrgPath(env Env, session string) string {
 	return filepath.Join(sessionsDir(env), session, "org")
 }
 
+// oneSessionID says that session is one part of a path: no folder above it
+// or beside it.
+func oneSessionID(session string) bool {
+	return session != "" && session != "." && session != ".." && !strings.ContainsAny(session, `/\`)
+}
+
 // sessionOrg is the organization that session chose for itself, or "".
 func sessionOrg(env Env, session string) string {
-	if session == "" || !UsesOIDC(env) || !env.Profile.Named() {
+	if !oneSessionID(session) || !UsesOIDC(env) || !env.Profile.Named() {
 		return ""
 	}
 
@@ -62,6 +68,10 @@ func PinSessionOrg(env Env, session, slug string) error {
 		return errors.New("no session id here")
 	}
 
+	if !oneSessionID(session) {
+		return fmt.Errorf("%q is not a session id", session)
+	}
+
 	if err := SessionOrgAllowed(env, slug); err != nil {
 		return err
 	}
@@ -81,6 +91,24 @@ func PinSessionOrg(env Env, session, slug string) error {
 
 	markSeatID(env, session)
 	return writeFileAtomic(path, []byte(slug+"\n"))
+}
+
+// SessionOrgIgnored names the pin file of this session's organization when
+// its text is not the name of an organization, so that parley does not use
+// it. "" when there is no such file.
+func SessionOrgIgnored(base Env) string {
+	session := actingSession(base)
+	if !oneSessionID(session) || !UsesOIDC(base) || !base.Profile.Named() {
+		return ""
+	}
+
+	path := sessionOrgPath(base, session)
+	b, err := os.ReadFile(path)
+	if err != nil || slugRE.MatchString(strings.TrimSpace(string(b))) {
+		return ""
+	}
+
+	return path
 }
 
 // WithSessionOrg is env in the organization that session chose, and the pin

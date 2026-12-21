@@ -493,3 +493,37 @@ func TestSessionStartEnrollsOnlyANewMachine(t *testing.T) {
 		})
 	}
 }
+
+// The layout from before profiles counts too: more keys, or a directory.
+func TestANewMachineHasNothingOfTheOldLayout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PARLEY_HOME", filepath.Join(t.TempDir(), "parley"))
+	conf := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("STATEFS_AI_CONFIG", conf)
+	t.Setenv("STATEFS_DIRECTORY", "https://container.example.com")
+	env := Env{IdentityPath: filepath.Join(t.TempDir(), "identity")}
+	if !newMachine(env) {
+		t.Fatal("an empty machine, with STATEFS_DIRECTORY of a container")
+	}
+
+	if err := os.WriteFile(conf, []byte(`{"directory":"https://d.example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if newMachine(env) {
+		t.Error("a directory of the old layout")
+	}
+
+	if err := os.Remove(conf); err != nil {
+		t.Fatal(err)
+	}
+
+	key := filepath.Join(legacyIdentitiesRoot(), "bot", "identity")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(key), 0o700), os.WriteFile(key, []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
+	if newMachine(env) {
+		t.Error("a key of the old layout")
+	}
+}

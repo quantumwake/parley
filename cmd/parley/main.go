@@ -899,7 +899,9 @@ func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault 
 	}
 
 	// The first enrollment also says the directory of a profile with none.
-	isDefault := makeDefault || out == plugin.DefaultIdentityPath(env) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
+	// A disk that ignores capitals (macOS, Windows) takes identities/Default as
+	// identities/default. A refusal too many is safe.
+	isDefault := makeDefault || strings.EqualFold(absFile(out), absFile(plugin.DefaultIdentityPath(env))) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
 	if !isDefault {
 		return nil
 	}
@@ -911,6 +913,15 @@ func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault 
 	}
 
 	return fmt.Errorf("%w. For a key that nothing uses yet: parley profile create <name> --auth keypair --directory <URL>, then parley --profile <name> enroll", err)
+}
+
+// absFile is path as an absolute, clean path; path itself when that fails.
+func absFile(path string) string {
+	if a, err := filepath.Abs(path); err == nil {
+		return a
+	}
+
+	return path
 }
 
 func enrollTenantDefault(env plugin.Env) string {
