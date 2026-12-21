@@ -51,8 +51,33 @@ func ClearSessionScope(env Env, cwd string, now time.Time) (removed bool, err er
 		return false, err
 	}
 
-	_, err = scope.ClearSession(env.Session)
-	return err == nil, err
+	if _, err := scope.ClearSession(env.Session); err != nil {
+		return false, err
+	}
+
+	return true, forgetChoice(env, cwd, now)
+}
+
+// forgetChoice lets the project's recording rule decide for the session again.
+func forgetChoice(env Env, cwd string, now time.Time) error {
+	unlock, err := lockRecordMove()
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+	path := recordingPath(env)
+	r, err := loadRecording(path)
+	if err != nil || !r.Recording() {
+		return err // parley is off here: the recording stays off too
+	}
+
+	r.Allowed = nil
+	if err := writeJSONFile(path, r); err != nil {
+		return err
+	}
+
+	return r.putRule(env, []string{cwd}, now)
 }
 
 // requireRuleSession refuses a session that cannot have a rule, before

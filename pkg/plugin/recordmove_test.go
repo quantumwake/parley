@@ -482,7 +482,7 @@ func TestTheLatestSwitchIsFollowed(t *testing.T) {
 // A row of unknown time is not recorded once the session has been away.
 func TestARowOfUnknownTimeIsNotRecordedAfterAChange(t *testing.T) {
 	env := Env{DataDir: t.TempDir(), Session: "s1"}
-	w := watchRecording(env)
+	w := watchRecording(env, "")
 	e := event.Event{TSMs: time.Now().UnixMilli(), TimeGuessed: true}
 	if w.skip(e) {
 		t.Fatal("a session that never changed keeps it")
@@ -510,7 +510,7 @@ func TestADaemonStopsOnlyWhenItsPartIsDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := stopWhenAway(context.Background(), watchRecording(env), sp)
+	ctx, cancel := stopWhenAway(context.Background(), watchRecording(env, ""), sp)
 	defer cancel()
 	stopped := func(within time.Duration) bool {
 		select {

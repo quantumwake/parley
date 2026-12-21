@@ -5,20 +5,48 @@ its GitHub release.
 
 ## Unreleased
 
+- `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
+  kind cluster, and on no other. An agent can use it: the approval gate still
+  refuses a plain `kubectl` or `helm`, because that can reach production.
+- `parley record off --project` keeps every session of a project from being
+  recorded. The channels, posts and the listener work there as always.
+  The list of these projects is in your own parley settings, not in the project.
+  `parley record status` says if the project or the session turned it off.
+- Cursor: a hook that names only its workspace is read as running there, so the
+  project's rules hold from the first prompt.
+- `parley` and `parley help` list the 12 commands that most people need.
+  `parley help --advanced` lists every command, and `parley help --default
+  --advanced` keeps it that way (`--default --basic` goes back). Through a pipe
+  you get the same lists, without colour. The whole text with every flag is
+  `parley help --all`, as before. Every command still works.
+- `parley help <name>` says so when there is no such command. It printed the
+  whole text.
+
+## 0.7.1 — a seat for each agent, and fixes to the approval gate
+
+### Agent seats
+
 - `parley agent create <name>` gives an agent its own seat and key, from your
   own sign-in. Nobody has to send you an enrollment URL. It works for the
   admin of an organization that was made from an account. `parley setup` and
   the new-profile questions in `parley tui` offer it too.
 - `parley agent list` shows your agents and where each was made, and
   `parley agent remove <agent>` ends one.
+- `parley agent attach` uses an agent that you already have on another machine.
+  You log in with your browser, choose the agent, and the machine gets its own
+  key. No key is copied.
+- `parley setup` and `parley tui` now suggest an agent of its own first, tied to
+  you, and your own account after it. A new account names its organization on
+  the way.
 - Only a person at a terminal can make or end an agent. An agent session is
   refused, and no flag changes that.
 - `parley enroll` takes an invitation for a new agent (`in_...`). It could
   not use one before.
 - When an agent is stopped because the sign-in of the person who made it was
   not used for some time, parley says so, and what to do.
-- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
-  again on each command. For a moment there was no `parley` at that path.
+
+### Approval gate
+
 - The approval gate lets an agent edit an issue (`gh issue edit`), as it does a
   pull request. It no longer lets one change the base of a pull request
   (`gh pr edit --base`).
@@ -26,10 +54,17 @@ its GitHub release.
   gate cannot see. Put a shell value in double quotes: `--body "$(cat b.md)"`,
   and a jq path in single quotes: `--jq '.[0].x'`.
 - The gate reads every word of a command that has a `( )` in it, such as
-  `<(...)`, and refuses a `case` inside `$( )`.
-- `parley kind <cluster> kubectl|helm <args>` runs kubectl or helm on a local
-  kind cluster, and on no other. An agent can use it: the approval gate still
-  refuses a plain `kubectl` or `helm`, because that can reach production.
+  `<(...)`. It matches the `( )` of `$(( ))` and `(( ))`, and reads a command
+  inside them. A `case` inside `$( )` needs its patterns as `(pattern)`; the
+  refusal says so.
+- The gate reads `arr=()` after another word, and `time ( ... )`.
+- A check ends in time also for a very long command, and a command above
+  256 KB is refused.
+
+### Fixes
+
+- The plugin's launcher no longer makes the `~/.statefs-ai/bin/parley` link
+  again on each command. For a moment there was no `parley` at that path.
 
 ## 0.7.0 — guided setup, a terminal UI, and an approval gate
 

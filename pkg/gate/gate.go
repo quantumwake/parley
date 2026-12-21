@@ -141,21 +141,13 @@ type gated struct {
 
 // Check decides one command line.
 func Check(ctx context.Context, req Request, d Deps) Result {
-	cmds, err := Parse(req.Line, req.Dir)
-	if err != nil {
-		return refuse(err.Error() + "; write it plainly")
+	if len(req.Line) > maxLine {
+		return refuse(fmt.Sprintf("the command is longer than %d KB. Put the text in a file first", maxLine/1024))
 	}
 
-	var found []gated
-	for _, c := range cmds {
-		op := Classify(c, d.Repos)
-		if op.Deny != "" {
-			return refuse(op.What + ": " + op.Deny)
-		}
-
-		if op.Kind != "" {
-			found = append(found, gated{op: op, approval: c.Env[EnvApproval], channel: c.Env[EnvChannel]})
-		}
+	found, why := gatedIn(ctx, req, d)
+	if why != "" {
+		return refuse(why)
 	}
 
 	if len(found) == 0 {
@@ -168,6 +160,52 @@ func Check(ctx context.Context, req Request, d Deps) Result {
 	}
 
 	return checkApproval(ctx, req, d, found, kind, qid, channel)
+}
+
+// maxLine is the longest command line that the gate reads. The longest of
+// 22,000 real ones had 48 KB.
+const maxLine = 256 * 1024
+
+// gatedIn finds the gated commands of the line, or why it is refused. It ends
+// with ctx: a hook that takes too long lets the command run.
+func gatedIn(ctx context.Context, req Request, d Deps) ([]gated, string) {
+	type answer struct {
+		found []gated
+		why   string
+	}
+	done := make(chan answer, 1)
+	go func() {
+		found, why := readGated(req, d)
+		done <- answer{found, why}
+	}()
+
+	select {
+	case a := <-done:
+		return a.found, a.why
+	case <-ctx.Done():
+		return nil, "the gate did not finish in time. Write the command more simply"
+	}
+}
+
+func readGated(req Request, d Deps) ([]gated, string) {
+	cmds, err := Parse(req.Line, req.Dir)
+	if err != nil {
+		return nil, err.Error() + "; write it plainly"
+	}
+
+	var found []gated
+	for _, c := range cmds {
+		op := Classify(c, d.Repos)
+		if op.Deny != "" {
+			return nil, op.What + ": " + op.Deny
+		}
+
+		if op.Kind != "" {
+			found = append(found, gated{op: op, approval: c.Env[EnvApproval], channel: c.Env[EnvChannel]})
+		}
+	}
+
+	return found, ""
 }
 
 // oneApproval is the one approval that every gated command of a line names.

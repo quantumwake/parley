@@ -182,7 +182,11 @@ parley whoami
 ```
 
 `parley whoami` shows the account, the organization, and what chose them.
-`parley help` lists every command.
+`parley help` lists the commands that most people need. `parley help
+--advanced` lists every command. To see that list each time:
+`parley help --default --advanced`, and `parley help --default --basic` to go
+back. `parley help <command>` explains one command, and `parley help --all`
+is the whole text, with every flag.
 
 ### A key for a machine
 
@@ -194,6 +198,19 @@ sign-in is enough:
 parley agent create my-machine          # makes the seat, the key and a profile "my-machine"
 parley profile use my-machine           # the agents on this machine act as it
 ```
+
+To use the same agent on another machine, log in there with your own account,
+then:
+
+```sh
+parley agent attach                     # choose one of your agents
+parley agent attach my-machine-1a2b3c4d --as my-machine --use
+```
+
+That machine gets its own key, with the rights that the agent's other keys
+have (`--caps` gives fewer or more). No key is copied, and the other machines go
+on. You can attach an agent that you made with your sign-in. One that an admin
+made in another way needs an enrollment URL.
 
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
@@ -739,7 +756,9 @@ parley learns that an identity is a person from the last token exchange
 not know yet, nothing changes.
 
 **Recording.** `parley record off` stops the recording of this session.
-`parley record on` starts it again. `parley scope off` stops the recording
+`parley record on` starts it again. `parley record off --project` does it for
+every session of the project, and the channels still work there. `parley
+record status` says what turned it off. `parley scope off` stops the recording
 on the whole machine, and `parley enable --project` turns it on for one
 project ([guide](03_where-parley-is-on.md)).
 
@@ -798,6 +817,7 @@ parley delegate allow --profile <name> --session <id> --channels a,b --kinds sta
 The Codex and Antigravity transcript formats are not public contracts.
 
 parley records every agent session on the machine by default. To record
+in all projects but one, run `parley record off --project` in that one. To record
 only in some projects, run `parley scope off`. Then run `parley enable
 --project` in each project. Where parley is off, the hooks do nothing. See
 [Where parley is on](03_where-parley-is-on.md).

@@ -53,9 +53,10 @@ const (
 
 // The answers of stepSignIn and stepOnFor, by position.
 const (
-	signLogin = iota
+	signAgent = iota
+	signAttach
+	signLogin
 	signKey
-	signAgent
 	signLater
 )
 
@@ -111,9 +112,10 @@ func (w wizard) options() []option {
 		}
 	case stepSignIn:
 		return []option{
-			{label: "Log in as myself", note: "opens your browser; agents here act with your account"},
-			{label: "Use a key for agents", note: "you need an enrollment URL from your organization's admin"},
-			{label: "Log in, then make a key for my agents", note: "only when you are the admin of your organization"},
+			{label: "Log in, then make a new agent for this machine", note: "it has its own seat, tied to you; you must be the admin of your organization"},
+			{label: "Log in, then use an agent I already have", note: "parley shows your agents after the login"},
+			{label: "Log in as myself", note: "opens your browser; agents here act with your own account"},
+			{label: "Use an enrollment URL", note: "from your organization's admin"},
 			{label: "Later", note: "make the profile now, sign in another time"},
 		}
 	case stepOnFor:
@@ -128,7 +130,7 @@ func (w wizard) options() []option {
 }
 
 func (w wizard) auth() string {
-	if w.signIn == signKey || w.signIn == signAgent {
+	if w.signIn == signKey || w.signIn == signAgent || w.signIn == signAttach {
 		return profile.AuthKeypair
 	}
 
@@ -334,7 +336,7 @@ func (m model) answerChoice(w wizard, pick int) *wizard {
 		}
 
 		w.person, w.havePerson = "", false
-		if pick == signAgent {
+		if pick == signAgent || pick == signAttach {
 			return m.askAgent(w)
 		}
 
@@ -446,7 +448,10 @@ func (m model) wizardBack(w wizard) model {
 	if w.step == stepFailed {
 		m.flash = "profile " + w.name + " is not signed in; l on it tries again"
 		if w.person != "" {
-			m.flash = "the agent " + w.name + " was not made; n tries again"
+			m.flash = "the agent for " + w.name + " is not ready; n tries again"
+			if w.setDefault && !w.havePerson {
+				m.flash = "the agent for " + w.name + " is not ready, so agents here use your account (" + w.person + "); n tries again"
+			}
 		}
 	}
 
@@ -510,9 +515,14 @@ func (w wizard) agentActions() []action {
 		out = append(out, action{says: "making your profile", args: append(args, use...)})
 	}
 
+	seat := action{says: "making the agent", args: append([]string{"--profile", w.person, "agent", "create", w.name}, use...), terminal: true}
+	if w.signIn == signAttach {
+		seat = action{says: "choosing the agent", args: append([]string{"--profile", w.person, "agent", "attach", "--as", w.name}, use...), terminal: true}
+	}
+
 	return append(out,
 		action{says: "signing in", args: []string{"--profile", w.person, "login"}, terminal: true},
-		action{says: "making the agent", args: append([]string{"--profile", w.person, "agent", "create", w.name}, use...)},
+		seat,
 		action{says: "checking who the agent is", args: []string{"--profile", w.name, "whoami"}})
 }
 
@@ -602,8 +612,14 @@ func (m model) wizardView(width int) string {
 		line(dim.Render("It is a secret, so it does not show here. It works once."))
 	case stepName:
 		if w.person != "" {
-			line("Give the agents on this machine a name. Enter keeps the one below.")
-			line(dim.Render("They get a profile with this name. You sign in with the profile " + w.person + "."))
+			if w.signIn == signAttach {
+				line("Give a name to the profile that holds the agent's key here. Enter keeps the one below.")
+				line(dim.Render("You choose the agent after you sign in, with the profile " + w.person + "."))
+				break
+			}
+
+			line("Give the agent on this machine a name. Enter keeps the one below.")
+			line(dim.Render("It gets a profile with this name. You sign in with the profile " + w.person + "."))
 			break
 		}
 
@@ -710,7 +726,11 @@ func (m model) reviewLines(w wizard, width int, line func(string)) {
 		line("  • make the profile " + amber.Render(w.name) + " for " + w.directory)
 	} else {
 		line("  • open your browser to sign in to " + w.directory + ", with the profile " + amber.Render(w.person))
-		line("  • make the agent " + amber.Render(w.name) + ", with a key on this machine")
+		if w.signIn == signAttach {
+			line("  • ask which of your agents to use, and keep its key in the profile " + amber.Render(w.name))
+		} else {
+			line("  • make the agent " + amber.Render(w.name) + ", with a key on this machine")
+		}
 	}
 
 	if w.setDefault {

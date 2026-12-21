@@ -74,14 +74,22 @@ func main() {
 		os.Exit(2)
 	}
 
-	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
+	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) || listWord(os.Args[1]) {
 		// Help that was asked for by name is the answer, so it goes to stdout.
 		asked, out := os.Args[min(2, len(os.Args)):], os.Stderr
+		if len(os.Args) > 1 && listWord(os.Args[1]) {
+			asked = os.Args[1:]
+		}
+
 		if len(asked) > 0 {
 			out = os.Stdout
 		}
 
-		cmdHelp(asked, out)
+		if err := cmdHelp(asked, out); err != nil {
+			termui.Error(os.Stderr, err)
+			os.Exit(2)
+		}
+
 		os.Exit(0)
 	}
 
@@ -190,7 +198,7 @@ func main() {
 	case "disarm":
 		err = cmdDisarm()
 	case "record":
-		err = cmdRecord(os.Args[2:])
+		err = cmdRecord(os.Args[2:], os.Stdout)
 	case "presence":
 		err = cmdPresence(ctx, os.Args[2:])
 	case "work":
@@ -205,7 +213,7 @@ func main() {
 		err = cmdUpgradeCheck(ctx)
 	default:
 		unknownCommand(os.Stderr, os.Args[1])
-		cmdHelp(nil, os.Stderr)
+		_ = cmdHelp(nil, os.Stderr)
 		os.Exit(2)
 	}
 
@@ -242,6 +250,8 @@ what it owns and shares, and private agent records.
 
 HELP
   parley help <command>         one command, for example: parley help profile create
+  parley help                   the commands that most people need   --advanced  every command, in groups
+                                  --default --advanced  make that your list; --default --basic  go back
   parley help --all             this text
 
 PROFILES (one installation each: directory, identities, data, network)
@@ -289,9 +299,11 @@ organization, which the profile's tenant remembers)
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
                                 --use  make it the default
+  parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
+                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own] [--use]
   parley agent list             your agents, where each was made, and its profile here   [--all]
   parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
-                                create and remove are for a person at a terminal, never an agent session
+                                create, attach and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs client (refreshing it when
                                 due); never signs in: with no usable sign-in it exits 3
 
@@ -461,6 +473,8 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                 wait, so the next session start asks for it again.   --status
   parley disarm                 stop this session's wait and do not ask again on the next start
   parley record off|on|status   stop or resume recording this session (the listener is unchanged)
+                                  off --project  no session of this project is recorded;
+                                  channels, posts and the listener work there as always
   parley grant <name> --user U  share a conversation you own   --access read|write|read,write
                                 (needs the own capability; a tenant admin with manage can share any)
                                 --identity PATH   act as another local identity for this call
@@ -1210,50 +1224,6 @@ func cmdConversation(ctx context.Context, args []string) error {
 	}
 
 	return fmt.Errorf("unknown conversation subcommand %q", sub)
-}
-
-// cmdRecord: parley record off|on|status. Switches recording for this
-// session only; the listener and presence are untouched.
-func cmdRecord(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: parley record off|on|status")
-	}
-
-	env := plugin.EnvFromProcess()
-	switch args[0] {
-	case "status":
-		r, err := plugin.SessionRecording(env)
-		if err != nil {
-			return err
-		}
-
-		if r.Recording() {
-			fmt.Println("recording on")
-			return nil
-		}
-
-		fmt.Printf("recording off since %s\n", time.UnixMilli(r.OffSinceMs).Format(time.RFC3339))
-		return nil
-	case "off", "on":
-		on := args[0] == "on"
-		changed, err := plugin.SetRecording(env, on, time.Now())
-		if err != nil {
-			return err
-		}
-
-		switch {
-		case !changed:
-			fmt.Printf("recording was already %s for this session\n", args[0])
-		case on:
-			fmt.Println("recording on for this session. What happened while it was off stays unrecorded.")
-		default:
-			fmt.Println("recording off for this session: nothing it does is recorded until `parley record on`. What was recorded before stays. The listener is unchanged (`parley disarm` stops it).")
-		}
-
-		return nil
-	default:
-		return fmt.Errorf("parley record: %q is not off, on or status", args[0])
-	}
 }
 
 func cmdArm(args []string) error {
