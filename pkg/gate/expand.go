@@ -7,8 +7,10 @@ package gate
 // the commands after it.
 
 import (
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -180,7 +182,7 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 
 	opts, ok := wrappers[prog]
 	if !ok {
-		return []Simple{cmd}, dir, nil
+		return append(commandsInVars(cmd, depth), cmd), dir, nil
 	}
 
 	rest, wdir, script := unwrap(prog, opts, words[1:], dir, env)
@@ -202,6 +204,54 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 	}
 
 	return cmds, dir, err
+}
+
+// holdsCommand says whether programs run the value of a variable: a pager, an
+// editor, a browser and the like.
+func holdsCommand(name string) bool {
+	switch name {
+	case "EDITOR", "VISUAL", "BROWSER", "LESSOPEN", "LESSCLOSE", "RSYNC_RSH", "KUBECTL_EXTERNAL_DIFF":
+		return true
+	}
+
+	return strings.HasSuffix(name, "PAGER") || strings.HasSuffix(name, "_EDITOR") || strings.HasSuffix(name, "_COMMAND") || strings.HasSuffix(name, "_ASKPASS")
+}
+
+// commandsInVars answers the commands that stand in the variables of cmd, in
+// front of it or as the words of export. They run later, once or many times, so
+// no approval counts for them.
+func commandsInVars(cmd Simple, depth int) []Simple {
+	vars := map[string]Word{}
+	for name, value := range cmd.Env {
+		vars[name] = value
+	}
+
+	switch cmd.Program() {
+	case "export", "declare", "typeset":
+		for _, w := range cmd.Args[1:] {
+			if name, value, ok := assignment(w); ok {
+				vars[name] = value
+			}
+		}
+	}
+
+	var out []Simple
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if !holdsCommand(name) {
+			continue
+		}
+
+		value := vars[name]
+		cmds, err := parseIn(value.Text, cmd.Dir, nil, depth+1)
+		if err != nil {
+			// It cannot be read: a gated tool at its start is enough.
+			cmds = append(cmds, Simple{Args: []Word{{Text: name}, {Text: value.Text}}, Dir: cmd.Dir})
+		}
+
+		out = append(out, cmds...)
+	}
+
+	return out
 }
 
 // findExec answers find itself, and each command of its -exec, -execdir,
@@ -277,7 +327,7 @@ func unwrap(prog, opts string, words []Word, dir string, env map[string]Word) (r
 		}
 	}
 
-	if prog == "env" {
+	if prog == "env" || prog == "sudo" {
 		words = takeAssignments(words, env)
 	}
 

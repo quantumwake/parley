@@ -946,7 +946,7 @@ func gitRunsNothing(sub string, rest []Word) Op {
 		}
 
 		for _, f := range gitExecFlags[sub] {
-			if w.Text == f || strings.HasPrefix(w.Text, f+"=") || (len(f) == 2 && f[1] != '-' && strings.HasPrefix(w.Text, f)) ||
+			if w.Text == f || strings.HasPrefix(w.Text, f+"=") || shortened(w.Text, f) || (len(f) == 2 && f[1] != '-' && strings.HasPrefix(w.Text, f)) ||
 				(sub == "rebase" && len(w.Text) > 2 && w.Text[0] == '-' && w.Text[1] != '-' && strings.ContainsAny(w.Text, "xi")) {
 				return Op{What: what, Deny: "the flag " + w.Text + " makes git run another program; ask your user to run it"}
 			}
@@ -959,6 +959,14 @@ func gitRunsNothing(sub string, rest []Word) Op {
 	}
 
 	return Op{}
+}
+
+// shortened says whether word is the flag written with fewer letters: git reads
+// --upload-pa as --upload-pack. A flag with a = in the list is one value of a
+// flag that is safe without it.
+func shortened(word, flag string) bool {
+	name, _, _ := strings.Cut(word, "=")
+	return len(name) > 2 && strings.HasPrefix(name, "--") && strings.HasPrefix(flag, name) && !strings.Contains(flag, "=")
 }
 
 // gitReadOnly allows a command whose flags all read; a value with a read

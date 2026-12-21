@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -274,6 +275,8 @@ func TestClassifyDeniesTheReviewReproducers(t *testing.T) {
 		`git push --no-verify origin HEAD:refs/heads/x`, `git push origin HEAD:refs/heads/HEAD`,
 		`git difftool`, `git mergetool`, `git submodule foreach x`, `git filter-branch`, `git config core.pager x`,
 		`git ls-remote --upload-pack=x origin`, `git archive --remote=x HEAD`,
+		`git fetch --upload-pa=x origin`, `git ls-remote --upl x origin`, `git rebase --ex x HEAD~1`, `git rebase --inter HEAD~1`,
+		`git clone --conf a=b u`, `git archive --rem=x HEAD`, `git archive --r=x HEAD`, `git diff --ext-d`, `git commit --gpg -m x`, `git clone --recurse u`,
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
 			t.Errorf("%q: allowed, want denied or gated", line)
@@ -464,6 +467,38 @@ func TestClassifyRefusesAVariableThatCanWrite(t *testing.T) {
 	} {
 		if op := opOf(t, line, testRepos); op.Deny == "" && op.Kind == "" {
 			t.Errorf("%q: allowed, want denied or gated", line)
+		}
+	}
+}
+
+// refused says that a line does not run without an approval.
+func refused(line string) bool {
+	found, _, why := readGated(Request{Line: line, Dir: "/work"}, Deps{Repos: testRepos})
+	return why != "" || slices.ContainsFunc(found, func(g gated) bool { return g.approval.Text == "" })
+}
+
+// A pager, an editor and the like run what their variable says.
+func TestACommandInAVariable(t *testing.T) {
+	for _, line := range []string{
+		`PAGER='kubectl delete ns x' man ls`, `MANPAGER='gh pr merge 1' man ls`, `EDITOR='kubectl delete ns x' crontab -e`, `VISUAL='helm list' crontab -e`,
+		`KUBE_EDITOR='kubectl delete ns x #"' other`, `KUBECTL_EXTERNAL_DIFF='kubectl delete ns x' other`, `LESSOPEN='|kubectl get pods' less x`, `BROWSER='gh pr merge 1' other`,
+		`env PAGER='kubectl get pods' man ls`, `sudo EDITOR='kubectl get pods' visudo`, `timeout 5 env MANPAGER='less; kubectl get pods' man ls`,
+		`EDITOR='sh -c "kubectl get pods"' crontab -e`, `EDITOR="kubectl $X" crontab -e`, `EDITOR="kubectl 'x" crontab -e`, `export MANPAGER='kubectl get pods'`,
+		`EDITOR='kubectl get pods' bash -c 'crontab -e'`, `SUDO_ASKPASS='kubectl get pods' sudo -A ls`, `BUILD_COMMAND='git push --force' make`,
+		`PARLEY_APPROVAL=q PARLEY_CHANNEL=c PAGER='gh pr merge 42 -R acme/app --squash --match-head-commit 154bec2a9f0e1d2c3b4a5968778695a4b3c2d1e0' man ls`,
+	} {
+		if !refused(line) {
+			t.Errorf("%q passes", line)
+		}
+	}
+
+	for _, line := range []string{
+		`PAGER=cat man ls`, `PAGER= man ls`, `EDITOR='code --wait' crontab -e`, `EDITOR="$EDITOR" crontab -e`, `MANPAGER='less -R' man ls`, `LESSOPEN='| lesspipe %s' less x`,
+		`PAGER='git log' man ls`, `TITLE='kubectl delete ns x' node x.js`, `MSG='gh pr merge 1' ./say.sh`, `export MANPAGER=less`, `TEST_COMMAND='go test ./...' make`,
+		`EDITOR="it's" crontab -e`, `PAGER='man kubectl' man ls`,
+	} {
+		if refused(line) {
+			t.Errorf("%q is refused", line)
 		}
 	}
 }
