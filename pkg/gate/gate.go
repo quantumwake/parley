@@ -36,6 +36,8 @@
 //   - gate.go: Check, the use case. It reads approvals through the
 //     Approvals port, marks them used on this machine through the Marker
 //     port, and records the use in the channel through the Recorder port.
+//   - ask.go: the question to the person at the terminal, for an agent CLI
+//     that can ask; github.go: the adapter of GitHub, which gives its facts.
 //   - marker.go: the file adapter of Marker, and the fakes of Marker,
 //     Approvals, Recorder and Repos; gitrepo.go: the file adapter of Repos.
 //   - pkg/plugin/gateevidence.go: the adapter of Approvals and Recorder on
@@ -110,6 +112,7 @@ type Deps struct {
 	Marker    Marker
 	Recorder  Recorder
 	Repos     Repos
+	GitHub    GitHub // the facts of a question to the person at the terminal; nil when nothing asks
 }
 
 // Request is one command to check.
@@ -118,11 +121,15 @@ type Request struct {
 	Dir     string    // where it runs; "" when not known
 	Session string    // the session that runs it
 	Now     time.Time // the time of the check
+	// CanAsk says that the agent CLI shows a question to the person at the
+	// terminal, and runs nothing when no person answers.
+	CanAsk bool
 }
 
 // Result is the gate's answer. It prints as one line of JSON.
 type Result struct {
 	Allow  bool   `json:"allow"`
+	Ask    bool   `json:"ask,omitempty"` // the person at the terminal decides; Reason is the question
 	Reason string `json:"reason"`
 	Exit   int    `json:"-"`
 }
@@ -145,13 +152,17 @@ func Check(ctx context.Context, req Request, d Deps) Result {
 		return refuse(fmt.Sprintf("the command is longer than %d KB. Put the text in a file first", maxLine/1024))
 	}
 
-	found, why := gatedIn(ctx, req, d)
+	found, others, why := gatedIn(ctx, req, d)
 	if why != "" {
 		return refuse(why)
 	}
 
 	if len(found) == 0 {
 		return allow("not a gated command")
+	}
+
+	if req.CanAsk && !namesApproval(found) {
+		return askPerson(ctx, req, d, found, others)
 	}
 
 	kind, qid, channel, why := oneApproval(found)
@@ -168,44 +179,58 @@ const maxLine = 256 * 1024
 
 // gatedIn finds the gated commands of the line, or why it is refused. It ends
 // with ctx: a hook that takes too long lets the command run.
-func gatedIn(ctx context.Context, req Request, d Deps) ([]gated, string) {
+// others are the programs of the line that are not gated. A cd is none of them:
+// the reader follows it.
+func gatedIn(ctx context.Context, req Request, d Deps) (found []gated, others []string, why string) {
 	type answer struct {
-		found []gated
-		why   string
+		found  []gated
+		others []string
+		why    string
 	}
 	done := make(chan answer, 1)
 	go func() {
-		found, why := readGated(req, d)
-		done <- answer{found, why}
+		found, others, why := readGated(req, d)
+		done <- answer{found, others, why}
 	}()
 
 	select {
 	case a := <-done:
-		return a.found, a.why
+		return a.found, a.others, a.why
 	case <-ctx.Done():
-		return nil, "the gate did not finish in time. Write the command more simply"
+		return nil, nil, "the gate did not finish in time. Write the command more simply"
 	}
 }
 
-func readGated(req Request, d Deps) ([]gated, string) {
+func readGated(req Request, d Deps) (found []gated, others []string, why string) {
 	cmds, err := Parse(req.Line, req.Dir)
 	if err != nil {
-		return nil, err.Error() + "; write it plainly"
+		return nil, nil, err.Error() + "; write it plainly"
 	}
 
-	var found []gated
 	for _, c := range cmds {
 		op := Classify(c, d.Repos)
-		if op.Deny != "" {
-			return nil, op.What + ": " + op.Deny
-		}
-
-		if op.Kind != "" {
+		switch {
+		case op.Deny != "":
+			return nil, nil, op.What + ": " + op.Deny
+		case op.Kind != "":
 			found = append(found, gated{op: op, approval: c.Env[EnvApproval], channel: c.Env[EnvChannel]})
+		default:
+			others = append(others, c.Program())
 		}
 	}
 
-	return found, ""
+	return found, others, ""
+}
+
+// namesApproval says whether a command of the line names an approval of Slack.
+func namesApproval(found []gated) bool {
+	for _, g := range found {
+		if g.approval != (Word{}) || g.channel != (Word{}) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // oneApproval is the one approval that every gated command of a line names.

@@ -52,6 +52,8 @@ type Op struct {
 	Head   string // the commit the command pins (merge: --match-head-commit)
 	Tag    string
 	Target string // delete: the branch, tag, repo or API path
+	Run    string // release: the workflow it starts
+	Notes  string // what a question adds: a flag that changes what the step does
 	reads  bool   // it only reads, whatever its words are
 }
 
@@ -324,7 +326,6 @@ var ghReads = map[string]bool{
 var (
 	ghPRMerge = newFlags("-R --repo -b --body -F --body-file -t --subject -A --author-email --match-head-commit")
 	ghRelease = newFlags("-R --repo --target -n --notes -F --notes-file -t --title --discussion-category --notes-start-tag --tag --latest")
-	ghRepoDel = newFlags("-R --repo")
 	ghAPI     = newFlags("-X --method -f -F --field --raw-field -H --header --input -q --jq -t --template --hostname -p --preview --cache")
 	ghWFRun   = newFlags("-R --repo -r --ref -f -F --raw-field --field")
 	ghEdit    = newFlags("-R --repo -b --body -F --body-file -t --title -B --base -m --milestone --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer --add-project --remove-project")
@@ -431,7 +432,7 @@ func ghCommand(group, sub string, rest []Word) Op {
 	case "gh release delete":
 		return ghReleaseDelete(ghRelease.parse(rest))
 	case "gh repo delete":
-		return ghRepoDelete(ghRepoDel.parse(rest))
+		return Op{What: what, Deny: neverRepo}
 	case "gh workflow run":
 		return ghWorkflow(ghWFRun.parse(rest))
 	case "gh pr edit", "gh issue edit":
@@ -559,6 +560,16 @@ func ghMerge(p parsed) Op {
 	}
 
 	op.Head = strings.ToLower(head)
+	for _, f := range [][3]string{
+		{"--auto", "", "GitHub merges it later, when its checks pass"},
+		{"--admin", "", "it skips the rules of the branch"},
+		{"--delete-branch", "-d", "it deletes the branch of the PR"},
+	} {
+		if p.has(f[0], f[1]) {
+			op.Notes += ", " + f[0] + " (" + f[2] + ")"
+		}
+	}
+
 	return op
 }
 
@@ -615,23 +626,23 @@ func ghReleaseDelete(p parsed) Op {
 		return deny(op, "name one tag")
 	}
 
+	if p.has("--cleanup-tag") {
+		return deny(op, neverTag)
+	}
+
 	op.Repo, op.Target = repo, p.pos[0].Text
 	return op
 }
 
-func ghRepoDelete(p parsed) Op {
-	op := ghNoHost(Op{Kind: Delete, What: "gh repo delete"}, p)
-	if op.Deny != "" {
-		return op
-	}
+// The steps that no yes allows: they cannot be undone.
+const (
+	neverRepo = "an agent never deletes a repo, also with an approval; ask your user to do it on GitHub"
+	neverTag  = "an agent never deletes the tag of a release, also with an approval; ask your user to do it"
+	neverMain = "a delete of main or master is never allowed"
+)
 
-	if len(p.pos) != 1 || !repoRe.MatchString(p.pos[0].Text) || p.has("-R", "--repo") {
-		return deny(op, "name the repo once, as owner/name")
-	}
-
-	op.Repo, op.Target = p.pos[0].Text, p.pos[0].Text
-	return op
-}
+// releaseTag is a tag such as v1.2.3, or a ref below refs/tags.
+var releaseTag = regexp.MustCompile(`^(refs/tags/.*|tags/.*|[vV]?[0-9]+(\.[0-9]+)+([-+].*)?|[vV][0-9]+)$`)
 
 // ghWorkflow is any `gh workflow run`: a workflow can release or deploy,
 // whatever its name, so each run needs a release approval with the tag and
@@ -653,6 +664,14 @@ func ghWorkflow(p parsed) Op {
 
 	f := p.fields()
 	op.Repo, op.Tag = repo, firstOf(f, "tag", "version")
+	if len(p.pos) == 1 {
+		op.Run = p.pos[0].Text
+	}
+
+	if ref, n := p.one("-r", "--ref"); n > 0 {
+		op.Run += "@" + ref
+	}
+
 	op.Head = strings.ToLower(firstOf(f, "sha", "head", "commit"))
 	if op.Tag == "" || !headRe.MatchString(op.Head) || len(p.pos) != 1 {
 		return deny(op, "name one workflow, and give it -f tag=<tag> and -f sha=<the full commit id>")
@@ -745,7 +764,7 @@ func ghAPICall(p parsed) Op {
 	case method == "GET":
 		return Op{}
 	case method == "DELETE":
-		return Op{Kind: Delete, What: "gh api -X DELETE", Target: endpoint, Repo: m[1]}
+		return ghAPIDelete(endpoint, m[1])
 	}
 
 	return ghAPIWrite(endpoint, method, f, p)
@@ -754,6 +773,22 @@ func ghAPICall(p parsed) Op {
 // ghAPINames says whether the name of a flag is decided by the shell.
 func ghAPINames(p parsed) bool {
 	return p.dynFlag || len(p.pos) == 1 && p.pos[0].Dynamic && p.pos[0].Lead == ""
+}
+
+func ghAPIDelete(endpoint, repo string) Op {
+	op := Op{Kind: Delete, What: "gh api -X DELETE", Target: endpoint, Repo: repo}
+	rest := strings.TrimPrefix(strings.ToLower(endpoint), "repos/"+strings.ToLower(repo))
+	ref, isRef := strings.CutPrefix(rest, "/git/refs/")
+	switch {
+	case rest == "":
+		return deny(op, neverRepo)
+	case isRef && strings.HasPrefix(ref, "tags"):
+		return deny(op, neverTag)
+	case isRef && (ref == "heads/main" || ref == "heads/master"):
+		return deny(op, neverMain)
+	}
+
+	return op
 }
 
 // ghAPIWrite is a write of gh api that a person can approve: a merge or a
@@ -1064,6 +1099,8 @@ func pushDelete(target, repo string, twice bool) Op {
 		return deny(op, "use --delete <branch> or :<branch>, not both")
 	case !branchRe.MatchString(op.Target) || strings.Contains(op.Target, "..") || lower == "main" || lower == "master" || lower == "head":
 		return deny(op, "a delete of main, master, HEAD or a name that is not plain is never allowed")
+	case releaseTag.MatchString(op.Target):
+		return deny(op, neverTag)
 	case repo == "":
 		return deny(op, "the gate cannot tell which repo the remote is")
 	}

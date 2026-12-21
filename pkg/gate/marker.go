@@ -137,3 +137,26 @@ func (f *FakeRecorder) RecordUse(_ context.Context, channel, qid string, _ Actio
 	f.Used = append(f.Used, channel+" "+qid)
 	return nil
 }
+
+// FakeGitHub is GitHub from fixed values, for tests.
+type FakeGitHub struct {
+	Pulls   map[string]Pull // "owner/name#1"
+	Commits map[string]bool // "owner/name@<id>"
+	Main    map[string]string
+	Err     error
+}
+
+// Pull answers from Pulls.
+func (f FakeGitHub) Pull(_ context.Context, repo string, n int) (Pull, error) {
+	return f.Pulls[fmt.Sprintf("%s#%d", repo, n)], f.Err
+}
+
+// HasCommit answers from Commits.
+func (f FakeGitHub) HasCommit(_ context.Context, repo, sha string) (bool, error) {
+	return f.Commits[repo+"@"+sha], f.Err
+}
+
+// DefaultBranch answers from Main.
+func (f FakeGitHub) DefaultBranch(_ context.Context, repo string) (string, error) {
+	return f.Main[repo], f.Err
+}

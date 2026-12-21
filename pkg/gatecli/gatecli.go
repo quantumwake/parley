@@ -102,7 +102,7 @@ func gateCheck(args []string, g IO) int {
 	}
 
 	dir, _ := g.Getwd()
-	return printResult(g.Stdout, checkLine(g, strings.Join(args, " "), dir, sessionOf(g, "")))
+	return printResult(g.Stdout, checkLine(g, strings.Join(args, " "), dir, sessionOf(g, ""), false))
 }
 
 // sessionOf is the session of the check: the one a host or PARLEY_SESSION
@@ -119,10 +119,10 @@ func sessionOf(g IO, hookSession string) string {
 	return g.Derived()
 }
 
-func checkLine(g IO, line, dir, session string) gate.Result {
+func checkLine(g IO, line, dir, session string, canAsk bool) gate.Result {
 	ctx, cancel := context.WithTimeout(context.Background(), gateDeadline)
 	defer cancel()
-	return gate.Check(ctx, gate.Request{Line: line, Dir: dir, Session: session, Now: g.Now()}, g.Deps(session))
+	return gate.Check(ctx, gate.Request{Line: line, Dir: dir, Session: session, Now: g.Now(), CanAsk: canAsk}, g.Deps(session))
 }
 
 func printResult(w io.Writer, r gate.Result) int {
@@ -147,6 +147,16 @@ type hookInput struct {
 	Cwd            string          `json:"cwd"`
 	ToolInput      json.RawMessage `json:"tool_input"`
 	ToolInputCamel json.RawMessage `json:"toolInput"`
+
+	// What tells the CLIs and their modes apart (ask.go).
+	HookEventName       string `json:"hook_event_name"`
+	HookEventNameCamel  string `json:"hookEventName"`
+	PermissionMode      string `json:"permission_mode"`
+	PermissionModeCamel string `json:"permissionMode"`
+	PromptID            string `json:"prompt_id"`      // Claude Code
+	TurnID              string `json:"turn_id"`        // Codex
+	Model               string `json:"model"`          // Codex
+	CursorVersion       string `json:"cursor_version"` // Cursor
 }
 
 // gateHook reads a hook's JSON and answers in the host's form. A tool call
@@ -173,7 +183,7 @@ func gateHook(host string, g IO) int {
 		dir, _ = g.Getwd()
 	}
 
-	return hookReply(host, g, checkLine(g, line, dir, sessionOf(g, session)))
+	return hookReply(host, g, checkLine(g, line, dir, sessionOf(g, session), in.canAsk(host)))
 }
 
 // commandOf is the shell command of a tool call: tool_input.command as text,
@@ -212,13 +222,21 @@ func commandOf(in hookInput) (string, bool) {
 // hookReply writes the host's reply. A deny is exit 2 with the reason on
 // stderr, which each of the four CLIs reads as a block; stdout carries the
 // same decision in the host's JSON. An allow writes no decision, so the
-// CLI's own permission rules still apply.
+// CLI's own permission rules still apply. An ask is exit 0 with the question:
+// only Claude Code and Grok get one (ask.go), and both read this form.
 func hookReply(host string, g IO, r gate.Result) int {
 	if r.Allow {
 		if host == "cursor" {
 			fmt.Fprintln(g.Stdout, "{}")
 		}
 
+		return 0
+	}
+
+	if r.Ask {
+		writeJSONLine(g.Stdout, map[string]any{"hookSpecificOutput": map[string]any{
+			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": r.Reason,
+		}})
 		return 0
 	}
 
@@ -257,7 +275,7 @@ func gateRun(args []string, g IO) int {
 	}
 
 	dir, _ := g.Getwd()
-	r := checkLine(g, line, dir, sessionOf(g, ""))
+	r := checkLine(g, line, dir, sessionOf(g, ""), false)
 	if !r.Allow {
 		printResult(g.Stderr, r)
 		return r.Exit
