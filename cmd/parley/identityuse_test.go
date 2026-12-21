@@ -121,3 +121,84 @@ func TestTheIdentityOfTheMachineIsNotForAnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Where the machine records and reads is not for an agent either. It can read
+// the settings, and a script can change them.
+func TestTheDirectoryOfTheMachineIsNotForAnAgent(t *testing.T) {
+	linkWorld(t)
+	if err := profileCreate([]string{"key", "--auth", "keypair", "--directory", "https://old.example.com", "--statefs-ai", "https://ai.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { plugin.SetProfileFlag("") })
+	for _, layout := range []string{"profile", "before profiles"} {
+		file := profile.PathsFor("key").Config
+		plugin.SetProfileFlag("key")
+		if layout != "profile" {
+			plugin.SetProfileFlag("")
+			t.Setenv("PARLEY_HOME", t.TempDir())
+			t.Setenv("STATEFS_DIRECTORY", "")
+			t.Setenv("STATEFS_AI_APP", "")
+			file = filepath.Join(t.TempDir(), "config.json")
+			t.Setenv("STATEFS_AI_CONFIG", file)
+			if err := os.WriteFile(file, []byte(`{"directory":"https://old.example.com","statefs_ai":"https://ai.example.com"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		read := func() string {
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			return string(b)
+		}
+		run := func(host string, args ...string) (out string, err error) {
+			t.Setenv("CLAUDE_CODE_SESSION_ID", host)
+			out = captureStdout(t, func() { err = cmdConfig(args) })
+			return out, err
+		}
+
+		before := read()
+		for want, all := range map[string][][]string{
+			"the directory of":          {{"--directory", "https://new.example.com"}, {"--directory="}, {"--directory", "https://new.example.com", "--gate", "a=true"}},
+			"the statefs.ai address of": {{"--statefs-ai", "https://new.example.com"}, {"--statefs-ai="}, {"--no-gates", "--statefs-ai", "https://new.example.com"}},
+		} {
+			for _, args := range all {
+				if _, err := run("s-own", args...); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), want) || read() != before {
+					t.Errorf("%s, an agent, %v: %v\n%s", layout, args, err, read())
+				}
+			}
+		}
+
+		if out, err := run("s-own"); err != nil || !strings.Contains(out, "https://old.example.com") || read() != before {
+			t.Errorf("%s, an agent reads: %v\n%s", layout, err, out)
+		}
+
+		for _, args := range [][]string{{"--directory", "https://new.example.com"}, {"--statefs-ai", "https://newai.example.com"}} {
+			if _, err := run("", args...); err != nil || !strings.Contains(read(), args[1]) {
+				t.Errorf("%s, a script, %v: %v\n%s", layout, args, err, read())
+			}
+		}
+	}
+
+	if err := errors.Join(os.MkdirAll(profile.Home(), 0o700), os.WriteFile(profile.DefaultPinPath(), []byte("sso"), 0o600)); err != nil { // for inProject's last check
+		t.Fatal(err)
+	}
+}
+
+// The first enrollment of a profile with no directory says its directory.
+func TestAnAgentDoesNotGiveAProfileItsDirectory(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	env := plugin.Env{IdentityPath: filepath.Join(t.TempDir(), "none"), Profile: plugin.Profile{Name: "key", Source: profile.SourceDefault}}
+	cur := plugin.Config{Identity: env.IdentityPath}
+	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("no directory: %v", err)
+	}
+
+	cur.Directory = "https://d.example.com"
+	if err := enrollForPerson(env, cur, "/elsewhere/identity", false); err != nil {
+		t.Errorf("one more key: %v", err)
+	}
+}

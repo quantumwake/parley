@@ -23,9 +23,10 @@ its GitHub release.
 - `parley login` says where you sign in, and with which profile, before the sign-in.
 - **Who the machine or a project acts as is not for an agent session to say.** Version
   0.9.1 made this rule for profiles. Now it is the same for `parley enroll` when the new
-  key becomes the default, for `parley identity use` without `--session`, and for
-  `parley profile create <name> --use`. An agent session is refused, and shows the user
-  what to run. It can still choose for its own session, and make a key in a new profile
+  key becomes the default, for `parley identity use` without `--session`, for
+  `parley profile create <name> --use`, and for `parley config` with `--directory` or
+  `--statefs-ai`. An agent session is refused, and shows the user what to run. It can
+  still read these settings. It can still choose for its own session, and make a key in a new profile
   that nothing uses yet. A script works as before.
 - In an agent session, `--session` of `parley profile use` and `parley identity use` is
   the session that the agent's host names. `PARLEY_SESSION` does not choose another one

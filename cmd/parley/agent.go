@@ -97,6 +97,17 @@ func atTerminal(what string) error {
 	return nil
 }
 
+// notForAgent refuses an agent session that would change what other sessions
+// use: who they act as, and where they record and read. A script can still
+// change it, so this asks for no terminal.
+func notForAgent(what string) error {
+	if plugin.AgentHost() == "" {
+		return nil
+	}
+
+	return atTerminal(what)
+}
+
 // signIn is `parley login` for the profile. Tests replace it.
 var signIn = func(ctx context.Context, env plugin.Env, p *prompt, out io.Writer) error {
 	return login(ctx, env, []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, out)

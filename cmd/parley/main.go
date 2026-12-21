@@ -879,17 +879,19 @@ func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault 
 		out = identityfile.DefaultPath()
 	}
 
-	isDefault := makeDefault || out == plugin.DefaultIdentityPath(env) || cur.Identity == ""
-	if plugin.AgentHost() == "" || !isDefault {
+	// The first enrollment also says the directory of a profile with none.
+	isDefault := makeDefault || out == plugin.DefaultIdentityPath(env) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
+	err := notForAgent("the identity that this machine acts as")
+	if err == nil || !isDefault {
 		return nil
 	}
 
 	named := env.Profile.Named() && (env.Profile.Source == profile.SourceFlag || env.Profile.Source == profile.SourceEnv)
-	if _, err := os.Stat(env.IdentityPath); named && os.IsNotExist(err) {
+	if _, serr := os.Stat(env.IdentityPath); named && os.IsNotExist(serr) {
 		return nil
 	}
 
-	return fmt.Errorf("%w. For a key that nothing uses yet: parley profile create <name> --auth keypair --directory <URL>, then parley --profile <name> enroll", atTerminal("the identity that this machine acts as"))
+	return fmt.Errorf("%w. For a key that nothing uses yet: parley profile create <name> --auth keypair --directory <URL>, then parley --profile <name> enroll", err)
 }
 
 func enrollTenantDefault(env plugin.Env) string {
@@ -991,8 +993,10 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		// An agent chooses for its own session only, as in `profile use`. A
 		// script can still choose the rest.
 		host := ownSession()
-		if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own && plugin.AgentHost() != "" {
-			return atTerminal("the identity of a project, another session or this machine")
+		if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
+			if err := notForAgent("the identity of a project, another session or this machine"); err != nil {
+				return err
+			}
 		}
 
 		id, err := plugin.ResolveIdentity(positional[0])
@@ -1602,16 +1606,23 @@ func cmdConfig(args []string) error {
 	}
 
 	cfg := plugin.LoadConfig()
-	set := false
+	set, moved := false, ""
 	fs.Visit(func(f *flag.Flag) {
 		set = true
 		switch f.Name {
 		case "directory":
-			cfg.Directory = strings.TrimRight(*dir, "/")
+			cfg.Directory, moved = strings.TrimRight(*dir, "/"), "the directory of this machine or profile"
 		case "statefs-ai":
-			cfg.StatefsAI = strings.TrimRight(*ai, "/")
+			cfg.StatefsAI, moved = strings.TrimRight(*ai, "/"), "the statefs.ai address of this machine or profile"
 		}
 	})
+
+	// Nothing is saved yet, so a gate on the same line is not saved either.
+	if moved != "" {
+		if err := notForAgent(moved); err != nil {
+			return err
+		}
+	}
 
 	// Clearing comes first whatever the order on the command line, so
 	// `--no-gates --gate x=y` means what it looks like: replace them.

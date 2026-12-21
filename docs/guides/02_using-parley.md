@@ -948,7 +948,9 @@ The [command reference](../../cmd/parley/README.md#configuration) lists
 every variable.
 
 - `parley config` shows where parley is enrolled. It also sets the
-  directory, the statefs.ai app, and delivery gates.
+  directory, the statefs.ai app, and delivery gates. The directory and the
+  statefs.ai app are for a person or a script: an agent session can only read
+  them.
 - `parley scope` shows if parley is on in this directory, and why.
   `parley scope off` and `parley enable --project` choose where parley is
   on ([guide](03_where-parley-is-on.md)).
