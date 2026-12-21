@@ -81,11 +81,9 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	if guide {
-		if env, err = personHere(ctx, env, p); err != nil {
+		if env, err = guideStart(ctx, env, p, os.Stdout); err != nil {
 			return err
 		}
-
-		fmt.Fprint(os.Stdout, signInAt(env))
 	}
 
 	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
@@ -112,13 +110,15 @@ func cmdLogin(ctx context.Context, args []string) error {
 	return nil
 }
 
-// signInAt says where the person signs in. They did not have to name it.
-func signInAt(env plugin.Env) string {
-	if !plugin.UsesOIDC(env) {
-		return "" // the sign-in refuses this one
+// guideStart is personHere, and says where the person signs in: they did not
+// have to name it.
+func guideStart(ctx context.Context, env plugin.Env, p *prompt, out io.Writer) (plugin.Env, error) {
+	env, err := personHere(ctx, env, p)
+	if err == nil && plugin.UsesOIDC(env) { // the sign-in refuses any other
+		fmt.Fprintf(out, "You sign in at %s, with the profile %s.\n", plainText(env.Directory), env.Profile.Label())
 	}
 
-	return fmt.Sprintf("You sign in at %s, with the profile %s.\n", plainText(env.Directory), env.Profile.Label())
+	return env, err
 }
 
 // personHere is the profile that a person at a terminal signs in with. Where an

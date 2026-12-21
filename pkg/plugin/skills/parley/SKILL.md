@@ -173,11 +173,11 @@ session on this machine runs one. `parley disarm` stops only this one.
 parley whoami                   # who this session acts as, and what chose it
 parley identity list            # identities in this profile; * is the one in use
 parley identity use <name> --session   # this session only
-parley identity use <name> --project   # this working directory
 ```
 
-With no flag, `identity use` changes the profile's default for every
-session: do that only when the user asks. The channel, post and work
+The identity of a project (`--project`) and of the whole machine (no flag)
+is for the user: parley refuses both in an agent session. Give the user the
+command for their own terminal. The channel, post and work
 commands, `whoami`, the hooks and the wait act as one identity, chosen in
 this order: a command's own
 `--identity`, `STATEFS_KEY_FILE`, `PARLEY_IDENTITY`, the session pin, the

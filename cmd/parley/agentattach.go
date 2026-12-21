@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,6 +36,8 @@ import (
 func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) (err error) {
 	name, rest := leadingArg(args)
 	fs := flag.NewFlagSet("agent attach", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // main says the error, without the link
+	askLink := fs.Bool("link", false, "with an enrollment link: "+enrollURLEnv+", or parley asks for it")
 	as := fs.String("as", "", "the name of the profile that holds the key (default: the agent's name)")
 	capsFlag := fs.String("caps", "", "what the new key may do: some of read,write,own (default: what the agent's other keys may do)")
 	var place agentPlace
@@ -46,7 +49,14 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	if name == "" && fs.NArg() == 1 {
 		name = fs.Arg(0)
 	} else if fs.NArg() > 0 {
-		return fmt.Errorf("agent attach: unexpected %q", fs.Arg(0))
+		return fmt.Errorf("agent attach: unexpected %q", withoutLink(fs.Args())[0])
+	}
+
+	// A link in the environment is not in the list of processes.
+	if given := os.Getenv(enrollURLEnv); name == "" && given != "" {
+		name, *askLink = given, true
+	} else if *askLink && name != "" && !isLink(name) {
+		return errors.New("agent attach: give the name of an agent or --link, not both")
 	}
 
 	link := linkAttach{env: env, as: *as, p: p, out: out}
@@ -60,6 +70,8 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 				return err
 			}
 		}
+	} else if *askLink {
+		// it is asked below
 	} else if err := personProfile(env, "agent attach"); err != nil {
 		return err
 	}
@@ -69,14 +81,22 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	if err := atTerminal("a new key for an agent"); err != nil {
-		if isLink(name) {
+		if isLink(name) || *askLink {
 			env = plugin.Env{} // no profile of this machine has a part in it
 		}
 
 		return place.forPerson(err, env, "agent attach", withoutLink(args))
 	}
 
-	if isLink(name) {
+	if *askLink && name == "" {
+		if link.req, err = link.ask(); errors.Is(err, errInterrupted) || errors.Is(err, errNoAnswer) {
+			return link.stopped(ctx, err)
+		} else if err != nil {
+			return err
+		}
+	}
+
+	if isLink(name) || *askLink {
 		return link.run(ctx, place)
 	}
 

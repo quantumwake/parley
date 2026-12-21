@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
@@ -583,8 +584,8 @@ func profileUse(args []string) error {
 			return err
 		}
 		fmt.Printf("this session uses profile %s\n", name)
-		if by := strings.TrimSpace(os.Getenv("PARLEY_SESSION")); by != "" && by != here.sessionID && !here.terminal {
-			fmt.Printf("note: PARLEY_SESSION is %s in this shell, so commands here act for that session and not for %s\n", by, here.sessionID)
+		if !here.terminal {
+			noteOtherSession(here.sessionID)
 		}
 	}
 
@@ -639,14 +640,45 @@ func readPassphrase(file string) (string, error) {
 		return firstLine(string(b), "passphrase file "+file+" is empty")
 	}
 
-	fmt.Fprint(os.Stderr, "passphrase for this enrollment link: ")
-	b, err := term.ReadPassword(os.Stdin.Fd())
-	fmt.Fprintln(os.Stderr)
+	s, err := readSecret("passphrase for this enrollment link: ")
 	if err != nil {
 		return "", err
 	}
 
-	return firstLine(string(b), "no passphrase given")
+	return firstLine(s, "no passphrase given")
+}
+
+// readSecret reads one line from the terminal and does not show it. Ctrl+C
+// ends the question, as it does in prompt.line, and the terminal shows what is
+// typed again.
+func readSecret(question string) (string, error) {
+	fd := os.Stdin.Fd()
+	before, err := term.GetState(fd)
+	if err != nil {
+		return "", errNoAnswer
+	}
+
+	fmt.Fprint(os.Stderr, question)
+	defer fmt.Fprintln(os.Stderr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	type answer struct {
+		b   []byte
+		err error
+	}
+
+	got := make(chan answer, 1)
+	go func() {
+		b, err := term.ReadPassword(fd)
+		got <- answer{b, err}
+	}()
+	select {
+	case <-ctx.Done():
+		_ = term.Restore(fd, before)
+		return "", errInterrupted
+	case a := <-got:
+		return string(a.b), a.err
+	}
 }
 
 func phraseFromStdin(r io.Reader, wait time.Duration) (string, error) {

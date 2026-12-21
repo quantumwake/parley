@@ -656,7 +656,7 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	if ended.SeatStays {
-		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", agent, whose)
+		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", plainText(agent), plainText(whose))
 		fmt.Fprintln(out, "Its seat stays, because it owns channels. What it already holds works for some minutes, and an agent that works against you can use them to add a key to itself and go on.")
 		fmt.Fprintln(out, "Only the end of the seat stops it for sure. For that, an operator of the directory gives its channels another owner; then run this command again.")
 	} else {

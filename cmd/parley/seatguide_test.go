@@ -523,8 +523,9 @@ func TestLoginOnANewMachine(t *testing.T) {
 		return profile.Create(profile.File{Version: profile.Version, Name: args[0], Directory: args[2], Network: profile.Network{Scope: "any"},
 			Auth: profile.Auth{Kind: profile.AuthOIDC, Issuer: "https://id.example.com", ClientID: "parley"}})
 	}
-	if got, _ := personHere(context.Background(), plugin.EnvFromProcess(), nil); signInAt(got) != "You sign in at "+got.Directory+", with the profile "+got.Profile.Name+".\n" || got.Directory == "" {
-		t.Errorf("before the sign-in: %q", signInAt(got))
+	var where bytes.Buffer
+	if got, _ := guideStart(context.Background(), plugin.EnvFromProcess(), nil, &where); where.String() != "You sign in at "+got.Directory+", with the profile "+got.Profile.Name+".\n" || got.Directory == "" {
+		t.Errorf("before the sign-in: %q", where.String())
 	}
 
 	got, err := personHere(context.Background(), plugin.EnvFromProcess(), nil)
@@ -785,7 +786,7 @@ func TestSeatGuideNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := strings.Join(project.notes(env), ""); !strings.Contains(got, " is the main checkout. Its worktrees use it too, from their next command.") || strings.Contains(got, "and sessions") {
+	if got := strings.Join(project.notes(env), ""); !strings.Contains(got, shop+" is the main checkout. Its worktrees use it too, from their next command.") || strings.Contains(got, "and sessions") {
 		t.Errorf("worktrees: %s", got)
 	}
 

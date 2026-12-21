@@ -3,6 +3,9 @@ package enroll
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,5 +141,25 @@ func TestParseURLNeverShowsTheLink(t *testing.T) {
 		if r, err := ParseURL(s); err != nil || r.Agent != want || r.Token != "en_a" {
 			t.Errorf("%q: %+v, %v", s, r, err)
 		}
+	}
+}
+
+// An enrollment goes to the directory of the link and to no other address.
+func TestEnrollStaysAtTheDirectory(t *testing.T) {
+	for _, code := range []int{301, 302, 303, 307, 308} {
+		asked := 0
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			asked++
+			_, _ = w.Write([]byte(`{"authenticator":{"username":"else"}}`))
+		}))
+		dir := httptest.NewServer(http.RedirectHandler(other.URL+"/auth/enroll?token=en_secret", code))
+		path := filepath.Join(t.TempDir(), "identity")
+		_, err := Enroll(context.Background(), Request{Directory: dir.URL, Token: "en_secret"}, Options{Path: path, Passphrase: "two words"})
+		if _, serr := os.Stat(path); err == nil || asked != 0 || serr == nil || !strings.Contains(err.Error(), "does not go to another address") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%d: %v, the other address was asked %d times", code, err, asked)
+		}
+
+		dir.Close()
+		other.Close()
 	}
 }

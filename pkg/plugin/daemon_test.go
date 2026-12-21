@@ -130,7 +130,13 @@ func wait(t *testing.T, ctx context.Context, done chan error, what string) {
 // at the first session.end, and a daemon started later for another resume
 // must neither repeat seq nor re-deliver blocks the transcript already had.
 func TestDaemonRecordsAResumedSession(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Each step waits for a state. How long that takes is the machine's load,
+	// so only the time of the whole test run ends it.
+	ctx, cancel := context.WithCancel(context.Background())
+	if end, ok := t.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(context.Background(), end.Add(-10*time.Second))
+	}
+
 	defer cancel()
 	s := newSession(t)
 

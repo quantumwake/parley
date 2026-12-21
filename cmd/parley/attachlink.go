@@ -30,8 +30,12 @@ import (
 	"github.com/quantumwake/parley/pkg/profile"
 )
 
-// askPassphrase asks for the second secret of a protected link. Tests replace it.
-var askPassphrase = func() (string, error) { return readPassphrase("") }
+// askPassphrase asks for the second secret of a protected link, and askSecret
+// for the link. Neither shows on the terminal. Tests replace them.
+var (
+	askPassphrase = func() (string, error) { return readPassphrase("") }
+	askSecret     = readSecret
+)
 
 // noNameYet stands where the name of the agent goes, for a link without one.
 const noNameYet = "of the link"
@@ -68,8 +72,38 @@ func attachTarget(link string) (enroll.Request, error) {
 		return req, errors.New("agent attach: that link is an invitation, which makes a new agent. Use it with `parley setup`, \"With an enrollment URL\"")
 	}
 
+	// The name goes into the summary, so no other words can be in it.
+	if !req.ValidAgent() {
+		return req, errors.New("agent attach: the agent that the link names cannot be the name of an agent. Do not use this link")
+	}
+
 	return req, nil
 }
+
+// ask reads the link from the terminal, without showing it.
+func (l linkAttach) ask() (enroll.Request, error) {
+	if l.p == nil {
+		return enroll.Request{}, errNobodyForLink
+	}
+
+	for range tries {
+		s, err := askSecret("Paste the enrollment link, and press Enter (it does not show): ")
+		if err != nil {
+			return enroll.Request{}, err
+		}
+
+		req, err := attachTarget(strings.Trim(strings.TrimSpace(s), `'"`))
+		if err == nil {
+			return req, nil
+		}
+
+		fmt.Fprintln(l.out, err)
+	}
+
+	return enroll.Request{}, errors.New("agent attach: no link was given, and nothing changed")
+}
+
+var errNobodyForLink = errors.New("agent attach asks before it uses the link, and there is nobody to ask here. Run it in your own terminal")
 
 // linkAttach is one run of the command.
 type linkAttach struct {
@@ -85,7 +119,7 @@ type linkAttach struct {
 
 func (l linkAttach) run(ctx context.Context, place agentPlace) error {
 	if l.p == nil {
-		return errors.New("agent attach asks before it uses the link, and there is nobody to ask here. Run it in your own terminal")
+		return errNobodyForLink
 	}
 
 	scope, err := chooseScope("", l.req.Directory)
@@ -123,8 +157,11 @@ func (l linkAttach) run(ctx context.Context, place agentPlace) error {
 		fmt.Fprintln(l.out, line)
 	}
 
-	no, err := l.p.choose("Go ahead?", []choice{{Label: "Yes"}, {Label: "No, change nothing"}})
-	if err != nil || no == 1 {
+	if ai := l.req.StatefsAI; ai != "" {
+		fmt.Fprintf(l.out, "The link names statefs.ai %s. It stays off in the new profile.\n", plainText(ai))
+	}
+
+	if yes, err := l.yes(at); err != nil || !yes {
 		return l.stopped(ctx, err)
 	}
 
@@ -134,12 +171,39 @@ func (l linkAttach) run(ctx context.Context, place agentPlace) error {
 		err = l.attach(ctx)
 	}
 
+	if errors.Is(err, errInterrupted) { // at the passphrase
+		return l.stopped(ctx, err)
+	}
+
 	if err != nil {
 		return err
 	}
 
 	guide.done(at, l.plan.have.agent, l.plan)
 	return nil
+}
+
+// yes is the one yes. Where every agent on this machine would go to another
+// directory, the person types its name: Enter is too easy for that.
+func (l linkAttach) yes(at plugin.Env) (bool, error) {
+	if l.plan.place.use && l.plan.elsewhere(at) != "" {
+		host := at.Directory
+		if u, err := url.Parse(at.Directory); err == nil {
+			host = u.Host
+		}
+
+		_, err := l.p.ask("To go ahead, type the name of the new directory, "+host+". To stop, press Ctrl+C: ", func(s string) error {
+			if s != host {
+				return errors.New("that is not " + host)
+			}
+
+			return nil
+		})
+		return err == nil, err
+	}
+
+	no, err := l.p.choose("Go ahead?", []choice{{Label: "Yes"}, {Label: "No, change nothing"}})
+	return no == 0, err
 }
 
 // stopped is a "no" or Ctrl+C before the yes: neither is a failure.
@@ -200,7 +264,7 @@ func profileForAgent(agent, directory string) string {
 
 // lines say what happens before the place, one change each. Never the link.
 func (l linkAttach) lines(existing bool) []string {
-	agent, in := plainText(l.req.Agent), ", in the profile "+l.plan.have.profile
+	agent, in := l.req.Agent, ", in the profile "+l.plan.have.profile
 	if existing {
 		return []string{"use the key of the agent " + agent + " that this machine has already" + in + ". The link is not used"}
 	}
@@ -245,7 +309,11 @@ func (l *linkAttach) attach(ctx context.Context) error {
 	}
 
 	key := profile.PathsFor(prof).IdentityPath(profile.File{})
-	if err := l.keep(prof, res.Path, key); err != nil {
+	if made, err := l.keep(prof, res.Path, key); err != nil {
+		if !made { // the profile there is of somebody else, and so is its key
+			return l.undo(ctx, res.Username, "", res.Path, err)
+		}
+
 		if _, serr := os.Stat(key); serr != nil {
 			key = res.Path // it did not arrive
 		}
@@ -279,20 +347,32 @@ func (l linkAttach) redeem(ctx context.Context, path string) (res enroll.Result,
 	return res, err
 }
 
-// keep makes the profile and moves the key into it.
-func (l linkAttach) keep(prof, from, to string) error {
+// keep makes the profile and moves the key into it. made says that the profile
+// is of this run: another one can make it while the question waits.
+func (l linkAttach) keep(prof, from, to string) (made bool, err error) {
+	root := profile.PathsFor(prof).Root
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		return false, err
+	}
+
+	// Only one run can make the folder.
+	if err := os.Mkdir(root, 0o700); profileTaken(prof) || err != nil && !errors.Is(err, os.ErrExist) {
+		return false, fmt.Errorf("another command made the profile %s in the meantime", prof)
+	}
+
 	if err := profile.Create(profile.File{
 		Version: profile.Version, Name: prof, Directory: l.req.Directory, Tenant: l.req.Tenant,
 		Network: profile.Network{Scope: l.scope}, Auth: profile.Auth{Kind: profile.AuthKeypair},
 	}); err != nil {
-		return err
+		_ = os.Remove(root) // only when it is empty
+		return false, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return err
+		return true, err
 	}
 
-	return os.Rename(from, to)
+	return true, os.Rename(from, to)
 }
 
 // use signs in with the key, writes the organization that it is in, and puts

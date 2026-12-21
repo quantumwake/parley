@@ -867,7 +867,7 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		cancelCarry()
 		n := inheritMachineFollows(env)
 		defaultHandle := ensureDefaultHandle(env, hintedCWD())
-		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. This project: `--project`. Machine default: no flag.", cmd)
+		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. For this project or the whole machine, ask the user: a person does that in their own terminal.", cmd)
 		if UsesOIDC(env) {
 			// One sign-in, no identity files: nothing to switch to.
 			switchIdentity = fmt.Sprintf(" This profile acts as its one sign-in (`%s`); there are no other identities to switch to.", LoginHint(env))

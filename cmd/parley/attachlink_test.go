@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
 const helper = "acme.helper"
@@ -77,6 +79,12 @@ func TestAttachByLink(t *testing.T) {
 	f, paths, err := profile.Load(helper)
 	if err != nil || f.UsesOIDC() || f.Tenant != "acme" || f.Network.Scope != "loopback" || !holdsKey(helper, helper) {
 		t.Fatalf("the profile: %+v, %v", f, err)
+	}
+
+	for dir := filepath.Dir(paths.IdentityPath(f)); dir != profile.Home(); dir = filepath.Dir(dir) {
+		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 && dir != filepath.Dir(paths.Root) {
+			t.Errorf("%s: %v, %v", dir, fi.Mode(), err)
+		}
 	}
 
 	if fi, err := os.Stat(paths.IdentityPath(f)); err != nil || fi.Mode().Perm() != 0o600 {
@@ -148,7 +156,7 @@ func TestAttachByLinkChangesNothingWithoutAYes(t *testing.T) {
 // A link that does not name the agent says so, and the directory names it.
 func TestAttachByLinkWithoutAName(t *testing.T) {
 	_, shop, link := linkWorld(t)
-	link = strings.TrimSuffix(link, "&agent="+helper)
+	link = strings.TrimSuffix(link, "&agent="+helper) + "&tenant=beta&statefs_ai=https://ai.example"
 	said, err := byLink(t, "1\n", link, "--project")
 	if err != nil || chosenIn(t, "s-1", shop) != helper {
 		t.Fatalf("%v\n%s", err, said)
@@ -158,7 +166,10 @@ func TestAttachByLinkWithoutAName(t *testing.T) {
 		t.Errorf("one key, and not one line:\n%s", said)
 	}
 
-	has(t, said, "The link does not say the agent's name", "The agent of the link does not see its channels", "The agent acme.helper is ready")
+	has(t, said, "The link does not say the agent's name", "The agent of the link does not see its channels", "The agent acme.helper is ready", "The link names statefs.ai https://ai.example. It stays off")
+	if f, _, err := profile.Load(helper); err != nil || f.Tenant != "beta" || f.StatefsAI != nil {
+		t.Errorf("the organization of the link: %+v, %v", f, err)
+	}
 }
 
 // The page said one agent, and the directory gives another.
@@ -205,6 +216,213 @@ func TestAttachByLinkUndoes(t *testing.T) {
 	}
 }
 
+// lateReader answers after something else happened, as when the question waits.
+type lateReader struct {
+	first func()
+	rest  *strings.Reader
+}
+
+func (r *lateReader) Read(p []byte) (int, error) {
+	if r.first != nil {
+		r.first()
+		r.first = nil
+	}
+
+	return r.rest.Read(p)
+}
+
+// A profile that another run made while the question waited is not this run's
+// to end or to put aside.
+func TestAttachByLinkLeavesTheProfileOfAnotherRun(t *testing.T) {
+	for _, keyOnly := range []bool{false, true} {
+		d, shop, link := linkWorld(t)
+		dir, _, _ := strings.Cut(link, "/enroll")
+		key := profile.PathsFor(helper).IdentityPath(profile.File{})
+		other := func() {
+			if !keyOnly {
+				if err := profile.Create(profile.File{Version: profile.Version, Name: helper, Directory: dir, Auth: profile.Auth{Kind: profile.AuthKeypair}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			id, err := identityfile.Generate(helper)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := errors.Join(os.MkdirAll(filepath.Dir(key), 0o700), identityfile.Write(key, id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		plugin.SetProfileFlag("")
+		var out bytes.Buffer
+		p := &prompt{in: bufio.NewReader(&lateReader{first: other, rest: strings.NewReader("1\n")}), out: &out}
+		err := runAgent(context.Background(), []string{"attach", link, "--project"}, p, &out)
+		if err == nil || !strings.Contains(err.Error(), "another command made the profile acme.helper in the meantime\nThe new key is ended. The link is used now.") {
+			t.Errorf("%v", err)
+		}
+
+		if !holdsKey(helper, helper) || profileTaken(helper) == false || len(d.ended) != 1 || chosenIn(t, "s-1", shop) != "sso" {
+			t.Errorf("the profile of the other run: %v; ended %v", profile.List(), d.ended)
+		}
+	}
+}
+
+// saved is a person who presses Ctrl+C while the last step runs: the profile
+// is written, and it is not in use yet.
+type saved struct{ context.Context }
+
+func (c saved) Err() error {
+	if f, _, err := profile.Load(helper); err == nil && f.Tenant != "" {
+		return context.Canceled
+	}
+
+	return c.Context.Err()
+}
+
+func TestAttachByLinkStoppedInTheLastStep(t *testing.T) {
+	d, shop, link := linkWorld(t)
+	plugin.SetProfileFlag("")
+	err := runAgent(saved{context.Background()}, []string{"attach", link, "--project"}, answers("1\n"), &bytes.Buffer{})
+	if !errors.Is(err, context.Canceled) || len(d.ended) != 1 || !strings.Contains(err.Error(), "The new key is ended. The new profile is put aside.") {
+		t.Errorf("%v; ended %v", err, d.ended)
+	}
+
+	untouched(t, shop)
+}
+
+// Ctrl+C at a question is a no, and not a failure.
+func TestAttachByLinkStopped(t *testing.T) {
+	l := linkAttach{out: &bytes.Buffer{}}
+	if err := l.stopped(context.Background(), errInterrupted); err != nil {
+		t.Error(err)
+	}
+
+	if err := l.stopped(context.Background(), errNotThisLink); err == nil {
+		t.Error("a failure is hidden")
+	}
+
+	d, shop, link := linkWorld(t)
+	old := askPassphrase
+	t.Cleanup(func() { askPassphrase = old })
+	askPassphrase = func() (string, error) { return "", errInterrupted }
+	said, err := byLink(t, "1\n", strings.Replace(link, "/enroll#", "/enroll?p=1#", 1), "--project")
+	if err != nil || !strings.Contains(said, "Nothing changed, and the link was not used.") || d.enrolls.Enrolled != 0 {
+		t.Errorf("%v\n%s", err, said)
+	}
+
+	untouched(t, shop)
+}
+
+var errNotThisLink = errors.New("something broke")
+
+// A link for another directory than the one in use there.
+func TestAttachByLinkOfAnotherDirectory(t *testing.T) {
+	_, shop, link := linkWorld(t)
+	if err := profile.Create(profile.File{Version: profile.Version, Name: "old", Directory: "https://old.example.com", Auth: profile.Auth{Kind: profile.AuthKeypair}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := profile.PinProject(shop, "old"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, _, _ := strings.Cut(link, "/enroll")
+	host := strings.TrimPrefix(dir, "http://")
+	said, err := byLink(t, "2\n", link, "--project")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	has(t, said, "This project uses the directory https://old.example.com now. "+dir+" is another directory: the sessions there do not see their channels of today", "Go ahead?")
+
+	// The whole machine: Enter, yes and the old name are not enough.
+	if err := profile.UseDefault("old"); err != nil {
+		t.Fatal(err)
+	}
+
+	said, err = byLink(t, "\n1\nold.example.com\n", link, "--default")
+	if b, _ := os.ReadFile(profile.DefaultPinPath()); err != nil || strings.TrimSpace(string(b)) != "old" || strings.Contains(said, "Go ahead?") || !strings.Contains(said, "Nothing changed") {
+		t.Errorf("%v, the default is %s\n%s", err, b, said)
+	}
+
+	has(t, said, "The agents on this machine use the directory https://old.example.com now.", "type the name of the new directory, "+host)
+	if said, err = byLink(t, host+"\n", link, "--default"); err != nil {
+		t.Errorf("%v\n%s", err, said)
+	}
+
+	if b, _ := os.ReadFile(profile.DefaultPinPath()); strings.TrimSpace(string(b)) != helper {
+		t.Errorf("the default is %s", b)
+	}
+
+	if err := profile.UseDefault("sso"); err != nil { // for inProject's last check
+		t.Fatal(err)
+	}
+}
+
+// The layout from before profiles has a directory too.
+func TestElsewhereFromTheOldLayout(t *testing.T) {
+	linkWorld(t)
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	t.Setenv("STATEFS_DIRECTORY", "")
+	conf := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("STATEFS_AI_CONFIG", conf)
+	plan := seatPlan{who: signInAttach, place: agentPlace{use: true}}
+	if got := plan.elsewhere(plugin.Env{Directory: "https://new.example.com"}); got != "" {
+		t.Errorf("a new machine: %s", got)
+	}
+
+	if err := os.WriteFile(conf, []byte(`{"directory":"https://old.example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := plan.elsewhere(plugin.Env{Directory: "https://new.example.com"}); !strings.Contains(got, "use the directory https://old.example.com now") {
+		t.Errorf("the old layout: %q", got)
+	}
+
+	if got := plan.elsewhere(plugin.Env{Directory: "https://old.example.com"}); got != "" {
+		t.Errorf("the same one: %s", got)
+	}
+	_ = os.WriteFile(profile.DefaultPinPath(), []byte("sso"), 0o600) // for inProject's last check
+}
+
+// The link comes from the environment, or from a question that does not show it.
+func TestAttachByLinkThatIsNotAnArgument(t *testing.T) {
+	d, shop, link := linkWorld(t)
+	old := askSecret
+	t.Cleanup(func() { askSecret = old })
+	typed := []string{"nothing", "'" + link + "'"}
+	askSecret = func(string) (string, error) { next := typed[0]; typed = typed[1:]; return next, nil }
+	said, err := byLink(t, "1\n", "--link", "--project")
+	if err != nil || chosenIn(t, "s-1", shop) != helper || !strings.Contains(said, "that is not an enrollment URL") {
+		t.Fatalf("%v\n%s", err, said)
+	}
+
+	t.Setenv(enrollURLEnv, link)
+	if said, err := byLink(t, "1\n", "--session", "s-9"); err != nil || !strings.Contains(said, "The link is not used") {
+		t.Errorf("the environment: %v\n%s", err, said)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	if _, err := byLink(t, "1\n", "--project"); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "en_") {
+		t.Errorf("an agent session: %v", err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv(enrollURLEnv, "")
+	for want, args := range map[string][]string{"not both": {"bot-1", "--link"}, "nobody to ask": {"--link"}} {
+		if _, err := byLink(t, "-", args...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+
+	askSecret = func(string) (string, error) { return "", errInterrupted }
+	if said, err := byLink(t, "", "--link"); err != nil || !strings.Contains(said, "Nothing changed") || d.enrolls.Enrolled != 1 {
+		t.Errorf("stopped: %v\n%s", err, said)
+	}
+}
+
 func TestAttachByLinkRefusesFirst(t *testing.T) {
 	d, shop, link := linkWorld(t)
 	token := link[strings.Index(link, "en_"):strings.Index(link, "&")]
@@ -216,6 +434,11 @@ func TestAttachByLinkRefusesFirst(t *testing.T) {
 		"not a link":          {[]string{"https://directory.example/other#" + token}, "that is not an enrollment URL"},
 		"a broken link":       {[]string{"https://directory.example\x7f/enroll#" + token}, "that is not an enrollment URL"},
 		"no https":            {[]string{"http://directory.example/enroll#" + token}, "not safe"},
+		"other words":         {[]string{strings.Replace(link, "&agent=", "&agent=a%20at%20https://statefs.io%20", 1), "--project"}, "cannot be the name of an agent"},
+		"turned around":       {[]string{strings.Replace(link, "&agent=", "&agent=%e2%80%ae", 1), "--project"}, "cannot be the name of an agent"},
+		"a flag with it":      {[]string{"--project=" + link}, "invalid boolean value"},
+		"an unknown flag":     {[]string{"-x" + link}, "not defined"},
+		"a false letter":      {[]string{"https://st\u0430tefs.io/enroll#" + token}, "can look like others"},
 		"an invitation":       {[]string{strings.Replace(link, "#en_", "#in_", 1)}, "is an invitation"},
 		"two places":          {[]string{link, "--project", "--default"}, "give one of"},
 		"manage":              {[]string{link, "--project", "--caps", "manage"}, `cannot hold "manage"`},
@@ -298,14 +521,26 @@ func TestProfileForAgent(t *testing.T) {
 }
 
 func TestReadableHidesAToken(t *testing.T) {
-	const token = "en_AbCdEfGhIjKlMnOpQrStUvWx-_12"
+	const token = "en_AbCdEfGhIjKlMnOpQrStUvWx-_12AbCdEfGhIjKlMno"
 	if got := readable(errors.New("https://d.example/enroll?p=1#" + token + "&agent=a: no")).Error(); got != "https://d.example/enroll?p=1#en_...&agent=a: no" {
 		t.Error(got)
 	}
 
 	var out bytes.Buffer
 	unknownCommand(&out, "https://d.example/enroll#"+token)
-	if strings.Contains(out.String(), "AbCd") || readable(errors.New("the agent en_short stays")).Error() != "the agent en_short stays" {
+	if strings.Contains(out.String(), "AbCd") {
 		t.Error(out.String())
+	}
+
+	for _, s := range []string{"the agent en_short stays", "no channel in_progress_reports_2026", "no channel in_progress_reports_of_the_platform_team_2026"} {
+		if got := readable(errors.New(s)).Error(); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+
+	// A link that is written in another way is still the link of the command.
+	const odd = "https://d.example/enroll#%65n_AbCdEfGhIjKl"
+	if got := withoutLinks(`unexpected "`+odd+`"`, []string{"agent", "attach", "--as=" + odd}); got != `unexpected "<link>"` {
+		t.Error(got)
 	}
 }

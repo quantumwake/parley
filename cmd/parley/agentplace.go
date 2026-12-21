@@ -54,6 +54,14 @@ func ownSession() string {
 	return plugin.HostSessionFromEnv()
 }
 
+// noteOtherSession says that commands here act for another session than the one
+// that got the choice.
+func noteOtherSession(chosen string) {
+	if by := strings.TrimSpace(os.Getenv("PARLEY_SESSION")); by != "" && by != chosen {
+		fmt.Printf("note: PARLEY_SESSION is %s in this shell, so commands here act for that session and not for %s\n", by, chosen)
+	}
+}
+
 // check reads the flags once they are parsed, before anything is made.
 func (a *agentPlace) check(what string) error {
 	a.session = a.session || a.sessionID != ""

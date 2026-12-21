@@ -9,15 +9,28 @@ its GitHub release.
   Before you say yes, it shows the agent's name, the directory and the place. It works
   on a new machine, and on one where you are signed in: your own sign-in is not used,
   and it does not change. `--session` and `--default` are the other places, and with
-  none of them parley asks. When a step fails, the new key is ended and the profile is
-  put aside.
-- A link never shows in an error message of parley.
+  none of them parley asks. When a step fails, parley puts the profile aside and ends
+  the new key. When it cannot end the key, it says so: no machine holds that key.
+- When a link is for another directory than the one in use there, the summary says it.
+  For the whole machine you type the name of the new directory in place of "yes".
+- `parley agent attach --link` asks for the link and does not show it, or takes it from
+  `PARLEY_ENROLL_URL`. So it is not in the list of processes.
+- An error message of parley shows `en_...` or `<link>` in place of a link.
+- An enrollment goes only to the directory that the link names. parley follows no redirect.
 - `parley agent remove` ends the seat of an agent that owns channels too, when the
-  directory permits it (statefs v0.7.7). The channels stay, and you can still open them.
+  directory permits it (statefs v0.8.0). The channels stay, and you can still open them.
   An older directory keeps the seat, and parley revokes its keys, as before.
 - `parley login` says where you sign in, and with which profile, before the sign-in.
-- `parley profile create <name> --use` is for a person or a script. In an agent session,
-  make the profile without `--use`.
+- **Who the machine or a project acts as is not for an agent session to say.** Version
+  0.9.1 made this rule for profiles. Now it is the same for `parley enroll` when the new
+  key becomes the default, for `parley identity use` without `--session`, and for
+  `parley profile create <name> --use`. An agent session is refused, and shows the user
+  what to run. It can still choose for its own session, and make a key in a new profile
+  that nothing uses yet. A script works as before.
+- In an agent session, `--session` of `parley profile use` and `parley identity use` is
+  the session that the agent's host names. `PARLEY_SESSION` does not choose another one
+  there, and parley says so.
+- Ctrl+C at the question for a passphrase stops the command at once.
 - `parley profile use <name>` in a script says what to do there: set `PARLEY_PROFILE`.
 
 ## 0.9.1 — sign in, and give a project or a session its own agent

@@ -282,6 +282,14 @@ passphrase, parley asks for it and does not show it. Use only a link that you ma
 or that you got from a person you know. A link without the agent's name says so in
 the summary: the name shows after the yes.
 
+**Look at the directory in the summary.** When the place uses another directory
+today, parley says so: the sessions there then post and record to the new one. For
+the whole machine you type the name of the new directory in place of "yes".
+
+A link on the command line is in your shell's history, and in the list of processes
+while parley asks. `parley agent attach --link --project` asks for it and does not
+show it. A program can give it in `PARLEY_ENROLL_URL`.
+
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
 sign in with. An agent has two names: the one in the list, and the name of its
@@ -291,8 +299,9 @@ profile on this machine. `agent remove` looks for the first, then the second.
 only their own. So the command says who made the agent before it asks.
 
 **The channels of an agent stay when it is removed**, and the person who made the
-agent can still open them. A directory before statefs v0.7.7 keeps the seat of an
-agent that owns channels, and so does each directory when that person is gone.
+agent can still open them. A directory before statefs v0.8.0 keeps the seat of an
+agent that owns channels. So does each directory when no person can take them
+over: that person is gone, can only read, or the agent is tied to nobody.
 parley then revokes its keys, which is enough for a lost key. It does not stop an agent that works against
 you: for some minutes it can still add a key to itself. For that, an operator
 of the directory gives its channels another owner, and you run the command
@@ -811,7 +820,8 @@ parley identity use <name>
 ```
 
 `--session` applies the switch to this session only. `--project` applies it
-to this working directory. In a terminal, a session pin applies to this tab
+to this working directory. An agent session can use `--session` for itself.
+The other two are for a person or a script. In a terminal, a session pin applies to this tab
 only: the next tab acts as the profile's default until you pin it too.
 `parley profile use <name> --session` does the same for a profile, and the
 agents that you start in that tab use it too. A command's own `--identity` wins

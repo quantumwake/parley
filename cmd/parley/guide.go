@@ -363,6 +363,10 @@ func checkNewDirectory(s string) error {
 	}
 
 	u, _ := url.Parse(s)
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New("that URL is not safe: the name of its host has letters that can look like others")
+	}
+
 	ip := net.ParseIP(u.Hostname())
 	if u.Scheme != "https" && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return fmt.Errorf("that URL is not safe: it uses http, not https, for %s", u.Hostname())

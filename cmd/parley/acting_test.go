@@ -128,7 +128,10 @@ func TestIdentityUseIsNotSteeredByThePin(t *testing.T) {
 		}
 	}
 
-	// The machine default moves to bot and back to default under the pin.
+	// The machine default moves to bot and back to default under the pin. That
+	// is for a person: the same session, with no agent host.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("PARLEY_SESSION", "sess-repin")
 	if err := cmdIdentity(context.Background(), []string{"use", "bot"}); err != nil {
 		t.Fatal(err)
 	}

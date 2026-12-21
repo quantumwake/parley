@@ -195,7 +195,7 @@ type Ended struct {
 
 // EndAgent removes an agent's seat. The directory removes one that owns
 // channels when a live sponsor can take them over. In all other cases, and
-// before statefs v0.7.7, it keeps the seat, so that nobody loses the channels;
+// before statefs v0.8.0, it keeps the seat, so that nobody loses the channels;
 // its keys are revoked then, which ends its sign-in all the same.
 func EndAgent(ctx context.Context, env Env, username string) (Ended, error) {
 	var gone struct {

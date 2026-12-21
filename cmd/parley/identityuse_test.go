@@ -1,0 +1,123 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
+	"github.com/quantumwake/statefs/pkg/identityfile"
+)
+
+// Who the machine acts as is for a person, or for a script of a person. An
+// agent chooses an identity for its own session only.
+func TestTheIdentityOfTheMachineIsNotForAnAgent(t *testing.T) {
+	_, d, _ := inShop(t)
+	dir := d.enrolls.URL()
+	link := func() string { return dir + "/enroll#" + d.enrolls.MintToken("acme.new", time.Minute) }
+	if err := profileCreate([]string{"key", "--auth", "keypair", "--directory", dir}); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin.SetProfileFlag("key")
+	t.Cleanup(func() { plugin.SetProfileFlag("") })
+	run := func(host string, args ...string) (err error) {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", host)
+		captureStdout(t, func() {
+			if args[0] == "enroll" {
+				err = cmdEnroll(context.Background(), args[1:])
+			} else {
+				err = cmdIdentity(context.Background(), args[1:])
+			}
+		})
+		return err
+	}
+	current := func() string {
+		f, paths, err := profile.Load("key")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		id, _ := identityfile.Read(paths.IdentityPath(f))
+		return paths.IdentityPath(f) + " " + id.Username
+	}
+
+	// The first key of a profile that the command names is not in use yet.
+	if err := run("s-own", "enroll", link()); err != nil {
+		t.Fatalf("the first key: %v", err)
+	}
+
+	before, used := current(), d.enrolls.Enrolled
+	for _, args := range [][]string{{"enroll", link(), "--name", "b", "--default"}, {"enroll", link(), "--reset"}} {
+		if err := run("s-own", args...); !errors.Is(err, plugin.ErrActAsRefused) || strings.Contains(err.Error(), "en_") || !strings.Contains(err.Error(), "parley profile create") {
+			t.Errorf("an agent, %v: %v", args[2:], err)
+		}
+	}
+
+	if current() != before || d.enrolls.Enrolled != used {
+		t.Errorf("it changed: %s, %d links used", current(), d.enrolls.Enrolled-used)
+	}
+
+	// One more key that is not the default, and a script that makes it so.
+	if err := run("s-own", "enroll", link(), "--name", "b"); err != nil || current() != before {
+		t.Errorf("one more key: %v, %s", err, current())
+	}
+
+	for _, args := range [][]string{{"use", "b"}, {"use", "b", "--project"}, {"use", "b", "--session", "--session-id", "s-other"}, {"use", "b", "--session", "--project"}} {
+		if err := run("s-own", append([]string{"identity"}, args...)...); !errors.Is(err, plugin.ErrActAsRefused) {
+			t.Errorf("an agent, %v: %v", args, err)
+		}
+	}
+
+	t.Setenv("PARLEY_SESSION", "s-other")
+	if err := run("s-own", "identity", "use", "b", "--session", "--session-id", "s-other"); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("another session by PARLEY_SESSION: %v", err)
+	}
+
+	pins := func(id string) string {
+		var out []string
+		_ = filepath.Walk(profile.Home(), func(p string, _ os.FileInfo, _ error) error {
+			if strings.Contains(p, id) {
+				out = append(out, p)
+			}
+			return nil
+		})
+		return strings.Join(out, " ")
+	}
+	if err := run("s-own", "identity", "use", "b", "--session"); err != nil || pins("s-own") == "" || pins("s-other") != "" || current() != before {
+		t.Errorf("its own session: %v; %s; %s", err, pins("s-own"), pins("s-other"))
+	}
+
+	t.Setenv("PARLEY_SESSION", "")
+	if err := run("", "identity", "use", "b"); err != nil || current() == before {
+		t.Errorf("a script: %v, %s", err, current())
+	}
+
+	if err := run("", "enroll", link(), "--name", "c", "--default"); err != nil || !strings.Contains(current(), "/c/") {
+		t.Errorf("a script enrolls: %v, %s", err, current())
+	}
+
+	// A machine where nothing is chosen yet: that is a choice too.
+	plugin.SetProfileFlag("")
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("STATEFS_KEY_FILE", "")
+	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	used = d.enrolls.Enrolled
+	if err := run("s-own", "enroll", link()); !errors.Is(err, plugin.ErrActAsRefused) || d.enrolls.Enrolled != used {
+		t.Errorf("an agent on a new machine: %v", err)
+	}
+
+	if err := os.MkdirAll(profile.Home(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(profile.DefaultPinPath(), []byte("sso"), 0o600); err != nil { // for inProject's last check
+		t.Fatal(err)
+	}
+}

@@ -31,11 +31,29 @@ type Request struct {
 // ErrBadURL is the parse refusal.
 var ErrBadURL = errors.New("enroll: not an enrollment URL")
 
-// secretRE is a token of an enrollment link: en_ or in_, and 32 random bytes.
-var secretRE = regexp.MustCompile(`\b(en|in)_[A-Za-z0-9_-]{16,}`)
+// secretRE is a token of an enrollment link: en_ or in_, and 32 random bytes
+// in base64url, which is 43 characters. A part of one is hidden too.
+var secretRE = regexp.MustCompile(`\b(?:en|in)_[A-Za-z0-9_-]{32,}`)
 
-// Hide replaces each token in a text that somebody reads.
-func Hide(s string) string { return secretRE.ReplaceAllString(s, "${1}_...") }
+// Hide replaces each token in a text that somebody reads. A long name such as
+// in_progress_reports_of_the_platform_team stays: a token has capital letters,
+// and the name of a channel, an agent or a profile has none.
+func Hide(s string) string {
+	return secretRE.ReplaceAllStringFunc(s, func(m string) string {
+		if strings.ToLower(m) == m {
+			return m
+		}
+
+		return m[:3] + "..."
+	})
+}
+
+// nameRE is the name of a member as a directory gives it (statefs
+// cluster/pkg/api/identity.go, usernameRe).
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.@-]{0,191}$`)
+
+// ValidAgent says that the link names no agent, or one that can be there.
+func (r Request) ValidAgent() bool { return r.Agent == "" || nameRE.MatchString(r.Agent) }
 
 // ParseURL accepts the forms an admin console or a person may hand over:
 //

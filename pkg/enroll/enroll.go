@@ -157,13 +157,21 @@ func redeem(ctx context.Context, req Request, o Options, f identityfile.File, ph
 	}
 
 	hreq.Header.Set("Content-Type", "application/json")
-	resp, err := o.HTTP.Do(hreq)
+	// The token and the passphrase are for this directory only, and only its
+	// own answer counts.
+	client := *o.HTTP
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(hreq)
 	if err != nil {
 		return "", err
 	}
 
 	defer resp.Body.Close()
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if to, err := resp.Location(); err == nil && resp.StatusCode/100 == 3 {
+		return "", fmt.Errorf("enroll: %s points to %s, and an enrollment does not go to another address. Ask for a link with the right address", req.Directory, to.Host)
+	}
+
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:

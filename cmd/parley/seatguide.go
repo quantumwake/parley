@@ -788,7 +788,9 @@ func (plan seatPlan) notes(env plugin.Env) []string {
 		out = append(out, "A new pane of "+by+" does not get this choice.")
 	}
 
-	if line := plan.leaves(env); line != "" {
+	if line := plan.elsewhere(env); line != "" {
+		out = append(out, line)
+	} else if line := plan.leaves(env); line != "" {
 		out = append(out, line)
 	}
 
@@ -807,13 +809,9 @@ func multiplexer() string {
 	return ""
 }
 
-// leaves says whose channels go out of sight: a new choice for a place that
-// has work in it. "" when there is nothing to lose there.
-func (plan seatPlan) leaves(env plugin.Env) string {
-	if plan.who == signInLogin || plan.org != "" {
-		return ""
-	}
-
+// now is the profile that the place uses today, and the start of a sentence
+// about it.
+func (plan seatPlan) now() (profile.Selection, string) {
 	in, where := profile.Inputs{CWD: plan.place.dir}, "This project uses "
 	switch {
 	case plan.place.use:
@@ -828,7 +826,41 @@ func (plan seatPlan) leaves(env plugin.Env) string {
 	}
 
 	sel, err := profile.Select(in)
-	if err != nil || sel.Legacy() {
+	if err != nil {
+		return profile.Selection{}, ""
+	}
+
+	return sel, where
+}
+
+// elsewhere says that the place goes to another directory: nothing of the old
+// one is seen there, and all that is recorded goes to the new one. "" when it
+// stays, or when nothing is there today.
+func (plan seatPlan) elsewhere(env plugin.Env) string {
+	sel, where := plan.now()
+	old := ""
+	if sel.Legacy() {
+		old = plugin.LegacyDirectory()
+	} else if f, _, err := profile.Load(sel.Name); err == nil {
+		old = f.Directory
+	}
+
+	if old == "" || plugin.SameDirectory(old, env.Directory) {
+		return ""
+	}
+
+	return where + "the directory " + plainText(old) + " now. " + plainText(env.Directory) + " is another directory: the sessions there do not see their channels of today, and what they post and record goes to the new one."
+}
+
+// leaves says whose channels go out of sight: a new choice for a place that
+// has work in it. "" when there is nothing to lose there.
+func (plan seatPlan) leaves(env plugin.Env) string {
+	if plan.who == signInLogin || plan.org != "" {
+		return ""
+	}
+
+	sel, where := plan.now()
+	if sel.Name == "" || sel.Legacy() {
 		return ""
 	}
 
