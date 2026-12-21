@@ -54,6 +54,7 @@ type Op struct {
 	Target string // delete: the branch, tag, repo or API path
 	Run    string // release: the workflow it starts
 	Notes  string // what a question adds: a flag that changes what the step does
+	Old    string // force: the commit that the branch leaves
 	reads  bool   // it only reads, whatever its words are
 }
 
@@ -1087,8 +1088,12 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 	}
 
 	for name := range p.flags {
-		if !pushFlags[name] {
-			return deny(what, "the flag "+name+" is not allowed on a push (a force, a mirror, --all, --tags and a push option are never allowed)")
+		switch {
+		case name == "--force-with-lease":
+		case name == "-f" || name == "--force":
+			return deny(what, "the flag "+name+" does not say what it removes. "+forceForm)
+		case !pushFlags[name]:
+			return deny(what, "the flag "+name+" is not allowed on a push (a mirror, --all, --tags and a push option are never allowed)")
 		}
 	}
 
@@ -1098,13 +1103,17 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 
 	remote, spec := p.pos[0].Text, p.pos[1].Text
 	repo, _ := repos.RemoteRepo(dir, remote)
+	if p.has("--force-with-lease") {
+		return pushForce(p, spec, repo)
+	}
+
 	if p.has("-d", "--delete") || strings.HasPrefix(spec, ":") {
 		return pushDelete(strings.TrimPrefix(spec, ":"), repo, p.has("-d", "--delete") && strings.HasPrefix(spec, ":"))
 	}
 
 	// A + in front of the refspec is a --force for it.
 	if strings.HasPrefix(spec, "+") {
-		return deny(what, "a + in front of the refspec is a force push, and a force is never allowed: push a new commit")
+		return deny(what, "a + in front of the refspec is a force push that does not say what it removes. "+forceForm)
 	}
 
 	src, dst, colon := strings.Cut(spec, ":")
@@ -1122,6 +1131,29 @@ func gitPushOp(p parsed, dir string, repos Repos) Op {
 	}
 
 	return Op{}
+}
+
+// forceForm is the one form of a force push that the person can approve. It
+// names both commits, and git refuses it when the branch is at another one.
+const forceForm = "Push a new commit, or name both commits: git push --force-with-lease=<branch>:<the old full commit id> <remote> <the new full commit id>:refs/heads/<branch>"
+
+func pushForce(p parsed, spec, repo string) Op {
+	op := Op{Kind: Force, What: "git push --force-with-lease", Repo: repo}
+	lease, n := p.one("--force-with-lease")
+	branch, old, _ := strings.Cut(lease, ":")
+	src, dst, _ := strings.Cut(spec, ":")
+	op.Target, op.Old, op.Head = branch, strings.ToLower(old), strings.ToLower(src)
+	switch {
+	case n != 1 || p.dynamic("--force-with-lease") || p.has("-d", "--delete") || dst != "refs/heads/"+branch ||
+		!headRe.MatchString(op.Old) || !headRe.MatchString(op.Head):
+		return deny(op, forceForm)
+	case plainBranch(branch) != "":
+		return deny(op, plainBranch(branch))
+	case repo == "":
+		return deny(op, "the gate cannot tell which repo the remote is")
+	}
+
+	return op
 }
 
 // plainBranch says why a branch name may not be pushed with no approval.

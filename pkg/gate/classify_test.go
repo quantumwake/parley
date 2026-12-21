@@ -330,7 +330,7 @@ func TestClassifyReasons(t *testing.T) {
 		{"git push origin x:feature", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
 		{"git push origin rel-9", "push only as git push -u <remote> HEAD:refs/heads/<branch>, the target written in full"},
 		{"git push origin HEAD:refs/heads/feature..x", "the branch name feature..x is not a plain name"},
-		{"git push --force origin feature", "the flag --force is not allowed on a push (a force, a mirror, --all, --tags and a push option are never allowed)"},
+		{"git push --force origin feature", "the flag --force does not say what it removes. " + forceForm},
 		{"git rebase --exec 'gh pr merge 1' HEAD~1", "the flag --exec makes git run another program; ask your user to run it"},
 		{"git fetch . HEAD:refs/tags/rel-9", "a fetch refspec with a destination (HEAD:refs/tags/rel-9) writes a ref; fetch without one"},
 		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL and PARLEY_CHANNEL may stand there"},

@@ -21,6 +21,8 @@ type GitHub interface {
 	Pull(ctx context.Context, repo string, n int) (Pull, error)
 	// HasCommit says whether the repository has this commit.
 	HasCommit(ctx context.Context, repo, sha string) (bool, error)
+	// BranchHead is the newest commit of a branch.
+	BranchHead(ctx context.Context, repo, branch string) (string, error)
 	// DefaultBranch is the name of the main branch of the repository.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 }
@@ -83,6 +85,8 @@ func question(ctx context.Context, op Op, gh GitHub) (string, error) {
 		return mergeQuestion(ctx, op, gh)
 	case Release:
 		return releaseQuestion(ctx, op, gh)
+	case Force:
+		return forceQuestion(ctx, op, gh)
 	}
 
 	return deleteQuestion(ctx, op, gh)
@@ -136,6 +140,28 @@ func releaseQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
 	}
 
 	return fmt.Sprintf("%s %s of %s, at commit %s%s?", step, op.Tag, op.Repo, op.Head, op.Notes), nil
+}
+
+func forceQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {
+	main, err := gh.DefaultBranch(ctx, op.Repo)
+	if err != nil {
+		return "", err
+	}
+
+	if strings.EqualFold(op.Target, main) {
+		return "", fmt.Errorf("%s is the main branch of %s: it is never forced", main, op.Repo)
+	}
+
+	now, err := gh.BranchHead(ctx, op.Repo, op.Target)
+	if err != nil {
+		return "", err
+	}
+
+	if !strings.EqualFold(now, op.Old) {
+		return "", fmt.Errorf("%s is at %s on GitHub, and the command names %s. Look at the new commits first", op.Target, now, op.Old)
+	}
+
+	return fmt.Sprintf("Force push: replace commit %s of the branch %s in %s with %s? Commits that are only on the old one are lost.", op.Old, op.Target, op.Repo, op.Head), nil
 }
 
 func deleteQuestion(ctx context.Context, op Op, gh GitHub) (string, error) {

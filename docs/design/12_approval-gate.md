@@ -124,10 +124,24 @@ so there is no approval that an agent can write or use again.
 
 In Claude Code an installed mod can answer in place of the person.
 
+### A force push
+
+It asks only when the command names the branch and both commits, because the
+question shows them and git refuses the push when the branch moved:
+
+```bash
+git push --force-with-lease=<branch>:<old commit> origin <new commit>:refs/heads/<branch>
+```
+
+`-f`, `--force`, a lease with no commit and a `+` in front of the refspec do not
+say what they remove, so the gate refuses them. There is no approval in Slack for a
+force push: a CLI that does not ask refuses it.
+
 ### Never, also with a yes
 
 - a delete of a repo, of its main branch, or of the tag of a release;
-- a force push, also with a `+` in front of the refspec, and a push to `main` or `master`;
+- a push to `main` or `master`, and a force push to the main branch, to a
+  `release*` or `v*` branch, or to a tag;
 - `kubectl` and `helm`, but for `parley kind`.
 
 ## What may run: an allow-list

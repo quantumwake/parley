@@ -143,6 +143,7 @@ type FakeGitHub struct {
 	Pulls   map[string]Pull // "owner/name#1"
 	Commits map[string]bool // "owner/name@<id>"
 	Main    map[string]string
+	Heads   map[string]string // "owner/name:branch"
 	Err     error
 }
 
@@ -154,6 +155,11 @@ func (f FakeGitHub) Pull(_ context.Context, repo string, n int) (Pull, error) {
 // HasCommit answers from Commits.
 func (f FakeGitHub) HasCommit(_ context.Context, repo, sha string) (bool, error) {
 	return f.Commits[repo+"@"+sha], f.Err
+}
+
+// BranchHead answers from Heads.
+func (f FakeGitHub) BranchHead(_ context.Context, repo, branch string) (string, error) {
+	return f.Heads[repo+":"+branch], f.Err
 }
 
 // DefaultBranch answers from Main.

@@ -61,6 +61,17 @@ func (g GHProgram) HasCommit(ctx context.Context, repo, sha string) (bool, error
 	return strings.EqualFold(doc.SHA, sha), err
 }
 
+// BranchHead reads the newest commit of a branch.
+func (g GHProgram) BranchHead(ctx context.Context, repo, branch string) (string, error) {
+	var doc struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	err := g.read(ctx, "repos/"+repo+"/git/ref/heads/"+branch, &doc)
+	return doc.Object.SHA, err
+}
+
 // DefaultBranch reads the main branch of a repository.
 func (g GHProgram) DefaultBranch(ctx context.Context, repo string) (string, error) {
 	var doc struct {

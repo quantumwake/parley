@@ -23,6 +23,9 @@ const (
 	Merge   Kind = "merge"
 	Release Kind = "release"
 	Delete  Kind = "delete"
+	// Force is a force push. Only the person at the terminal can say yes to
+	// it: there is no ask_force, so no approval of Slack is for it.
+	Force Kind = "force"
 )
 
 // Action is content.action of a question.

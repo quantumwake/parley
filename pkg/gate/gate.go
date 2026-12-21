@@ -165,6 +165,12 @@ func Check(ctx context.Context, req Request, d Deps) Result {
 		return askPerson(ctx, req, d, found, others)
 	}
 
+	for _, g := range found {
+		if g.op.Kind == Force {
+			return refuse("a force push needs the yes of your user at the terminal, and this CLI does not ask, or the command names an approval of Slack. Push a new commit, or ask your user to run it")
+		}
+	}
+
 	kind, qid, channel, why := oneApproval(found)
 	if why != "" {
 		return refuse(why)

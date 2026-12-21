@@ -112,7 +112,7 @@ use Slack.
 
 The target of a delete is the name as the command writes it, with the repo:
 the branch name for `git push origin --delete <branch>` (no `refs/heads/`),
-the tag for `gh release delete <tag> -R owner/name`, and the path from `repos/`
+the tag for `gh release delete <tag> -R owner/name`, `PR <n>` for `gh pr close`, and the path from `repos/`
 for `gh api -X DELETE`. The gate never allows a delete of a repo, of its main
 branch or of the tag of a release: your user does that. A delete outside
 GitHub, for example of a statefs namespace, is not a gated command: ask
