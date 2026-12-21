@@ -40,6 +40,9 @@ its GitHub release.
   the project only (`--project`).
 - When two commands make one profile at the same instant, one of them makes it, and the
   other says so.
+- `STATEFS_ENROLL_URL` enrolls at the start of a session only on a new machine, with no
+  profile and no key, as in a new container. On any other machine a person runs
+  `parley enroll`.
 - **`parley org use <slug> --session`** makes one session act in another organization.
   The profile and the other sessions keep theirs. This is the way for an agent session
   that works in more than one organization. `parley whoami` and `parley status` say

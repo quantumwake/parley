@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/capture"
@@ -187,6 +188,24 @@ func antigravityConversationID(meta string) string {
 		return ""
 	}
 	return strings.TrimSpace(body.Tool.ConversationID)
+}
+
+// newMachine says that nothing on this machine says who it acts as: no
+// profile, no choice of one, and no key. Only there does the start of a
+// session enroll itself, as a new container does. A person's machine is set
+// up by the person, and an agent cannot use the hook to set it up instead.
+func newMachine(env Env) bool {
+	if env.Profile.Named() || len(profile.List()) > 0 {
+		return false
+	}
+
+	for _, p := range []string{profile.DefaultPinPath(), env.IdentityPath, identityfile.DefaultPath()} {
+		if _, err := os.Stat(p); p != "" && err == nil {
+			return false
+		}
+	}
+
+	return true
 }
 
 // EnvFromProcess reads the environment, then the config file written by
@@ -917,6 +936,10 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 
 	if env.EnrollURL == "" {
 		return "parley: this machine is not enrolled or signed in for this user. Ask the user to sign in to statefs.io in a terminal (`parley profile create statefs-io --auth oidc --use`, then `parley login`), or for an enrollment URL from their organization's admin to run `parley enroll <url>` (`parley status` shows the current setup); capture stays off until then."
+	}
+
+	if !newMachine(env) {
+		return "parley: STATEFS_ENROLL_URL enrolls only a new machine, with no profile and no key, and this one has them. Ask the user to run `parley enroll '<url>'` in their own terminal; capture stays off."
 	}
 
 	req, err := enroll.ParseURL(env.EnrollURL)
