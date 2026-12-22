@@ -59,7 +59,7 @@ func TestWaitExitsWhenItsBinaryIsReplaced(t *testing.T) {
 
 func TestVersionAtRejectsAForeignLine(t *testing.T) {
 	path := writeStandIn(t, "echo not-parley-at-all")
-	if ver, err := versionAt(path); err == nil {
+	if ver, err := versionAt(path, probeFirst); err == nil {
 		t.Fatalf("a foreign line was a version: %q", ver)
 	}
 }
@@ -258,7 +258,7 @@ func TestAnUpdatedWaitLetsGoBeforeItExecs(t *testing.T) {
 	// The probe is not what this test is about: answer at once, so a loaded
 	// machine cannot time the shell stand-in out.
 	prevProbe := probeVersion
-	probeVersion = func(string) (string, error) { return "0.3.49", nil }
+	probeVersion = func(string, time.Duration) (string, error) { return "0.3.49", nil }
 	t.Cleanup(func() { probeVersion = prevProbe })
 
 	a := followIssues(t)
@@ -331,5 +331,92 @@ func TestAFailedExecExitsCleanly(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the wait did not notice the new binary")
+	}
+}
+
+// probes stands in for the version probe: it answers the next of answers
+// (an error, or a version) and records each limit it was given.
+func probes(t *testing.T, delay time.Duration, answers ...any) *[]time.Duration {
+	t.Helper()
+	var limits []time.Duration
+	prevProbe, prevDelay := probeVersion, probeRetryDelay
+	probeVersion = func(_ string, within time.Duration) (string, error) {
+		limits = append(limits, within)
+		a := answers[min(len(limits), len(answers))-1]
+		if err, ok := a.(error); ok {
+			return "", err
+		}
+		return a.(string), nil
+	}
+	probeRetryDelay = delay
+	t.Cleanup(func() { probeVersion, probeRetryDelay = prevProbe, prevDelay })
+	return &limits
+}
+
+func replacedWatch(t *testing.T) binaryWatch {
+	t.Helper()
+	path := writeStandIn(t, "true")
+	now, err := stampFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := now
+	started.size++
+	return binaryWatch{path: path, started: started, ok: true}
+}
+
+// A probe that times out on a loaded machine is tried once more, later and
+// with a longer limit: the wait then moves to the new binary instead of
+// staying on the old one until the next release.
+func TestAProbeThatTimedOutIsTriedOnceMore(t *testing.T) {
+	limits := probes(t, 50*time.Millisecond, errProbeTimedOut, "0.3.50")
+	b := replacedWatch(t)
+
+	if noted(&b) {
+		t.Fatal("a probe that timed out ended the wait")
+	}
+	if noted(&b) {
+		t.Fatal("the retry ran before its delay")
+	}
+	if len(*limits) != 1 {
+		t.Fatalf("probes before the delay: %d, want 1", len(*limits))
+	}
+
+	waitUntil(t, func() bool { return noted(&b) }, "the retry saw the new version")
+	if got := *limits; len(got) != 2 || got[0] != probeFirst || got[1] != probeRetry {
+		t.Fatalf("probe limits %v, want [%s %s]", got, probeFirst, probeRetry)
+	}
+}
+
+// A file that answers something other than a version is probed once: it is
+// not slow, it is not parley.
+func TestAForeignAnswerIsNotProbedAgain(t *testing.T) {
+	limits := probes(t, time.Millisecond, errors.New("not a parley version"))
+	b := replacedWatch(t)
+
+	for range 3 {
+		if noted(&b) {
+			t.Fatal("a foreign file ended the wait")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(*limits) != 1 {
+		t.Fatalf("a foreign file was probed %d times, want 1", len(*limits))
+	}
+}
+
+// A file that times out on its retry too is tried no more until it changes.
+func TestASecondTimeOutEndsTheTries(t *testing.T) {
+	limits := probes(t, time.Millisecond, errProbeTimedOut)
+	b := replacedWatch(t)
+
+	for range 4 {
+		if noted(&b) {
+			t.Fatal("a file that timed out ended the wait")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(*limits) != 2 {
+		t.Fatalf("a file that always times out was probed %d times, want 2", len(*limits))
 	}
 }

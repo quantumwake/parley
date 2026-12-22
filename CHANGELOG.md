@@ -3,6 +3,14 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **A wait moves to a new parley on a busy machine too.** When the
+  version check of a replaced binary timed out, the wait never asked again
+  and stayed on the old binary until the next release. It now asks once
+  more, 30 seconds later, with a longer limit. A file that answers
+  something other than a parley version is still asked once.
+
 ## 0.11.0 — a channel owner or admin closes a claim for its holder
 
 - **A channel owner or a tenant admin can close any open claim for its
