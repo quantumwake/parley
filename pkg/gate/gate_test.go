@@ -329,3 +329,47 @@ func TestCheckEndsInTime(t *testing.T) {
 		t.Errorf("a huge line: %v", r)
 	}
 }
+
+// With the GitHub part off, gh, git and hub run as any other program, on any
+// host. kubectl, helm and a command name that is not a literal word stay refused.
+func TestCheckWithTheGitHubPartOff(t *testing.T) {
+	d, f, _ := deps(Evidence{})
+	off := func(line string) Result {
+		return Check(context.Background(), Request{Line: line, Dir: "/work", Session: session, Now: now, NoGitHub: true}, d)
+	}
+
+	for _, line := range []string{
+		"gh pr merge 31 -R acme/app --merge",
+		"gh pr view 3 --hostname github.company.com",
+		"GH_HOST=github.company.com gh pr create --title x --body y",
+		"git push origin main",
+		"git push -u https://github.company.com/team/app.git HEAD:refs/heads/x",
+		"git push origin v1.0.0:refs/tags/v1.0.0",
+		"git remote add origin https://github.company.com/team/app.git",
+		"gh release create v1.0.0",
+		"export GH_HOST=github.company.com",
+		"xargs gh pr view < prs.txt",
+		"npx gh pr list",
+		"curl -s https://api.github.com/repos/acme/app",
+		"hub pull-request",
+	} {
+		if r := off(line); !r.Allow {
+			t.Errorf("%s: %+v", line, r)
+		}
+	}
+
+	for _, line := range []string{"kubectl get pods", "helm list", "$X get pods", "xargs kubectl get", "npx kubectl get pods"} {
+		if r := off(line); r.Allow {
+			t.Errorf("%s is allowed", line)
+		}
+	}
+
+	if len(f.Asked) != 0 {
+		t.Errorf("asked %v", f.Asked)
+	}
+
+	// On, as before: the same push to main is refused.
+	if r := run("git push origin main", d); r.Allow {
+		t.Error("the GitHub part on: a push to main is allowed")
+	}
+}

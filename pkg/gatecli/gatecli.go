@@ -48,6 +48,9 @@ type IO struct {
 	Session        func() string // the session a host or PARLEY_SESSION names; "" for none
 	Derived        func() string // the session derived from the process, when nothing names one
 	Run            func(argv []string, env []string) int
+	// GitHubGate says whether the GitHub part of the gate is on (the
+	// feature github-gate). nil: on.
+	GitHubGate func() bool
 }
 
 // Main runs `parley gate ...` (args after "gate") and answers the exit code.
@@ -123,6 +126,7 @@ func checkLine(g IO, req gate.Request) gate.Result {
 	ctx, cancel := context.WithTimeout(context.Background(), gateDeadline)
 	defer cancel()
 	req.Now = g.Now()
+	req.NoGitHub = g.GitHubGate != nil && !g.GitHubGate()
 	return gate.Check(ctx, req, g.Deps(req.Session))
 }
 

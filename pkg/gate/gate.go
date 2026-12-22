@@ -126,6 +126,10 @@ type Request struct {
 	// CanAsk says that the agent CLI shows a question to the person at the
 	// terminal, and runs nothing when no person answers.
 	CanAsk bool
+	// NoGitHub turns off the GitHub part of the gate: gh, git, hub, and the
+	// GitHub rules of curl and its kind run as any other program. kubectl,
+	// helm and a command name that is not a literal word stay refused.
+	NoGitHub bool
 }
 
 // Result is the gate's answer. It prints as one line of JSON.
@@ -221,7 +225,7 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 
 	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
-		op := Classify(c, d.Repos)
+		op := classify(c, d.Repos, !req.NoGitHub)
 		if op.pushesHead {
 			op.Deny = headWhy(op.dir, moved, d.Repos)
 		}
