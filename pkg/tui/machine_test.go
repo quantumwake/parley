@@ -130,15 +130,10 @@ func machineView() plugin.MachineView {
 func TestTheTreeOfThisMachine(t *testing.T) {
 	tree := xansi.Strip(MachineTree(machineView(), "4f1c9a2e-77", 140))
 	for _, want := range []string{
-		"├─ krasaee-statefs-io  [local]  your sign-in · machine default",
-		"│   directory directory.statefs.io (remote) · organization acme",
-		"│   └─ sign-in  kasra  sign-in, kept here",
-		"● reviewer  claude-code 4f1c9a2e  ← this session",
-		"├─ shop-agent          [local]  agent keys",
-		"│   ├─ default  shop-agent  key [local]",
-		"│   └─ ci       shop-ci  key [local]",
-		"└─ home-lab            [local]  your sign-in · signed out",
-		"directory directory.lab.localhost:8494 (remote)",
+		"signs in to directory.statefs.io · organization acme\n  krasaee-statefs-io  your sign-in  kasra · machine default · ● reviewer (this session)\n  shop-agent          agent key",
+		"key default  shop-agent",
+		"key ci  shop-ci",
+		"signs in to directory.lab.localhost:8494\n  home-lab            your sign-in  signed out",
 		"Names  [local]  of the sessions here; the roster reserves some",
 		"  builder   shop-agent, shop-agent/ci  reserved · free",
 		"  reviewer  krasaee-statefs-io         reserved · ● this session",

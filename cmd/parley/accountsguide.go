@@ -351,7 +351,7 @@ func guideAgent(ctx context.Context, p *prompt, out io.Writer, way signInWay) er
 	i := 0
 	if len(list) > 1 {
 		var err error
-		if i, err = pickProfile(p, "Which profile is the agent tied to? Its sign-in makes or finds the agent.", list); err != nil {
+		if i, err = pickProfile(p, "Which of your sign-ins made the agent? An agent has a profile of its own here; your sign-in lists the agents it made.", list); err != nil {
 			return err
 		}
 	}

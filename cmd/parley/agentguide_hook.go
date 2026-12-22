@@ -43,7 +43,7 @@ func newAgentWithoutKeptSignIn(ctx context.Context, p *prompt, out io.Writer, wa
 		return loginGuidedFor(ctx, p, out, list[0].Name, given)
 	}
 
-	i, err := pickProfile(p, "Which profile is the agent tied to? You sign in with it first.", list)
+	i, err := pickProfile(p, "Which of your sign-ins makes the agent? You sign in with it first; the agent then gets a profile of its own here.", list)
 	if err != nil {
 		return err
 	}

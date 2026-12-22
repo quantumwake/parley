@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -260,8 +261,7 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 
 	var b strings.Builder
 	line := func(s string) { b.WriteString(xansi.Truncate(s, width, "…") + "\n") }
-	local := dim.Render("[local]")
-	line(bright.Render("This machine") + "  " + dim.Render("profiles, keys and names live here; each profile talks to one directory, the only part that is not here"))
+	line(bright.Render("This machine") + "  " + dim.Render("each profile is a folder here with one way to sign in; they are side by side, grouped by the directory and organization they sign in to"))
 	if len(m.Profiles) == 0 {
 		line("  " + amber.Render("no profile yet") + dim.Render(": choose Set up parley here below"))
 	}
@@ -272,65 +272,61 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 	}
 
 	placed := map[string]bool{}
-	for i, pv := range m.Profiles {
-		branch, stem := "├─", "│ "
-		if i == len(m.Profiles)-1 {
-			branch, stem = "└─", "  "
-		}
-
-		name := fmt.Sprintf("%-*s", wide, pv.Name)
-		if pv.Err != nil {
-			line(branch + " " + amber.Render(name) + "  " + amber.Render("cannot be read: "+firstLine(pv.Err.Error())))
-			continue
-		}
-
-		tags := []string{"agent keys"}
-		if pv.Auth == "oidc" {
-			tags = []string{"your sign-in"}
-			if !pv.SignedIn {
-				tags = append(tags, amber.Render("signed out"))
-			}
-		}
-
-		if pv.Default {
-			tags = append(tags, green.Render("machine default"))
-		}
-
-		line(branch + " " + bright.Render(name) + "  " + local + "  " + strings.Join(tags, dim.Render(" · ")))
-		dir := hostOf(pv.Directory)
-		if dir == "" {
-			dir = "no directory"
-		}
-
-		org := ""
-		if pv.Tenant != "" {
-			org = dim.Render(" · organization " + pv.Tenant)
-		}
-
-		line(stem + "  " + dim.Render("directory ") + dir + " " + dim.Render("(remote)") + org)
-		for j, iv := range pv.Identities {
-			ib, sub := "├─", "│"
-			if j == len(pv.Identities)-1 {
-				ib, sub = "└─", " "
+	for _, g := range treeGroups(m.Profiles) {
+		line(g.head)
+		for _, pv := range g.profiles {
+			name := fmt.Sprintf("%-*s", wide, pv.Name)
+			if pv.Err != nil {
+				line("  " + amber.Render(name) + "  " + amber.Render(firstLine(pv.Err.Error())))
+				continue
 			}
 
-			who := iv.Username
-			if who == "" {
-				who = dim.Render("-")
-			}
-
-			kind := dim.Render("key [local]")
+			kind, tags := "agent key   ", []string{}
 			if pv.Auth == "oidc" {
-				kind = dim.Render("sign-in, kept here")
+				kind = "your sign-in"
 				if !pv.SignedIn {
-					kind = dim.Render("sign-in")
+					tags = append(tags, amber.Render("signed out"))
 				}
 			}
 
-			line(fmt.Sprintf("%s  %s %-8s %s  %s", stem, ib, iv.Name, who, kind))
-			for _, ls := range iv.Sessions {
+			if len(pv.Identities) == 1 && pv.Identities[0].Username != "" {
+				tags = append([]string{pv.Identities[0].Username}, tags...)
+			}
+
+			if pv.Default {
+				tags = append(tags, green.Render("machine default"))
+			}
+
+			var live []plugin.LiveSession
+			for _, iv := range pv.Identities {
+				live = append(live, iv.Sessions...)
+			}
+
+			head := "  " + bright.Render(name) + "  " + dim.Render(kind) + "  " + strings.Join(tags, dim.Render(" · "))
+			if len(pv.Identities) <= 1 && len(live) > 0 {
+				if len(tags) > 0 {
+					head += dim.Render(" · ")
+				}
+
+				head += liveNames(live, me, width-xansi.StringWidth(head))
+			}
+
+			line(head)
+			for _, ls := range live {
 				placed[ls.ID] = true
-				line(fmt.Sprintf("%s  %s    %s", stem, sub, liveLine(ls, me)))
+			}
+
+			if len(pv.Identities) <= 1 {
+				continue
+			}
+
+			for _, iv := range pv.Identities {
+				sub := "  " + strings.Repeat(" ", wide) + "  " + dim.Render("key "+iv.Name) + "  " + iv.Username
+				if len(iv.Sessions) > 0 {
+					sub += dim.Render(" · ") + liveNames(iv.Sessions, me, width-xansi.StringWidth(sub)-3)
+				}
+
+				line(sub)
 			}
 		}
 	}
@@ -430,6 +426,104 @@ func liveLine(s plugin.LiveSession, me string) string {
 	}
 
 	return out
+}
+
+// treeGroup is the profiles that sign in to one directory and organization.
+type treeGroup struct {
+	head     string
+	profiles []plugin.ProfileView
+}
+
+// treeGroups puts the profiles under the directory and organization each
+// signs in to: no profile sits under another, and profiles that share an
+// organization are side by side. The group of the machine default comes
+// first; in a group, a person's sign-in comes before the agent keys.
+//
+// Problem (the owner, 2026-12-22): a tree of one branch per profile read as
+// if alethic-engineer were inside krasaee-statefs-io, or not related to it.
+// They are two profiles; both sign in to the same organization.
+func treeGroups(pvs []plugin.ProfileView) []treeGroup {
+	key := func(pv plugin.ProfileView) string {
+		switch {
+		case pv.Err != nil:
+			return "\xff"
+		case pv.Directory == "":
+			return "\xfe"
+		}
+
+		return hostOf(pv.Directory) + "\x00" + pv.Tenant
+	}
+
+	first := ""
+	for _, pv := range pvs {
+		if pv.Default {
+			first = key(pv)
+		}
+	}
+
+	byKey := map[string]*treeGroup{}
+	var keys []string
+	for _, pv := range pvs {
+		k := key(pv)
+		g := byKey[k]
+		if g == nil {
+			g = &treeGroup{head: groupHead(pv)}
+			byKey[k] = g
+			keys = append(keys, k)
+		}
+
+		g.profiles = append(g.profiles, pv)
+	}
+
+	slices.SortStableFunc(keys, func(a, b string) int {
+		switch {
+		case a == b:
+			return 0
+		case a == first:
+			return -1
+		case b == first:
+			return 1
+		}
+
+		return strings.Compare(a, b)
+	})
+
+	out := make([]treeGroup, 0, len(keys))
+	for _, k := range keys {
+		g := *byKey[k]
+		slices.SortStableFunc(g.profiles, func(a, b plugin.ProfileView) int {
+			return boolRank(a.Auth != "oidc") - boolRank(b.Auth != "oidc")
+		})
+
+		out = append(out, g)
+	}
+
+	return out
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+
+	return 0
+}
+
+// groupHead is the heading of a tree group.
+func groupHead(pv plugin.ProfileView) string {
+	switch {
+	case pv.Err != nil:
+		return amber.Render("cannot be read")
+	case pv.Directory == "":
+		return dim.Render("no directory set")
+	}
+
+	head := dim.Render("signs in to ") + bright.Render(hostOf(pv.Directory))
+	if pv.Tenant != "" {
+		head += dim.Render(" · organization ") + bright.Render(pv.Tenant)
+	}
+
+	return head
 }
 
 // hostOf is a directory URL without its scheme.

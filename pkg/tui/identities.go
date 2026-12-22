@@ -52,6 +52,7 @@ type idRow struct {
 	Profile   string // the profile's label
 	Auth      string // keypair or oidc
 	Directory string
+	Tenant    string // the organization it signs in to, when set
 	Name      string // the identity's name; "" on a profile row
 	Username  string // the statefs username it proves, when known locally
 	Here      bool   // a row of the profile this TUI runs in
@@ -118,7 +119,7 @@ func otherProfileRow(name string) idRow {
 		auth = profile.AuthOIDC
 	}
 
-	return idRow{Profile: name, Auth: auth, Directory: f.Directory}
+	return idRow{Profile: name, Auth: auth, Directory: f.Directory, Tenant: f.Tenant}
 }
 
 // hereRows is this TUI's profile and what it can act as. A profile that
@@ -138,7 +139,7 @@ func hereRows(base, viewer plugin.Env) []idRow {
 		return []idRow{{Profile: name, Auth: "", Here: true, Missing: why}}
 	}
 
-	rows := []idRow{{Profile: base.Profile.Label(), Auth: plugin.AuthKind(base), Directory: base.Directory, Here: true}}
+	rows := []idRow{{Profile: base.Profile.Label(), Auth: plugin.AuthKind(base), Directory: base.Directory, Tenant: base.Profile.File.Tenant, Here: true}}
 	if plugin.UsesOIDC(base) {
 		return append(rows, signInRow(base))
 	}
@@ -268,7 +269,12 @@ func dirGroup(r idRow) string {
 		return amber.Render("its profile file cannot be read")
 	}
 
-	return dim.Render("signs in to ") + bright.Render(hostOf(r.Directory))
+	head := dim.Render("signs in to ") + bright.Render(hostOf(r.Directory))
+	if r.Tenant != "" {
+		head += dim.Render(" · organization ") + bright.Render(r.Tenant)
+	}
+
+	return head
 }
 
 // dirRank orders the groups: the profile asked for here first, then each
@@ -285,7 +291,7 @@ func dirRank(r idRow) string {
 		return "2"
 	}
 
-	return "1" + hostOf(r.Directory)
+	return "1" + hostOf(r.Directory) + "\x00" + r.Tenant
 }
 
 // groupRows orders rows by their directory heading, a profile's keys staying

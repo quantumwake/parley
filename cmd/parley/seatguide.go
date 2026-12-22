@@ -468,14 +468,16 @@ func (g seatGuide) agents(ctx context.Context) ([]seatChoice, error) {
 			continue
 		}
 
-		out = append(out, seatChoice{agent: a.Username, profile: prof, label: agentLabel(a, prof != "")})
+		out = append(out, seatChoice{agent: a.Username, profile: prof, label: agentLabel(a, prof)})
 	}
 
 	return out, nil
 }
 
-// agentLabel is an agent in one line of a list.
-func agentLabel(a plugin.AgentSeat, keyHere bool) string {
+// agentLabel is an agent in one line of a list. prof is the profile on this
+// machine that holds its key, if one does: the agent and that profile are
+// one thing, so the list says so by name.
+func agentLabel(a plugin.AgentSeat, prof string) string {
 	label := plainText(a.Username)
 	if !a.CreatedAt.IsZero() {
 		label += ", made " + a.CreatedAt.Local().Format("2006-01-02")
@@ -485,8 +487,8 @@ func agentLabel(a plugin.AgentSeat, keyHere bool) string {
 		label += " on " + plainText(on)
 	}
 
-	if keyHere {
-		label += " (its key is on this machine)"
+	if prof != "" {
+		label += " (its key is here, in the profile " + plainText(prof) + ")"
 	}
 
 	return label

@@ -773,7 +773,7 @@ func TestSeatGuideCleansTheDirectorysWords(t *testing.T) {
 
 	const bad = "red\x1b[2J"
 	plan := seatPlan{who: signInAttach, have: seatChoice{agent: bad}, place: agentPlace{project: true, dir: t.TempDir()}}
-	out := agentLabel(plugin.AgentSeat{Username: bad, Labels: map[string]string{"made_on": bad}}, false) + strings.Join(append(plan.lines(env), plan.notes(env)...), "")
+	out := agentLabel(plugin.AgentSeat{Username: bad, Labels: map[string]string{"made_on": bad}}, bad) + strings.Join(append(plan.lines(env), plan.notes(env)...), "")
 	if strings.Contains(out, "\x1b") || strings.Count(out, "red[2J") < 4 {
 		t.Errorf("%q", out)
 	}

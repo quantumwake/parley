@@ -74,6 +74,12 @@ its GitHub release.
   ACCOUNT; `x` still puts a profile aside), and `w` opens "Who your agents act as". On
   a short terminal the Profiles box is cut around the profile under ▶, and the tab says
   which boxes it does not show.
+- **The profiles are listed side by side, under the directory and organization each
+  signs in to,** in the ACCOUNTS tab and in `parley login`. A profile is one line: its
+  name, your sign-in or an agent key, and the sessions that act as it, by name. No
+  profile is inside another: an agent that your sign-in made has a profile of its own.
+  "Who your agents act as" asks "Which of your sign-ins made the agent?", and names the
+  profile that holds each agent's key.
 - **`parley upgrade` updates parley in place.** It downloads the official
   install script and runs it, then runs `claude plugin update parley@parley`
   when Claude Code has the parley plugin. `--check` only compares this version
