@@ -269,6 +269,10 @@ func (m model) accountUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 	case accountDoneMsg:
+		if m.as.orgsOpen {
+			m.cursor = 0 // the cursor was on the organizations: back on a row
+		}
+
 		m.as.busy, m.as.orgsOpen = "", false
 		if msg.err != nil {
 			m.err = msg.what + ": " + msg.err.Error()
@@ -316,16 +320,8 @@ func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 
+	// l, s and o start these from the ACCOUNTS tab (accountsKey).
 	switch {
-	case key == "l":
-		next, cmd := m.startSignIn()
-		return next, cmd, true
-	case key == "x":
-		m.as.confirm, m.as.signIn = true, nil
-		return m, nil, true
-	case key == "o":
-		next, cmd := m.loadOrgs()
-		return next, cmd, true
 	case msg.Type == tea.KeyEsc && (m.as.orgsOpen || m.as.signIn != nil):
 		m.as.orgsOpen, m.as.signIn = false, nil
 		return m, nil, true

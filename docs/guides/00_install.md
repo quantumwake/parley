@@ -158,11 +158,14 @@ Open `parley tui` and press `2` for your profiles (the ACCOUNTS tab).
 | Key | What it does |
 |---|---|
 | `n` | Make a new profile. |
-| `Enter` | Open the profile. |
-| `l` | Sign in to it. |
-| `u` | Use it for everything on this machine. |
-| `p` | Use it in this project. |
-| `x` | Put it aside. Its files are kept in `~/.parley/removed`. |
+| `Enter` | Open the profile under ▶. |
+| `l` | Sign in to the profile under ▶. |
+| `u` | Use the profile under ▶ for everything on this machine. |
+| `p` | Use the profile under ▶ in this project. |
+| `x` | Put the profile under ▶ aside. Its files are kept in `~/.parley/removed`. |
+| `s` | Sign out of the profile in use. It asks first. |
+| `o` | The organizations of the profile in use. Enter uses one. |
+| `w` | Who your agents act as: a new agent, one you have, your own account, or an enrollment link. |
 
 Two more keys, wherever you are not typing text:
 

@@ -68,9 +68,10 @@ type model struct {
 	theme widget.Theme     // colour or not, dark or light: read once, before the program starts
 	md    *widget.Markdown // post bodies, rendered and cached
 
-	acct Account            // what the Sign-in box runs: cmd/parley's login, logout and org (account.go)
-	as   accountState       // the Sign-in box's own state
-	mach plugin.MachineView // the ACCOUNTS tab's machine: live sessions and names
+	acct    Account            // what the Sign-in box runs: cmd/parley's login, logout and org (account.go)
+	as      accountState       // the Sign-in box's own state
+	mach    plugin.MachineView // the ACCOUNTS tab's machine: live sessions and names (machine read off the loop)
+	machGen int                // the reading loop of the ACCOUNTS tab: a newer one ends the older
 
 	composing bool                    // the composer is open under the stream (compose.go)
 	comp      widget.Composer         // the open composer
@@ -79,7 +80,7 @@ type model struct {
 	seats   []plugin.Seat
 	ids     []idRow     // the ACCOUNTS tab
 	viewer  *plugin.Env // the identity CHANNELS browses as; nil = the session's own (identities.go)
-	editing bool        // typing a handle
+	editing bool        // typing a name
 	handle  string      // what has been typed
 	flash   string      // what just happened, said once
 	reindex string      // a post's read rebuilding the channel's work, while it runs (compose.go)
@@ -124,8 +125,12 @@ func tick() tea.Cmd {
 
 func (m model) Init() tea.Cmd {
 	m.seats = plugin.Seats(m.env)
-	if m.wiz != nil || m.view == viewIdentities {
-		return tick() // nothing to read the channels with yet
+	if m.view == viewIdentities {
+		return tea.Batch(tick(), readMachine(m.machGen)) // nothing to read the channels with yet
+	}
+
+	if m.wiz != nil {
+		return tick()
 	}
 
 	return tea.Batch(loadList(m.channelEnv()), tick())
@@ -135,11 +140,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tickMsg:
 		m.seats = plugin.Seats(m.env)
-		if m.view == viewIdentities {
-			m.mach = plugin.Machine()
+		return m, tick()
+	case machineMsg:
+		return m.machineRead(msg)
+	case machineDueMsg:
+		if msg.gen == m.machGen && m.view == viewIdentities {
+			return m, readMachine(msg.gen)
 		}
 
-		return m, tick()
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		if m.composing {
@@ -163,7 +172,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.wizardRan(msg)
 		}
 
-		return m.profileRan(msg)
+		next, cmd := m.profileRan(msg)
+		return next, tea.Batch(cmd, readMachine(onceMachine))
 	case profileExitMsg:
 		if errors.Is(msg.err, errTold) || (m.leaving && msg.err == nil) {
 			return m, tea.Quit
@@ -199,7 +209,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case signInDoneMsg:
 		return m.signInDone(msg)
 	case orgsMsg, accountDoneMsg:
-		return m.accountUpdate(msg)
+		next, cmd := m.accountUpdate(msg)
+		return next, tea.Batch(cmd, readMachine(onceMachine))
 	case joinedMsg:
 		return m.joined(msg)
 	case tea.KeyMsg:
@@ -332,7 +343,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.seats = plugin.Seats(m.env)
 			if m.view == viewIdentities {
 				m = m.readAccounts()
-				return m, nil
+				return m, readMachine(onceMachine)
 			}
 			return m, loadList(m.channelEnv())
 		case "/":
@@ -420,7 +431,7 @@ func (m model) View() string {
 	case m.view == viewControls:
 		inner := controlsPanel(m.env, workDir(), m.cursor, width)
 		if m.editing {
-			inner += "\n" + amber.Render("  handle: ") + m.handle + invert.Render(" ") + dim.Render("   enter to set · esc to cancel")
+			inner += "\n" + amber.Render("  name: ") + m.handle + invert.Render(" ") + dim.Render("   enter to set · esc to cancel")
 		}
 
 		body = box("Settings", "this session's name, and the features", inner, width)
@@ -540,17 +551,17 @@ func (m model) statusBar(width int) string {
 	case m.filtering:
 		keys = " /" + m.filter + "█"
 	case m.editing:
-		keys = " typing a handle · enter to set · esc to cancel"
+		keys = " typing a name · enter to set · esc to cancel"
 	case m.view == viewControls:
 		keys = " space: machine · p: project · e edits the name · tab/1-4 tabs · ? help · q quit"
 	case m.view == viewList:
-		keys = " enter opens · + join · - leave · / filters · : commands · tab/1-4 tabs · ? help · q quit"
+		keys = " enter opens · + join · - leave · / filters · : commands · ? help · q quit"
 	case m.view == viewIdentities && m.as.busy != "":
 		keys = " " + m.as.busy
 	case m.view == viewIdentities && m.as.orgsOpen:
 		keys = " j/k move · enter uses the organization · esc closes"
 	case m.view == viewIdentities:
-		keys = " the keys are in the Keys box · : commands · tab/1-4 tabs · ? help · q quit"
+		keys = " the keys are in the box above · : commands · tab/1-4 tabs · ? help · q quit"
 	case m.view == viewStream:
 		keys = m.streamStatus()
 	}
@@ -566,6 +577,8 @@ func (m model) goTab(i int) (tea.Model, tea.Cmd) {
 		m.seats = plugin.Seats(m.env)
 	case viewIdentities:
 		m = m.readAccounts()
+		m.machGen++
+		return m, readMachine(m.machGen)
 	case viewList:
 		return m, loadList(m.channelEnv())
 	}
@@ -587,10 +600,10 @@ func (m model) opening() model {
 	case firstRun(m.env):
 		return m.newProfile(true)
 	case !HasProfile(m.env):
-		m.view, m.ids, m.mach = viewIdentities, identityRows(m.env, m.env), plugin.Machine()
+		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
 		m.flash = "no profile is chosen here: enter opens one, u uses it for this machine"
 	case plugin.UsesOIDC(m.env) && plugin.Username(m.env) == "":
-		m.view, m.ids, m.mach = viewIdentities, identityRows(m.env, m.env), plugin.Machine()
+		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
 		m.flash = "you are not signed in: press l to sign in"
 	}
 

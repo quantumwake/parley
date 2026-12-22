@@ -182,7 +182,7 @@ func TestOrganizationsAreListedAndSwitched(t *testing.T) {
 // keys do nothing there.
 func TestAKeypairProfileSaysHowToEnrol(t *testing.T) {
 	env := identitiesWorld(t)
-	m := model{env: env, view: viewIdentities, width: 100, height: 30}.readAccounts()
+	m := model{env: env, view: viewIdentities, width: 100, height: 60}.readAccounts()
 	view := xansi.Strip(m.View())
 	for _, want := range []string{"kind (keypair)", "alice", "parley enroll <url>"} {
 		if !strings.Contains(view, want) {

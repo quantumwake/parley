@@ -141,7 +141,7 @@ func TestTheTreeOfThisMachine(t *testing.T) {
 		"directory directory.lab.localhost:8494 (remote)",
 		"Names  [local]  of the sessions here; the roster reserves some",
 		"  builder   shop-agent, shop-agent/ci  reserved · free",
-		"  reviewer  krasaee-statefs-io         reserved · ● claude-code 4f1c9a2e ← this session",
+		"  reviewer  krasaee-statefs-io         reserved · ● this session",
 		"Other live sessions",
 		"no name  codex 9ab0c3d1",
 	} {
@@ -222,7 +222,7 @@ func TestTheGuideOfThisMachine(t *testing.T) {
 	h.a.width, h.a.height = 120, 60
 	view := xansi.Strip(h.View())
 	for _, want := range []string{"This machine · all of it is here, except the directories", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
-		"Who your agents act as  a new agent, one you have, your account, or a link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
+		"Who your agents act as  new agent, one you have, your account, a link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the guide does not show %q:\n%s", want, view)
 		}

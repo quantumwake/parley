@@ -44,12 +44,15 @@ its GitHub release.
 - **`parley login` and `parley setup` open a guide on a terminal.** It shows this
   machine as one tree: every profile with its directory, your sign-in or agent keys,
   and the machine default; the keys of each; the live sessions under the key that each
-  acts as; and the roster. Profiles, keys and the roster are marked `[local]`. The
+  acts as; and the names the sessions use. Profiles and keys are marked `[local]`. The
   directory is the only part that is not on this machine. Under the tree are three
   steps, chosen with the arrow keys: "Set up parley here" (on a machine with no
   profile; after that, "Sign in"), "Who your agents act as" (a new agent, an agent
   you have, your own account, or an enrollment link), and "Sign out". `parley login`
-  and `parley setup` show the same menu. After each step the tree comes back.
+  and `parley setup` show the same menu. After each step the tree comes back. On a
+  machine that has a profile, setup's own questions (which sessions parley records,
+  and adding parley to the agent CLIs) are not in the menu: `parley setup --no-tui`,
+  `parley accounts guide setup` and `parley install` ask them.
 - **The names show by themselves.** Under the profiles, the tree lists the name of
   each live session and what it acts as. The roster is not a step of the guide: it
   only reserves a name for an identity (`parley roster add`), and the tree marks
@@ -67,9 +70,10 @@ its GitHub release.
   1 CHANNELS, 2 ACCOUNTS, 3 SESSIONS (before: SEATS) and 4 SETTINGS (before:
   CONTROLS). The TUI opens on CHANNELS. ACCOUNTS has what PROFILES and ACCOUNT had
   before, in boxes: the profiles with their keys and live sessions, the sign-in of the
-  profile in use, the names, and the keys. `s` signs out (before: `x` on ACCOUNT; `x`
-  still puts a profile aside), and `w` opens "Who your agents act as".
-  Enter runs the step with the terminal, and the tree is read again after it.
+  profile in use, the names, and the keys you can press. `s` signs out (before: `x` on
+  ACCOUNT; `x` still puts a profile aside), and `w` opens "Who your agents act as". On
+  a short terminal the Profiles box is cut around the profile under ▶, and the tab says
+  which boxes it does not show.
 - **`parley upgrade` updates parley in place.** It downloads the official
   install script and runs it, then runs `claude plugin update parley@parley`
   when Claude Code has the parley plugin. `--check` only compares this version

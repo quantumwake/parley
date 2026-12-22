@@ -81,7 +81,7 @@ func AccountActions(m plugin.MachineView, quit bool) []Action {
 
 	out := []Action{
 		first,
-		{ActWho, "Who your agents act as", "a new agent, one you have, your account, or a link"},
+		{ActWho, "Who your agents act as", "new agent, one you have, your account, a link"},
 		{ActSignOut, "Sign out", "forget a sign-in that is kept on this machine"},
 	}
 
@@ -401,7 +401,7 @@ func namesParts(m plugin.MachineView, me string) (hint string, rows []string) {
 		for _, s := range n.Live {
 			st := green.Render("● ") + s.Program + " " + short(s.ID)
 			if s.ID == me {
-				st += green.Render(" ← this session")
+				st = green.Render("● this session")
 			}
 
 			state = append(state, st)

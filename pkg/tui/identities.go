@@ -33,9 +33,12 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/quantumwake/statefs/pkg/identityfile"
+
+	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
@@ -226,20 +229,125 @@ func (m model) accountsScreen(width int) string {
 		hint = ""
 	}
 
-	return strings.Join([]string{
-		box("Profiles on this machine", "each signs in to one directory", identitiesPanel(m.ids, cursor, width, m.mach, me), width),
-		box("Sign-in · "+m.env.Profile.Label(), "the profile in use here", m.accountPanel(width), width),
-		box("Names", hint, strings.Join(names, "\n"), width),
-		box("Keys", "on the profile under ▶", accountsKeys(), width),
-	}, "\n")
+	profTitle, profHint := "Profiles on this machine", "each signs in to one directory"
+	profBody := identitiesPanel(m.ids, cursor, width, m.mach, me)
+	prof := box(profTitle, profHint, profBody, width)
+	sign := box("Sign-in · "+m.env.Profile.Label(), "the profile in use here", m.accountPanel(width), width)
+	nameBox := box("Names", hint, strings.Join(names, "\n"), width)
+	keys := box("What you can press", "", accountsKeys(), width)
+
+	// The tab fits the terminal: bubbletea keeps the last lines of a view
+	// that is too tall, and the tab bar and the ▶ row would be lost. The
+	// keys always show, and so does the Sign-in box while it is in use. The
+	// Profiles box is cut around ▶; what does not fit is named.
+	room := m.height - 4 // the title and its rule, the status line and its rule
+	if m.height <= 0 || lineCount(prof)+lineCount(sign)+lineCount(nameBox)+lineCount(keys) <= room {
+		return strings.Join([]string{prof, sign, nameBox, keys}, "\n")
+	}
+
+	inUse := m.as.signIn != nil || m.as.confirm || m.as.orgsOpen
+	left := room - lineCount(keys)
+	if inUse {
+		left -= lineCount(sign)
+	}
+
+	showSign, showNames := inUse, false
+	if !inUse && lineCount(prof)+lineCount(sign) <= left-1 {
+		showSign, left = true, left-lineCount(sign)
+	}
+
+	if lineCount(prof)+lineCount(nameBox) <= left-1 {
+		showNames, left = true, left-lineCount(nameBox)
+	}
+
+	// The line that names what is not shown takes a line. With no room left
+	// for a few profile rows, the Sign-in box is in use and has the place.
+	note := !showSign || !showNames
+	if note {
+		left--
+	}
+
+	showProf := left-2 >= 3
+	if !showProf && !note {
+		note, left = true, left-1
+	}
+
+	var hidden []string
+	if !showProf {
+		hidden = append(hidden, "Profiles")
+	}
+
+	if !showSign {
+		hidden = append(hidden, "Sign-in")
+	}
+
+	if !showNames {
+		hidden = append(hidden, "Names")
+	}
+
+	parts := []string{}
+	if showProf {
+		lines := strings.Split(strings.TrimRight(profBody, "\n"), "\n")
+		at := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "▶") })
+		parts = append(parts, box(profTitle, profHint, strings.Join(around(lines, at, left-2), "\n"), width))
+	}
+	if showSign {
+		parts = append(parts, sign)
+	}
+
+	if showNames {
+		parts = append(parts, nameBox)
+	}
+
+	if len(hidden) > 0 {
+		parts = append(parts, xansi.Truncate(dim.Render("  not shown here: "+strings.Join(hidden, ", ")+". parley accounts shows all"), boxWidth(width), "…"))
+	}
+
+	return strings.Join(append(parts, keys), "\n")
 }
 
-// accountsKeys are the keys of the ACCOUNTS tab.
+// lineCount is how many lines s draws.
+func lineCount(s string) int { return strings.Count(s, "\n") + 1 }
+
+// around is at most n of lines, with line at among them: a line that says
+// how many are above or below takes the place of the first or the last.
+func around(lines []string, at, n int) []string {
+	n = max(n, 3)
+	if len(lines) <= n {
+		return lines
+	}
+
+	at = min(max(at, 0), len(lines)-1)
+	start := min(max(at-n/2, 0), len(lines)-n)
+	// The line at is never the one that says "more".
+	if start > 0 && at == start {
+		start--
+	}
+
+	if start+n < len(lines) && at == start+n-1 {
+		start++
+	}
+
+	out := slices.Clone(lines[start : start+n])
+	if start > 0 {
+		out[0] = dim.Render(fmt.Sprintf("  ↑ %d more", start+1))
+	}
+
+	if end := start + n; end < len(lines) {
+		out[n-1] = dim.Render(fmt.Sprintf("  ↓ %d more", len(lines)-end+1))
+	}
+
+	return out
+}
+
+// accountsKeys are the keys of the ACCOUNTS tab, by what each acts on.
 func accountsKeys() string {
+	group := func(name string) string { return dim.Render(fmt.Sprintf("%-10s", name)) }
 	return strings.Join([]string{
-		keyLine([2]string{"enter", "open, or see a key's channels"}, [2]string{"n", "new profile"}, [2]string{"x", "put aside"}),
-		keyLine([2]string{"l", "sign in"}, [2]string{"s", "sign out"}, [2]string{"o", "organizations"}, [2]string{"w", "who your agents act as"}),
-		keyLine([2]string{"u", "use for this machine"}, [2]string{"p", "use in this project"}),
+		group("under ▶") + keyLine([2]string{"enter", "open"}, [2]string{"l", "sign in"}, [2]string{"x", "put aside"}),
+		group("") + keyLine([2]string{"u", "use for this machine"}, [2]string{"p", "use in this project"}),
+		group("in use") + keyLine([2]string{"s", "sign out"}, [2]string{"o", "organizations"}),
+		group("any") + keyLine([2]string{"w", "who your agents act as"}, [2]string{"n", "new profile"}),
 	}, "\n")
 }
 
@@ -297,11 +405,48 @@ func (m model) accountsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m.profileKey(key)
 }
 
-// readAccounts reads the ACCOUNTS tab again: the profiles and the machine.
+// readAccounts reads the profiles of the ACCOUNTS tab again: local files.
+// The machine (its live sessions and names) is read off the loop
+// (readMachine): it runs ps for each live session.
 func (m model) readAccounts() model {
 	m.ids = identityRows(m.env, m.channelEnv())
-	m.mach = plugin.Machine()
 	return m
+}
+
+// machineNow reads the machine. Tests replace it.
+var machineNow = plugin.Machine
+
+// machineEvery is how often the ACCOUNTS tab reads the machine while it is
+// in front.
+const machineEvery = 10 * time.Second
+
+// onceMachine is a reading that starts no loop: after r, or an action.
+const onceMachine = -1
+
+// machineMsg is the machine, read; gen is the loop that asked for it.
+type machineMsg struct {
+	mv  plugin.MachineView
+	gen int
+}
+
+// machineDueMsg is the next reading of loop gen being due.
+type machineDueMsg struct{ gen int }
+
+// readMachine reads the machine in a command, never in Update.
+func readMachine(gen int) tea.Cmd {
+	return func() tea.Msg { return machineMsg{mv: machineNow(), gen: gen} }
+}
+
+// machineRead keeps the machine, and asks for the next reading of the
+// current loop while the tab is in front.
+func (m model) machineRead(msg machineMsg) (tea.Model, tea.Cmd) {
+	m.mach = msg.mv
+	if msg.gen != m.machGen || m.view != viewIdentities {
+		return m, nil
+	}
+
+	gen := msg.gen
+	return m, tea.Tick(machineEvery, func(time.Time) tea.Msg { return machineDueMsg{gen: gen} })
 }
 
 // authWord is a profile's way to sign in, in a person's words.

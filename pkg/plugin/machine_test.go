@@ -1,8 +1,10 @@
 package plugin
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/quantumwake/parley/pkg/profile"
@@ -81,5 +83,40 @@ func TestABrokenProfileIsInTheTree(t *testing.T) {
 		if pv.Name == "b" && pv.Err == nil {
 			t.Errorf("b: %+v", pv)
 		}
+	}
+}
+
+// The names of a machine: a roster name and a live session's name that differ
+// only in case are one name, reserved, with the roster's identities; a name
+// that only a session uses shows what that session acts as; no name, no line.
+func TestMachineNamesMatchWithoutCase(t *testing.T) {
+	m := MachineView{
+		Roster:    Roster{Version: rosterVersion, Participants: map[string]RosterEntry{"Reviewer": {Identities: []string{"work/ci"}}}},
+		HasRoster: true,
+		Sessions: []LiveSession{
+			{RunningSession: RunningSession{ID: "a", Handle: "reviewer"}, Ref: "home"},
+			{RunningSession: RunningSession{ID: "b", Handle: "builder"}, Ref: "work"},
+			{RunningSession: RunningSession{ID: "c", Handle: "Builder"}, Ref: "work/ci"},
+			{RunningSession: RunningSession{ID: "d"}},
+		},
+	}
+
+	got := m.Names()
+	if len(got) != 2 {
+		t.Fatalf("names: %+v", got)
+	}
+
+	b, r := got[0], got[1]
+	if b.Name != "builder" || b.Reserved || len(b.Live) != 2 || strings.Join(b.ActsAs, ",") != "work,work/ci" {
+		t.Errorf("builder: %+v", b)
+	}
+
+	if r.Name != "Reviewer" || !r.Reserved || len(r.Live) != 1 || r.Live[0].ID != "a" || strings.Join(r.ActsAs, ",") != "work/ci" {
+		t.Errorf("Reviewer: %+v", r)
+	}
+
+	m.RosterErr = errors.New("broken")
+	if got := m.Names(); len(got) != 2 || got[1].Reserved {
+		t.Errorf("a roster that cannot be read reserves nothing: %+v", got)
 	}
 }

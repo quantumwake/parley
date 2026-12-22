@@ -544,10 +544,13 @@ SETUP
 VIEW
   parley tui                    terminal UI (k9s-style), this terminal, no browser.
                                 With no profile yet it asks a few questions and makes one.
-                                3 CHANNELS: the channels; enter opens one.
-                                4 PROFILES: n makes one, l signs in, u and p choose it for the
-                                machine or the project, x puts it aside; enter on a key shows its
-                                channels (this TUI only), on another profile runs that profile's TUI
+                                1 CHANNELS: the channels; enter opens one.
+                                2 ACCOUNTS: the profiles, their keys and live sessions, the sign-in,
+                                the names. On the profile under ▶: enter opens it (on a key: its
+                                channels, this TUI only), l signs in, u and p choose it for the
+                                machine or the project, x puts it aside. On the profile in use:
+                                s signs out, o lists the organizations. w: who your agents act as.
+                                3 SESSIONS: who is on this machine. 4 SETTINGS: the name and features
                                 :  searches, completes and runs any command
                                 ctrl+g  Galactic mode: every command and every detail
                                 j/k  enter  esc  / filter  r refresh  ? keys  q quit
