@@ -14,8 +14,8 @@ import (
 // session and closes it as champion in another: no refusal.
 func TestTheRequesterOfAnotherIdentityClosesItsRequest(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "owner", SessionID: "s-a", Participant: "lodestar", Content: []byte(`{"text":"Fix login"}`)}, 0)
-	l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "owner", SessionID: "s-a", Participant: "lodestar", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	for _, o := range []string{OutcomeResolved, OutcomeDropped} {
 		if err := checkWork(l, event.KindPostClose, "owner", "s-b", "champion", "r", o, "", "", "", moveGate{}); err != nil {
 			t.Errorf("the owner closes its own request (%s): %v", o, err)
@@ -32,7 +32,7 @@ func TestTheRequesterOfAnotherIdentityClosesItsRequest(t *testing.T) {
 func TestAWorkCacheOfTheOldRulesIsFoldedAgain(t *testing.T) {
 	env := Env{DataDir: t.TempDir()}
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
 	l.Next = 1
 	l.Version = 13
 	saveWorkCache(env, "conv", l)

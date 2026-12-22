@@ -264,8 +264,8 @@ func TestARosterRef(t *testing.T) {
 // sessions and names.
 func TestTwoSessionsOfOneKeyHoldTheirOwnWork(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
-	l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	for _, k := range []event.Kind{event.KindPostClose, event.KindPostMove} {
 		stage := ""
 		if k == event.KindPostMove {
@@ -292,8 +292,8 @@ func TestTwoSessionsOfOneKeyHoldTheirOwnWork(t *testing.T) {
 	}
 
 	old := newWorkLog()
-	old.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", Content: []byte(`{"text":"Fix login"}`)}, 0)
-	old.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	old.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	old.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	if err := checkWork(old, event.KindPostClose, "bot", "s-cove", "cove", "c", OutcomeResolved, "", "", "", moveGate{}); err != nil {
 		t.Errorf("a claim from before names: %v", err)
 	}

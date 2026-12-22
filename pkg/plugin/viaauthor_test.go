@@ -78,7 +78,7 @@ func TestTheAuthorMatrixForTheHolderCheck(t *testing.T) {
 			claim := event.Event{ID: "01JCLM0000000000000000000A", Kind: event.KindPostClaim, Identity: mxHolder, By: mxHolder, ParentID: req.ID, ReplyTo: req.ID, Content: mxContent(map[string]any{"text": "mine"})}
 			closeRow := event.Event{ID: "01JCLS0000000000000000000A", Kind: event.KindPostClose, Identity: r.identity, By: r.by, Via: r.via, ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"text": "done", "outcome": OutcomeResolved})}
 			for i, e := range []event.Event{req, claim, closeRow} {
-				l.apply(e, int64(i+1))
+				l.Apply(e, int64(i+1))
 			}
 
 			closed := l.Items[req.ID].State == WorkClosed
@@ -123,7 +123,7 @@ func TestTheAuthorMatrixForTheGatePass(t *testing.T) {
 			claim := event.Event{ID: "01JCLM0000000000000000000B", Kind: event.KindPostClaim, Identity: mxHolder, By: mxHolder, SessionID: "holder", ParentID: req.ID, ReplyTo: req.ID, Content: mxContent(map[string]any{"text": "mine"})}
 			pass := event.Event{ID: "01JPAS0000000000000000000B", Kind: event.KindPostAssessment, Identity: r.identity, By: r.by, Via: r.via, SessionID: "approver", ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"mark": "verified"})}
 			for i, e := range []event.Event{req, claim, pass} {
-				l.apply(e, int64(i+1))
+				l.Apply(e, int64(i+1))
 			}
 
 			why := gateRefusal(l.Items[req.ID], gate)
@@ -153,12 +153,12 @@ func TestAnAgentWritingThroughAPersonKeepsItsOwnClaim(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			l := newWorkLog()
 			claim := event.Event{ID: "01JCLM0000000000000000000C", Kind: event.KindPostClaim, Identity: mxHolder, By: mxHolder, Via: mxVia(mxAgent), Content: mxContent(map[string]any{"text": "mine", "subject": "pkg/x"})}
-			l.apply(claim, 1)
+			l.Apply(claim, 1)
 
 			e := c.close
 			e.ID, e.Kind, e.ParentID, e.ReplyTo = "01JCLS0000000000000000000C", event.KindPostClose, claim.ID, claim.ID
 			e.Content = mxContent(map[string]any{"text": "done", "outcome": OutcomeResolved})
-			l.apply(e, 2)
+			l.Apply(e, 2)
 
 			if closed := l.Items[claim.ID].State == WorkClosed; closed != c.want {
 				t.Fatalf("closed %v, want %v (%q)", closed, c.want, l.Effects[e.ID])
@@ -272,7 +272,7 @@ func TestOneCredentialIsOneParticipantWhateverItsVia(t *testing.T) {
 		claim := event.Event{ID: "01JCLM0000000000000000000Z", Kind: event.KindPostClaim, Identity: claimBy, By: claimBy, Via: claimVia, SessionID: "s1", Participant: "p1", ParentID: req.ID, ReplyTo: req.ID, Content: mxContent(map[string]any{"text": "mine"})}
 		pass := event.Event{ID: "01JPAS0000000000000000000Z", Kind: event.KindPostAssessment, Identity: passBy, By: passBy, Via: passVia, SessionID: session, Participant: handle, ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"mark": "verified"})}
 		for i, e := range []event.Event{req, claim, pass} {
-			l.apply(e, int64(i+1))
+			l.Apply(e, int64(i+1))
 		}
 		return l, l.Items[req.ID]
 	}
@@ -378,7 +378,7 @@ func TestOneAgentSessionIsOneParticipantWhateverItsCredential(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			l := newWorkLog()
 			add := func(pos int64, id string, kind event.Kind, r row, parent string, content map[string]any) {
-				l.apply(event.Event{ID: id, Kind: kind, Identity: r.by, By: r.by, Via: r.via, SessionID: r.session, Participant: r.handle,
+				l.Apply(event.Event{ID: id, Kind: kind, Identity: r.by, By: r.by, Via: r.via, SessionID: r.session, Participant: r.handle,
 					ParentID: parent, ReplyTo: parent, Content: mxContent(content)}, pos)
 			}
 			const cardID, claimID = "01JREQ0000000000000000000Y", "01JCLM0000000000000000000Y"
@@ -439,8 +439,8 @@ func TestAPosterGateNamesNoPosterForTheHoldersOwnCard(t *testing.T) {
 	l := newWorkLog()
 	card := event.Event{ID: "01JREQ0000000000000000000W", Kind: event.KindPostRequest, Identity: mxApprover, By: mxApprover, SessionID: "s1",
 		Via: &event.Via{Host: "claude-code", Session: "s1", Agent: mxAgent}, Content: mxContent(map[string]any{"text": "ship it", "stage": "review"})}
-	l.apply(card, 1)
-	l.apply(event.Event{ID: "01JCLM0000000000000000000W", Kind: event.KindPostClaim, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: card.ID, ReplyTo: card.ID, Content: mxContent(map[string]any{"text": "mine"})}, 2)
+	l.Apply(card, 1)
+	l.Apply(event.Event{ID: "01JCLM0000000000000000000W", Kind: event.KindPostClaim, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: card.ID, ReplyTo: card.ID, Content: mxContent(map[string]any{"text": "mine"})}, 2)
 
 	why := gateRefusal(l.Items[card.ID], moveGate{Gate: gateApproval, Poster: true})
 	if why == "" || strings.Contains(why, mxApprover) {
@@ -452,11 +452,11 @@ func TestAPosterGateNamesNoPosterForTheHoldersOwnCard(t *testing.T) {
 func TestAReopenedCardKeepsNoHolderSeat(t *testing.T) {
 	l := newWorkLog()
 	claim := event.Event{ID: "01JCLM0000000000000000000X", Kind: event.KindPostClaim, Identity: mxAgent, By: mxAgent, SessionID: "s1", Content: mxContent(map[string]any{"text": "mine", "subject": "pkg/x"})}
-	l.apply(claim, 1)
+	l.Apply(claim, 1)
 	if l.Items[claim.ID].HoldSeat == (rowSeat{}) {
 		t.Fatal("the claim recorded no holder seat")
 	}
-	l.apply(event.Event{ID: "01JCLS0000000000000000000X", Kind: event.KindPostClose, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"text": "yours", "outcome": OutcomeHandedOver})}, 2)
+	l.Apply(event.Event{ID: "01JCLS0000000000000000000X", Kind: event.KindPostClose, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"text": "yours", "outcome": OutcomeHandedOver})}, 2)
 	if got := l.Items[claim.ID].HoldSeat; got != (rowSeat{}) {
 		t.Fatalf("the holder seat stayed: %+v", got)
 	}

@@ -27,7 +27,7 @@ func adEvent(id string, kind event.Kind, who, parent string, content map[string]
 
 func adLog(names []string, read bool) *workLog {
 	l := newWorkLog()
-	l.admins = func() ([]string, bool) { return names, read }
+	l.AdminLookup = func() ([]string, bool) { return names, read }
 	return l
 }
 
@@ -59,10 +59,10 @@ func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 						root, claim := "REQ", "CLM"
 						if unprompted {
 							root = claim
-							l.apply(adEvent(claim, event.KindPostClaim, adHolder, "", map[string]any{"subject": "s"}), 1)
+							l.Apply(adEvent(claim, event.KindPostClaim, adHolder, "", map[string]any{"subject": "s"}), 1)
 						} else {
-							l.apply(adEvent(root, event.KindPostRequest, adOther, "", map[string]any{}), 1)
-							l.apply(adEvent(claim, event.KindPostClaim, adHolder, root, map[string]any{}), 2)
+							l.Apply(adEvent(root, event.KindPostRequest, adOther, "", map[string]any{}), 1)
+							l.Apply(adEvent(claim, event.KindPostClaim, adHolder, root, map[string]any{}), 2)
 						}
 						admin := adEvent("ADM", event.KindPostClose, adAdmin, claim, adFor(adminOutcome))
 						own := adEvent("OWN", event.KindPostClose, adHolder, claim, map[string]any{"outcome": OutcomeResolved, "shipped_in": "v1.2.3"})
@@ -71,7 +71,7 @@ func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 							rows = []event.Event{own, admin}
 						}
 						for i, e := range rows {
-							l.apply(e, int64(3+i))
+							l.Apply(e, int64(3+i))
 						}
 
 						item := l.Items[root]
@@ -89,11 +89,11 @@ func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 func TestAnEndedClaimGivesItsHolderOnlyTheResult(t *testing.T) {
 	board := func(adminOutcome string, rows ...event.Event) (*workLog, *WorkItem) {
 		l := adLog([]string{adAdmin}, true)
-		l.apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
-		l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
-		l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(adminOutcome)), 3)
+		l.Apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
+		l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
+		l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(adminOutcome)), 3)
 		for i, e := range rows {
-			l.apply(e, int64(4+i))
+			l.Apply(e, int64(4+i))
 		}
 		return l, l.Items["REQ"]
 	}
@@ -112,12 +112,12 @@ func TestAnEndedClaimGivesItsHolderOnlyTheResult(t *testing.T) {
 	}
 
 	l = adLog([]string{adAdmin}, true)
-	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{"subject": "s"}), 1)
-	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", withShip), 2)
+	l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{"subject": "s"}), 1)
+	l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", withShip), 2)
 	if l.Items["CLM"].ShippedIn != "v9" {
 		t.Fatalf("setup: shipped in %q", l.Items["CLM"].ShippedIn)
 	}
-	l.apply(own("O1", OutcomeDropped), 3)
+	l.Apply(own("O1", OutcomeDropped), 3)
 	if item := l.Items["CLM"]; item.State != WorkClosed || item.Outcome != OutcomeDropped || item.ShippedIn != "" {
 		t.Fatalf("dropped by its holder: %+v", item)
 	}
@@ -136,10 +136,10 @@ func TestAnEndedClaimGivesItsHolderOnlyTheResult(t *testing.T) {
 
 	// An admin who gave back unprompted work: its next holder keeps it too.
 	l = adLog([]string{adAdmin}, true)
-	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{}), 1)
-	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 2)
-	l.apply(adEvent("NXT", event.KindPostClaim, adNext, "CLM", map[string]any{}), 3)
-	l.apply(own("O1", OutcomeDropped), 4)
+	l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{}), 1)
+	l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 2)
+	l.Apply(adEvent("NXT", event.KindPostClaim, adNext, "CLM", map[string]any{}), 3)
+	l.Apply(own("O1", OutcomeDropped), 4)
 	if item := l.Items["CLM"]; item.State != WorkClaimed || item.HoldID != adNext {
 		t.Fatalf("unprompted work was taken from its next holder: %+v", item)
 	}
@@ -160,7 +160,7 @@ func TestAnEndedClaimGivesItsHolderOnlyTheResult(t *testing.T) {
 		adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)),
 		adEvent("OLD", event.KindPostClose, adHolder, "CL1", map[string]any{"outcome": OutcomeResolved}),
 	} {
-		l.apply(e, int64(i+1))
+		l.Apply(e, int64(i+1))
 	}
 	if item = l.Items["REQ"]; item.State != WorkOpen || item.ClosedBy != adAdmin {
 		t.Fatalf("an earlier claim decided: %+v", item)
@@ -194,11 +194,11 @@ func TestTheMarksOfAnAdminsCloseEndWithTheNextClose(t *testing.T) {
 			parent := ""
 			if c.root == "REQ" {
 				parent = "REQ"
-				l.apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
+				l.Apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
 			}
-			l.apply(adEvent("CLM", event.KindPostClaim, adHolder, parent, map[string]any{}), 2)
-			l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 3)
-			l.apply(c.last, 4)
+			l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, parent, map[string]any{}), 2)
+			l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 3)
+			l.Apply(c.last, 4)
 			if got := describeState(Env{}, l.Items[c.root]); got != "closed, resolved" {
 				t.Fatalf("board: %q", got)
 			}
@@ -210,7 +210,7 @@ func TestTheMarksOfAnAdminsCloseEndWithTheNextClose(t *testing.T) {
 	if item.Refused == "" {
 		t.Fatal("setup: no reason on the board")
 	}
-	l.apply(adEvent("OWN", event.KindPostClose, adHolder, item.ClaimID, map[string]any{"outcome": OutcomeHandedOver}), 4)
+	l.Apply(adEvent("OWN", event.KindPostClose, adHolder, item.ClaimID, map[string]any{"outcome": OutcomeHandedOver}), 4)
 	if item.Refused != "" {
 		t.Fatalf("the reason stayed: %q", item.Refused)
 	}
@@ -219,11 +219,11 @@ func TestTheMarksOfAnAdminsCloseEndWithTheNextClose(t *testing.T) {
 // The order of the checks, the spelling of the holder, and a long name.
 func TestTheChecksOfACloseForAHolder(t *testing.T) {
 	l := adLog([]string{adAdmin}, true)
-	l.apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
-	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
-	l.apply(adEvent("BCK", event.KindPostClose, adHolder, "CLM", map[string]any{"outcome": OutcomeHandedOver}), 3)
-	l.apply(adEvent("NXT", event.KindPostClaim, adNext, "REQ", map[string]any{}), 4)
-	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeResolved)), 5)
+	l.Apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
+	l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
+	l.Apply(adEvent("BCK", event.KindPostClose, adHolder, "CLM", map[string]any{"outcome": OutcomeHandedOver}), 3)
+	l.Apply(adEvent("NXT", event.KindPostClaim, adNext, "REQ", map[string]any{}), 4)
+	l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeResolved)), 5)
 	if item := l.Items["REQ"]; item.State != WorkClaimed || item.HoldID != adNext || l.ForCloses != 0 || !strings.Contains(l.Effects["ADM"], "no longer holds") {
 		t.Fatalf("a close on a claim that ended: %+v %q", item, l.Effects["ADM"])
 	}
@@ -442,18 +442,18 @@ func TestTheSetIsReadFromTheDirectoryWithTheActingToken(t *testing.T) {
 // closed it: the starter hands over open work, and a request is closed twice.
 func TestClosesThatChangeNothingAfterAnAdminsClose(t *testing.T) {
 	l := adLog([]string{adAdmin}, true)
-	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{}), 1)
-	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 2)
-	l.apply(adEvent("X", event.KindPostClose, adHolder, "CLM", map[string]any{"outcome": OutcomeHandedOver}), 3)
+	l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{}), 1)
+	l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 2)
+	l.Apply(adEvent("X", event.KindPostClose, adHolder, "CLM", map[string]any{"outcome": OutcomeHandedOver}), 3)
 	if item := l.Items["CLM"]; item.State != WorkOpen || item.ClosedBy != adAdmin || !strings.Contains(l.Effects["X"], "already open") {
 		t.Fatalf("%+v %q", item, l.Effects["X"])
 	}
 
 	l = adLog([]string{adAdmin}, true)
-	l.apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
-	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
-	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeResolved)), 3)
-	l.apply(adEvent("X", event.KindPostClose, adOther, "REQ", map[string]any{"outcome": OutcomeDropped}), 4)
+	l.Apply(adEvent("REQ", event.KindPostRequest, adOther, "", map[string]any{}), 1)
+	l.Apply(adEvent("CLM", event.KindPostClaim, adHolder, "REQ", map[string]any{}), 2)
+	l.Apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeResolved)), 3)
+	l.Apply(adEvent("X", event.KindPostClose, adOther, "REQ", map[string]any{"outcome": OutcomeDropped}), 4)
 	if item := l.Items["REQ"]; item.Outcome != OutcomeResolved || item.ClosedBy != adAdmin || !strings.Contains(l.Effects["X"], "already closed") {
 		t.Fatalf("%+v %q", item, l.Effects["X"])
 	}
