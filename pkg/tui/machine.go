@@ -81,7 +81,7 @@ func AccountActions(m plugin.MachineView, quit bool) []Action {
 
 	out := []Action{
 		first,
-		{ActWho, "Who your agents act as", "a new agent, an agent you have, your own account, or an enrollment link"},
+		{ActWho, "Who your agents act as", "a new agent, one you have, your account, or a link"},
 		{ActSignOut, "Sign out", "forget a sign-in that is kept on this machine"},
 	}
 
@@ -210,7 +210,7 @@ func (a accounts) panel(width, height int) string {
 		tree = append(tree[:keep], dim.Render(fmt.Sprintf("  … %d more lines: parley accounts shows them all", cut)))
 	}
 
-	return box("This machine", "profiles, keys and names live here; only the directories are not", strings.Join(tree, "\n"), width) + "\n" +
+	return box("This machine", "all of it is here, except the directories", strings.Join(tree, "\n"), width) + "\n" +
 		box("What do you want to do?", "", strings.Join(acts, "\n"), width)
 }
 
@@ -377,9 +377,9 @@ func namesParts(m plugin.MachineView, me string) (hint string, rows []string) {
 	case len(names) == 0:
 		return "no session has a name yet. A name shows here when a session takes one", nil
 	case m.HasRoster && len(m.Roster.Participants) > 0:
-		hint = "the names of the sessions here. The roster reserves some: a session takes only those"
+		hint = "of the sessions here; the roster reserves some"
 	default:
-		hint = "the names of the sessions here. Each shows when a session takes it"
+		hint = "of the sessions here; each shows when a session takes it"
 	}
 
 	nw, aw := 8, 8

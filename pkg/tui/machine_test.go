@@ -139,7 +139,7 @@ func TestTheTreeOfThisMachine(t *testing.T) {
 		"│   └─ ci       shop-ci  key [local]",
 		"└─ home-lab            [local]  your sign-in · signed out",
 		"directory directory.lab.localhost:8494 (remote)",
-		"Names  [local]  the names of the sessions here. The roster reserves some",
+		"Names  [local]  of the sessions here; the roster reserves some",
 		"  builder   shop-agent, shop-agent/ci  reserved · free",
 		"  reviewer  krasaee-statefs-io         reserved · ● claude-code 4f1c9a2e ← this session",
 		"Other live sessions",
@@ -221,8 +221,8 @@ func TestTheGuideOfThisMachine(t *testing.T) {
 	h := hub{a: newAccounts(load, "", withQuit, ""), cfg: AccountsConfig{Do: func(id string) error { ran = append(ran, id); return nil }}}
 	h.a.width, h.a.height = 120, 60
 	view := xansi.Strip(h.View())
-	for _, want := range []string{"This machine · profiles, keys and names live here; only the directories are not", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
-		"Who your agents act as  a new agent, an agent you have, your own account, or an enrollment link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
+	for _, want := range []string{"This machine · all of it is here, except the directories", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
+		"Who your agents act as  a new agent, one you have, your account, or a link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the guide does not show %q:\n%s", want, view)
 		}
@@ -275,7 +275,7 @@ func TestNamesShowByThemselves(t *testing.T) {
 	anon := plugin.LiveSession{RunningSession: plugin.RunningSession{ID: "cc33dd44-2", Program: "codex"}}
 	m := plugin.MachineView{Sessions: []plugin.LiveSession{fair, anon}}
 	tree := xansi.Strip(MachineTree(m, "", 140))
-	for _, want := range []string{"Names  [local]  the names of the sessions here. Each shows when a session takes it", "  fairlead  krasaee-statefs-io  ● claude-code aa11bb22"} {
+	for _, want := range []string{"Names  [local]  of the sessions here; each shows when a session takes it", "  fairlead  krasaee-statefs-io  ● claude-code aa11bb22"} {
 		if !strings.Contains(tree, want) {
 			t.Errorf("no roster: the tree does not show %q:\n%s", want, tree)
 		}

@@ -170,7 +170,7 @@ func defaultProfile() string {
 // (from mach). cursor -1 marks no row.
 func identitiesPanel(rows []idRow, cursor int, width int, mach plugin.MachineView, me string) string {
 	var b strings.Builder
-	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE", 26)+cellPlain("SIGN-IN", 9)+cellPlain("WHO", 26)+"DIRECTORY") + "\n")
+	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE · KEY", 26)+cellPlain("SIGN-IN", 9)+"IN USE · WHO") + "\n")
 	for i, r := range rows {
 		marker := "  "
 		if i == cursor {
@@ -178,6 +178,10 @@ func identitiesPanel(rows []idRow, cursor int, width int, mach plugin.MachineVie
 		}
 
 		b.WriteString(marker + "  " + cell(amber, marks(r), 3) + identityCells(r) + "\n")
+		if r.Name == "" && r.Directory != "" {
+			b.WriteString("       " + dim.Render(hostOf(r.Directory)+" (its directory)") + "\n")
+		}
+
 		if i+1 < len(rows) && rows[i+1].Profile == r.Profile {
 			continue
 		}
@@ -223,7 +227,7 @@ func (m model) accountsScreen(width int) string {
 	}
 
 	return strings.Join([]string{
-		box("Profiles on this machine", "each signs in to one directory · all of it is on this machine", identitiesPanel(m.ids, cursor, width, m.mach, me), width),
+		box("Profiles on this machine", "each signs in to one directory", identitiesPanel(m.ids, cursor, width, m.mach, me), width),
 		box("Sign-in · "+m.env.Profile.Label(), "the profile in use here", m.accountPanel(width), width),
 		box("Names", hint, strings.Join(names, "\n"), width),
 		box("Keys", "on the profile under ▶", accountsKeys(), width),
@@ -233,7 +237,7 @@ func (m model) accountsScreen(width int) string {
 // accountsKeys are the keys of the ACCOUNTS tab.
 func accountsKeys() string {
 	return strings.Join([]string{
-		keyLine([2]string{"enter", "open the profile, or see the channels of a key"}, [2]string{"n", "new profile"}, [2]string{"x", "put aside"}),
+		keyLine([2]string{"enter", "open, or see a key's channels"}, [2]string{"n", "new profile"}, [2]string{"x", "put aside"}),
 		keyLine([2]string{"l", "sign in"}, [2]string{"s", "sign out"}, [2]string{"o", "organizations"}, [2]string{"w", "who your agents act as"}),
 		keyLine([2]string{"u", "use for this machine"}, [2]string{"p", "use in this project"}),
 	}, "\n")
@@ -325,7 +329,7 @@ func identityCells(r idRow) string {
 			tag = strings.TrimPrefix(tag+", default", ", ")
 		}
 
-		return cell(style, r.Profile, 26) + cell(dim, authWord(r.Auth), 9) + cell(green, tag, 26) + dim.Render(r.Directory)
+		return cell(style, r.Profile, 26) + cell(dim, authWord(r.Auth), 9) + green.Render(tag)
 	}
 
 	style := bright
@@ -333,7 +337,7 @@ func identityCells(r idRow) string {
 		style = amber
 	}
 
-	return cell(style, "  "+r.Name, 26) + cell(dim, "", 9) + cell(style, r.Username, 26) + dim.Render(r.Directory)
+	return cell(style, "  "+r.Name, 26) + cell(dim, "", 9) + style.Render(r.Username)
 }
 
 const profilesID = "profiles"

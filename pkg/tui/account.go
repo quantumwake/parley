@@ -376,7 +376,7 @@ func (m model) keypairRows(width int) string {
 	b.WriteString("  " + cellPlain("identity", 14) + amber.Render(orNone(user)) + dim.Render("  "+orNone(name)) + "\n")
 	b.WriteString("  " + cellPlain("key file", 14) + dim.Render(orNone(env.IdentityPath)) + "\n")
 	b.WriteString("  " + cellPlain("tenant", 14) + orNone(env.Tenant) + "\n\n")
-	b.WriteString(dim.Render("  This profile signs in with an enrolled key, not a sign-in. To enrol an identity:") + "\n")
+	b.WriteString(dim.Render("  This profile signs in with an enrolled key. To enrol one more:") + "\n")
 	b.WriteString("    parley enroll <url>" + dim.Render("   (the link an admin or the console gives you)") + "\n")
 	b.WriteString(dim.Render("  The identities enrolled here are in the Profiles box.") + "\n")
 	return b.String()

@@ -416,14 +416,14 @@ func (m model) View() string {
 		}
 
 		body = box("Sessions on this machine", seatsHint(m.seats), seatsPanel(m.seats, m.cursor, width)+"\n"+
-			dim.Render("  a session with no name shows this machine's identity to everyone: press 4, then e"), width)
+			dim.Render("  a session with no name posts as this machine's identity: 4, then e"), width)
 	case m.view == viewControls:
 		inner := controlsPanel(m.env, workDir(), m.cursor, width)
 		if m.editing {
 			inner += "\n" + amber.Render("  handle: ") + m.handle + invert.Render(" ") + dim.Render("   enter to set · esc to cancel")
 		}
 
-		body = box("Settings", "this session's name, and the features of this machine and this project", inner, width)
+		body = box("Settings", "this session's name, and the features", inner, width)
 	case m.view == viewIdentities:
 		body = m.accountsScreen(width)
 		if m.galactic && m.cursor < len(m.ids) && !m.as.orgsOpen {
@@ -435,7 +435,7 @@ func (m model) View() string {
 			body += "\n" + m.comp.View()
 		}
 	default:
-		hint := "the conversations you can read: joined, and what is new"
+		hint := "what you can read, joined and new"
 		if as := m.viewingAs(); as != "" {
 			hint = "as " + as + ", in this TUI only"
 		}

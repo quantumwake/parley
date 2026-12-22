@@ -160,8 +160,8 @@ func (c chooser) body(width int) string {
 	title, more, _ := strings.Cut(c.q.Title, "\n")
 	var in strings.Builder
 	for _, l := range strings.Split(strings.TrimSpace(more+"\n"+c.q.Note), "\n") {
-		if l != "" {
-			in.WriteString(dim.Render(l) + "\n")
+		for _, part := range wrapWords(l, boxInner(width)) {
+			in.WriteString(dim.Render(part) + "\n")
 		}
 	}
 
