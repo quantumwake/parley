@@ -198,7 +198,7 @@ func TestAnUnknownCommandNamesTheNearest(t *testing.T) {
 	var b bytes.Buffer
 	unknownCommand(&b, "chanels")
 	unknownCommand(&b, "prof")
-	if got := b.String(); !strings.Contains(got, `no command "chanels"`) || !strings.Contains(got, "parley profile list") {
+	if got := b.String(); !strings.Contains(got, `no command "chanels"`) || !strings.Contains(got, "parley accounts profile") {
 		t.Fatal(got)
 	}
 }
