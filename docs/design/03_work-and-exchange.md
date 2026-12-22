@@ -55,7 +55,9 @@ it takes.
   - `--for` names the holder, and `--evidence` is given.
 
   Each reader checks this against the directory: the tenant's members (kind,
-  admin) and its own access view (the channel's owner). parley keeps that set
+  admin) and its own access view (the channel's owner). parley reads at most
+  20 pages of that view; when the channel is not on them, the owner does not
+  count, and the tenant admins still do. parley keeps that set
   for 10 minutes. When the directory cannot be reached, the last set read is
   used; with none, no such close counts. The board shows "closed, <outcome>,
   by <admin> for <holder>: <evidence>". A close that fails the rule leaves
