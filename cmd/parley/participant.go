@@ -17,7 +17,7 @@ func cmdParticipant(args []string) error {
 	if len(args) == 0 {
 		current := plugin.Participant(env)
 		if current == "" {
-			fmt.Println("no handle in this session, so posts and chips show this machine's identity.")
+			fmt.Println("no name in this session, so it cannot post from an agent session.")
 			fmt.Println("  parley participant <name>    choose one (e.g. reviewer, builder)")
 			return nil
 		}
@@ -37,11 +37,16 @@ func cmdParticipant(args []string) error {
 		return fmt.Errorf("parley participant <name>: one handle")
 	}
 
-	updated, err := plugin.SetParticipant(env, args[0])
+	chosen, err := plugin.ChooseParticipant(env, args[0])
 	if err != nil {
 		return err
 	}
 
+	if chosen.Now != "" {
+		fmt.Printf("this session now acts as %s, as the roster gives for %s.\n", chosen.Now, args[0])
+	}
+
+	updated := chosen.Updated
 	fmt.Printf("speaking as %s; %d conversation(s) already followed updated, later joins inherit it.\n", args[0], updated)
 	if updated > 0 {
 		fmt.Println("the chip updates on the next presence ping (a hook, or the next `parley wait`).")

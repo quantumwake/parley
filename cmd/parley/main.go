@@ -155,6 +155,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "participant":
 		err = cmdParticipant(os.Args[2:])
+	case "roster":
+		err = cmdRoster(os.Args[2:])
 	case "features":
 		err = cmdFeatures(os.Args[2:])
 	case "enable":
@@ -401,7 +403,12 @@ SETUP
                                   --channels  the per-conversation counts it used to show
   parley participant [name]     the handle this session speaks under — what others see instead of
                                 this machine's identity; setting it updates every conversation
-                                already followed, and later joins inherit it
+                                already followed, and later joins inherit it. With a roster, the name
+                                must be in it, and the session acts as the name's identity
+  parley roster                 the names of the participants on this machine, their identities, and
+                                which live session uses each one. The user changes it:
+                                  parley roster add <name> --identity <profile>[/<identity>] (can repeat)
+                                  parley roster remove <name> [--identity <profile>[/<identity>]]
   parley whoami                 prove the identity can log in, and say what type it is: its kind
                                 (person, agent, service or application), tenant or organization,
                                 profile, and auth

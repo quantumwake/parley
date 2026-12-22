@@ -190,6 +190,12 @@ this order: a command's own
 project pin, the profile's default. `parley whoami` checks that identity
 and prints an `identity chosen by:` line naming which of these chose it.
 
+This session needs a name before it posts. When a post is refused for that,
+choose a free name from the roster (`parley roster`): `parley participant
+<name>`. When parley says that this session now acts as another identity, its
+name did not follow: choose one again. A claim of another session of the same identity is not yours
+to move or close: reply with a comment.
+
 Do not switch `--profile` or `--identity` to find a channel. When a
 channel is not found, ask the user. A write as a person, or in another
 tenant, is refused. Add `--as-person` (or `--cross-tenant`) only when the

@@ -365,7 +365,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 	}
 
-	env = env.ResolveActing(in.SessionID, in.CWD)
+	env, pinnedBy := env.ActingPin(in.SessionID, in.CWD)
 
 	// Cursor runs the Claude Code plugin and, after setup, ~/.cursor/hooks.json.
 	// Grok can run Claude's hooks as well as ~/.grok/hooks/parley.json
@@ -376,6 +376,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	if (host == capture.HostCursor || host == capture.HostGrok) && !hookOnce(env, in) {
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, Output{}, stdout)
 	}
+
+	// A session keeps the identity it started with. When it changes anyway,
+	// its name does not follow, and it is told at its next start or prompt
+	// (actingchange.go). A name an older parley made from the folder goes.
+	holdStart(env, pinnedBy, in.CWD)
+	followActing(env, chosenBy(env, pinnedBy, in.CWD))
+	dropFolderName(env)
 
 	out := Output{}
 	author := authorOf(env)
@@ -495,7 +502,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	}
 
 	if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
-		out.AdditionalContext += recordMoveNotice(env, moveErr)
+		out.AdditionalContext = actingNotice(ctx, env, in.HookEventName != "SessionStart") + out.AdditionalContext + recordMoveNotice(env, moveErr)
 	}
 
 	hookPresence(env, hookStateFor(in.HookEventName, out.Decision == "block"), in.CWD, time.Now())
@@ -893,7 +900,6 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		carryProfileState(cctx, env)
 		cancelCarry()
 		n := inheritMachineFollows(env)
-		defaultHandle := ensureDefaultHandle(env, hintedCWD())
 		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. For this project or the whole machine, ask the user: a person does that in their own terminal.", cmd)
 		if UsesOIDC(env) {
 			// One sign-in, no identity files: nothing to switch to.
@@ -907,14 +913,11 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		if len(Subscriptions(env)) > 0 {
 			line += " This session follows conversations: " + listenAdvice(env, claude) + ". " + WorkGuide(cmd) + "."
 			line += resumedWait(env, cmd, claude)
-			line += noHandleYet(env, cmd)
 		}
 
 		line += carryNotice(env)
 		line += steContext(env)
-		if defaultHandle != "" {
-			line += defaultHandleNotice(defaultHandle, cmd)
-		}
+		line += rosterLine(env, cmd)
 
 		if s, ok := CheckServer(ctx, env, false); ok {
 			for _, n := range FloorNotices(s, ClientVersion) {

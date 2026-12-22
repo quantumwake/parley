@@ -945,7 +945,7 @@ func postSubject(e event.Event) string {
 // work; the append is advisory. The fold decides which claim holds, and the
 // poster is told after the append (see claimOutcome), which is also the only
 // place that sees a claim another host's cache had not yet folded.
-func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, stage, project string, gate moveGate) error {
+func checkWork(l *workLog, kind event.Kind, actor, session, participant, replyTo, outcome, subject, stage, project string, gate moveGate) error {
 	if kind != event.KindPostClose && outcome != "" {
 		return errors.New("an outcome belongs on a close")
 	}
@@ -1021,6 +1021,10 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 			return errors.New(plainLine(why))
 		}
 
+		if err := otherSession(l, replyTo, session, participant, "move"); err != nil {
+			return err
+		}
+
 		if item := l.Items[l.Claims[replyTo]]; item != nil {
 			if why := gateRefusal(item, gate); why != "" {
 				return errors.New(why)
@@ -1043,6 +1047,32 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 
 			return errors.New(plainLine(why))
 		}
+
+		if err := otherSession(l, replyTo, session, participant, "close"); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// otherSession refuses a move or a close of a claim by another session of
+// the holder's identity: one identity has many participants, and each holds
+// its own work. A session that differs from the holder's, with a name that
+// differs too, is another participant. A claim from before sessions and
+// names, or a resumed session with the same name, keeps the identity's rule.
+//
+// This is the check before a write, not the fold: an older client or a
+// direct write can still do it, and the board that statefs.ai folds stays
+// the same as parley's.
+func otherSession(l *workLog, replyTo, session, participant, verb string) error {
+	item := l.Items[l.Claims[replyTo]]
+	if item == nil || item.ClaimID != replyTo || item.State != WorkClaimed {
+		return nil
+	}
+
+	if differs(session, item.HoldSn) && differs(participant, item.HoldPt) {
+		return fmt.Errorf("that claim is held by %s in another session: only that session can %s it. Reply with a comment to coordinate, or ask it to close the claim as handed_over", holderLabel(item), verb)
 	}
 
 	return nil

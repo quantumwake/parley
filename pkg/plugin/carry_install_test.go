@@ -54,11 +54,11 @@ func TestAnotherInstallationIsNeverAskedAboutTheseChannelIds(t *testing.T) {
 		t.Fatalf("%d requests went to the new directory", n)
 	}
 
-	if !rewakeArmed(w.cur) || Participant(w.cur) != "champion" || len(Subscriptions(w.cur)) != 0 {
-		t.Fatal("armed and the handle carry; no channel does")
+	if !rewakeArmed(w.cur) || Participant(w.cur) != "" || len(Subscriptions(w.cur)) != 0 {
+		t.Fatal("armed carries; the name and the channels do not")
 	}
 
-	want := "This session changed profile (legacy → new): kept armed and the name champion. Another installation: channels are not kept."
+	want := "This session changed profile (legacy → new): kept armed. Another installation: channels are not kept."
 	if got := carryNotice(w.cur); got != " "+want {
 		t.Fatalf("notice %q", got)
 	}

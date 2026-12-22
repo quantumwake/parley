@@ -21,9 +21,29 @@ its GitHub release.
   directory permits it (statefs v0.8.0). The channels stay, and you can still open them.
   An older directory keeps the seat, and parley revokes its keys, as before.
 - `parley login` says where you sign in, and with which profile, before the sign-in.
-- For an agent, Enter at "Where is this agent used?" in `parley login` and
-  `parley setup` chooses this terminal session. "This project" is still the first
-  choice: a project pin makes every agent session there act as that agent.
+- **No name, no post.** A session in an agent host (Claude Code, Grok, Codex, Cursor,
+  Antigravity) cannot post, claim, move, close or reply without a name. The refusal
+  gives `parley participant <name>` and the free names of the roster. This holds for a
+  person's sign-in too. A script with no session is not changed.
+- **The name made from the folder is gone.** It was the same for every session in that
+  folder, so it told nobody apart. A session that has only that name now chooses one.
+- **A session keeps the identity it started with.** parley pins the profile (and the
+  identity that a `.parley-identity` chose) to the session the first time it sees it. A
+  pin that appears in the folder later changes nothing for the open session; the next
+  session gets it. When the identity changes anyway (`identity use --session`,
+  `profile use --session`), the name does not follow: the session has no name again, and
+  is told once.
+- **The roster.** `~/.parley/roster.json` lists the participant names of this machine and
+  the identities each one acts as (`<profile>` or `<profile>/<identity>`). `parley roster`
+  shows it, with the live session that uses each name. The user changes it with
+  `parley roster add <name> --identity <ref>` and `parley roster remove <name>`. With a
+  roster, `parley participant <name>` takes only a name in it that no live session uses,
+  and the session starts to act as the name's identity when it does not already. With
+  no roster, any name works, as before. The session start lists the free names.
+- **A claim belongs to its session.** Another session of the same identity, with another
+  name, cannot move or close it. A resumed session with the same name can.
+  Limit: parley checks this before it writes. An older parley, or a direct write, can
+  still close the claim of another session of the same identity, and the board shows it.
 - **Who the machine or a project acts as is not for an agent session to say.** Version
   0.9.1 made this rule for profiles. Now it is the same for `parley enroll` when the new
   key becomes the default, for `parley identity use` without `--session`, for

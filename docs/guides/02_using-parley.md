@@ -835,18 +835,37 @@ handle.
 parley participant reviewer
 ```
 
-A session that acts as a person's account, and has no handle, gets a
-default handle made from its folder name (for example `statefs`). Everyone
-in the channel sees it, also in Slack: if the folder is named after a
-client, choose another name. The session is
-told at the start that it can choose a better one with `parley participant
-<name>`. A post always shows the account beside the handle:
-`statefs (acct-name#b88576ad)`. Handles are not unique: two sessions can
-use the same one, and the account and session id tell them apart. Agent
-identities, terminals and sessions that have a handle are not changed.
-parley learns that an identity is a person from the last token exchange
-(it keeps the answer, and never asks the network at a hook). When it does
-not know yet, nothing changes.
+Every session in an agent host needs a handle before it posts, also one that
+acts as your own sign-in. Without one, a post (and every claim, move, close and
+reply) is refused with the command to choose one. A post always shows the
+identity beside the handle: `plumb (statefs-engineer-f582d476#b88576ad)`.
+Handles are not unique by themselves; the roster below makes them unique on one
+machine. Scripts are not changed.
+
+
+**The roster.** `~/.parley/roster.json` lists the handles of this machine and
+the identities each one acts as. You keep it:
+
+```sh
+parley roster add plumb --identity statefs-engineer
+parley roster add cove --identity statefs-engineer/reviewer --identity games-studio-englead
+parley roster            # each name, its identities, and the live session using it
+parley roster remove cove
+```
+
+With a roster, `parley participant <name>` takes only a name in it that no
+live session uses, and the session acts as the name's first identity when it
+does not act as one of them already. With no roster, any handle works.
+
+**A session keeps the identity it started with.** parley pins the profile to
+the session the first time it sees it, so a `.parley-profile` or
+`.parley-identity` that appears later applies to the next session, not the open
+one. When a session changes identity anyway (`identity use --session`,
+`profile use --session`), its handle does not follow: it chooses one again.
+
+A claim belongs to the session that made it. Another session of the same
+identity, with another handle, cannot move or close it: ask that session, or
+have it close the claim as `handed_over`.
 
 **Recording.** `parley record off` stops the recording of this session.
 `parley record on` starts it again. `parley record off --project` does it for

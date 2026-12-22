@@ -37,7 +37,7 @@ func TestAStoppedCarryIsFinishedAtTheNextStart(t *testing.T) {
 		}
 
 		w.carry() // the next start
-		if !rewakeArmed(w.cur) || Participant(w.cur) != "champion" {
+		if !rewakeArmed(w.cur) || Participant(w.cur) != "" {
 			t.Fatalf("stop %d: armed=%v handle=%q", stopAt, rewakeArmed(w.cur), Participant(w.cur))
 		}
 
@@ -56,7 +56,7 @@ func TestAStoppedCarryIsFinishedAtTheNextStart(t *testing.T) {
 func TestFinishingAStoppedCarryKeepsALaterDisarm(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
-	carryStop = func(step string) bool { return step == "handle" }
+	carryStop = func(step string) bool { return step == "armed" }
 	t.Cleanup(func() { carryStop = func(string) bool { return false } })
 	w.carry()
 	carryStop = func(string) bool { return false }
