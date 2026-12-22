@@ -21,6 +21,9 @@ its GitHub release.
   directory permits it (statefs v0.8.0). The channels stay, and you can still open them.
   An older directory keeps the seat, and parley revokes its keys, as before.
 - `parley login` says where you sign in, and with which profile, before the sign-in.
+- For an agent, Enter at "Where is this agent used?" in `parley login` and
+  `parley setup` chooses this terminal session. "This project" is still the first
+  choice: a project pin makes every agent session there act as that agent.
 - **Who the machine or a project acts as is not for an agent session to say.** Version
   0.9.1 made this rule for profiles. Now it is the same for `parley enroll` when the new
   key becomes the default, for `parley identity use` without `--session`, for

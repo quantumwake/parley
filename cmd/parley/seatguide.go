@@ -566,11 +566,19 @@ func (g seatGuide) askWhere(plan *seatPlan) error {
 		question = "Where is your account used?"
 	}
 
-	i, err := g.p.choose(question, []choice{
+	choices := []choice{
 		{Label: project + ". It is used again next time"},
 		{Label: session},
 		{Label: "All agents on this machine. It becomes the default"}, // only the person can choose this one
-	})
+	}
+
+	// For an agent, Enter takes this session: a project pin makes every
+	// session there act as the same agent, so it is a choice, not a default.
+	if plan.who != signInLogin {
+		choices[1].Default = true
+	}
+
+	i, err := g.p.choose(question, choices)
 	if err != nil {
 		return err
 	}

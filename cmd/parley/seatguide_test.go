@@ -62,7 +62,8 @@ func excluded(dir string) bool {
 	return strings.Contains(string(b), profile.ProjectFile+"\n")
 }
 
-// Enter on every question: a new agent, named after the project, for it only.
+// Enter on every question, and 1 for the place: a new agent, named after the
+// project, for it only. For an agent, Enter on the place is this session.
 func TestSeatGuideEveryDefault(t *testing.T) {
 	env, d, shop := inShop(t)
 	d.keys = nil
@@ -72,14 +73,14 @@ func TestSeatGuideEveryDefault(t *testing.T) {
 	}
 
 	t.Chdir(sub)
-	said, err := guide(t, seatGuide{env: env}, "\n\n\n\n")
+	said, err := guide(t, seatGuide{env: env}, "\n\n1\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
 
 	made := d.seats[0]["username"].(string)
-	has(t, said, "An agent of its own is safer", "Enter for shop-agent", "Where is this agent used?", "This project: "+shop+". It is used again next time (default)",
-		"This terminal session only. The choice ends with the session", "All agents on this machine. It becomes the default", "make the agent shop-agent in acme",
+	has(t, said, "An agent of its own is safer", "Enter for shop-agent", "Where is this agent used?", "This project: "+shop+". It is used again next time\n",
+		"This terminal session only. The choice ends with the session (default)", "All agents on this machine. It becomes the default", "make the agent shop-agent in acme",
 		"The file is kept out of git commits", "Other projects and sessions do not change.", "The agent "+made+" is ready, and it is used in "+shop,
 		"Restart the agent sessions that are open in this project.", "grant <channel> --user "+made, "parley --profile sso agent remove "+made)
 	if strings.Contains(said, "An agent that I have") {
@@ -417,7 +418,7 @@ func TestSeatGuideInTheHomeDirectory(t *testing.T) {
 		t.Errorf("%v; %s acts as %s\n%s", err, shop, chosenIn(t, "", shop), said)
 	}
 
-	has(t, said, "One project: I type its directory. It is used again next time (default)", "there is no such directory", "Enter for my-agent")
+	has(t, said, "One project: I type its directory. It is used again next time\n", "there is no such directory", "Enter for my-agent")
 }
 
 func TestLoginFlags(t *testing.T) {
@@ -648,7 +649,7 @@ func TestSeatGuideWhereTheMachineHasAnAgent(t *testing.T) {
 	}
 
 	has(t, said, "1) Use "+all+", as everywhere on this machine (default)", "2) A new agent", "Nothing changed.")
-	if said, err = guide(t, seatGuide{env: env}, "2\nbot\n\n\n"); err != nil || chosenIn(t, "", shop) != "bot" {
+	if said, err = guide(t, seatGuide{env: env}, "2\nbot\n1\n\n"); err != nil || chosenIn(t, "", shop) != "bot" {
 		t.Errorf("a new one: %v\n%s", err, said)
 	}
 
