@@ -62,6 +62,7 @@ const (
 	reindexUnreadable = "the local index is unreadable"
 	reindexOldRules   = "the local index is from another parley version"
 	reindexReset      = "the local index does not match the channel"
+	reindexAdmins     = "the channel owner or tenant admins changed"
 )
 
 // ReindexPhase is where a rebuild of a channel's work stands.

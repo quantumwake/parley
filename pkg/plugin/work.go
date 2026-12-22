@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -127,6 +128,13 @@ type WorkItem struct {
 	HoldPt string `json:"holder_participant,omitempty"`
 	// Passes are the assessments posted on the work while a claim held it.
 	Passes []WorkPass `json:"passes,omitempty"`
+	// ClosedBy is the channel owner or tenant admin who closed the claim of
+	// ClosedFor, its holder, with Evidence (R83). Refused says why the last
+	// such close did not count, while the claim still holds.
+	ClosedBy  string `json:"closed_by,omitempty"`
+	ClosedFor string `json:"closed_for,omitempty"`
+	Evidence  string `json:"evidence,omitempty"`
+	Refused   string `json:"refused,omitempty"`
 }
 
 // WorkPass is one assessment on a piece of work: who posted it, and the
@@ -144,7 +152,7 @@ type WorkPass struct {
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 15
+const workFoldVersion = 16
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -163,6 +171,15 @@ type workLog struct {
 	// names nobody can reach the author of the post it answers, and a later
 	// row with the same event id is known for a repeat.
 	Authors map[string]postAuthor `json:"authors"`
+	// ForCloses counts the closes for a holder by someone else (R83,
+	// workadmins.go). Admins is the set of channel owner and tenant admins
+	// those closes were checked against, and AdminsRead says it was read;
+	// when the set the directory names changes, the board folds again.
+	ForCloses  int      `json:"for_closes,omitempty"`
+	Admins     []string `json:"admins,omitempty"`
+	AdminsRead bool     `json:"admins_read,omitempty"`
+	// admins reads the set when a fold first needs it; nil reads none.
+	admins func() ([]string, bool)
 }
 
 // postAuthor is the session and handle a post was written under, and the
@@ -201,6 +218,18 @@ func foldWork(ctx context.Context, env Env, st store.Store, id, name string) (*w
 		l, reason = newWorkLog(), reindexReset
 	}
 
+	// A board that holds a close for a holder was checked against a set of
+	// channel owner and tenant admins. When the directory names another
+	// set now, those closes are checked again from the start.
+	lookup := adminLookup(ctx, env, id)
+	if l.ForCloses > 0 {
+		names, read := lookup()
+		if read != l.AdminsRead || !slices.Equal(names, l.Admins) {
+			l, reason = newWorkLog(), reindexAdmins
+		}
+	}
+	l.admins = lookup
+
 	run := startReindex(env, id, name, reason, l.Next, head)
 	folded := l.Next
 	pos := l.Next - 1
@@ -227,6 +256,23 @@ func foldWork(ctx context.Context, env Env, st store.Store, id, name string) (*w
 
 	run.done(l, nil)
 	return l, nil
+}
+
+// adminLookup reads the set of channel owner and tenant admins of channel
+// id at most once, when a fold first asks for it.
+func adminLookup(ctx context.Context, env Env, id string) func() ([]string, bool) {
+	var (
+		done  bool
+		names []string
+		read  bool
+	)
+	return func() ([]string, bool) {
+		if !done {
+			names, read = channelAdmins(ctx, env, id)
+			done = true
+		}
+		return names, read
+	}
 }
 
 func workCachePath(env Env, id string) string {
@@ -876,6 +922,7 @@ func (l *workLog) add(item *WorkItem) {
 func (l *workLog) hold(item *WorkItem, e event.Event, pos int64) {
 	item.State, item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = WorkClaimed, speakerOf(e), postedBy(e), e.SessionID, e.ID, pos
 	item.HoldPt, item.HoldBy = e.Participant, strings.TrimSpace(e.By)
+	item.ClosedBy, item.ClosedFor, item.Evidence, item.Refused = "", "", "", ""
 	l.Claims[e.ID] = item.ID
 	l.Effects[e.ID] = "holds"
 }
@@ -901,22 +948,17 @@ func (l *workLog) close(e event.Event, outcome string) string {
 			return "closed: " + outcome
 		}
 
+		forHolder := postString(e, "for")
 		switch {
 		case item.ClaimID != e.ParentID || item.State != WorkClaimed:
 			return "ignored: that claim no longer holds the work"
+		case forHolder != "" && postedBy(e) != item.HoldID:
+			return l.closeFor(e, item, outcome, forHolder)
 		case postedBy(e) != item.HoldID:
 			return "ignored: only " + item.Holder + " can close their claim"
 		}
 
-		if outcome == OutcomeResolved || (outcome == OutcomeDropped && item.Kind == event.KindPostClaim) {
-			item.State, item.Outcome = WorkClosed, outcome
-			return "closed: " + outcome
-		}
-
-		item.State, item.Outcome = WorkOpen, outcome
-		item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = "", "", "", "", 0
-		item.HoldBy = ""
-		return "reopened: " + outcome
+		return closeClaim(item, outcome)
 	}
 
 	item := l.Items[e.ParentID]
@@ -924,6 +966,116 @@ func (l *workLog) close(e event.Event, outcome string) string {
 		return "ignored: a close replies to a claim or a request"
 	}
 
+	if postString(e, "for") != "" {
+		return "ignored: a close for the holder replies to the claim, not the request"
+	}
+
+	return closeRequest(item, e, outcome)
+}
+
+// closeClaim ends the claim that holds item with outcome: resolved, or
+// dropped on unprompted work, closes it; the rest open it again.
+func closeClaim(item *WorkItem, outcome string) string {
+	if outcome == OutcomeResolved || (outcome == OutcomeDropped && item.Kind == event.KindPostClaim) {
+		item.State, item.Outcome = WorkClosed, outcome
+		return "closed: " + outcome
+	}
+
+	item.State, item.Outcome = WorkOpen, outcome
+	item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = "", "", "", "", 0
+	item.HoldBy = ""
+	return "reopened: " + outcome
+}
+
+// closeFor applies a close of item's claim by someone other than its
+// holder, for the holder (R83). It counts only when mayCloseFor finds no
+// reason against it; a refused one leaves the claim as it was and says why
+// on the board.
+func (l *workLog) closeFor(e event.Event, item *WorkItem, outcome, holder string) string {
+	l.ForCloses++
+	if why := l.mayCloseFor(e, item, holder); why != "" {
+		item.Refused = "a close for the holder was refused: " + why
+		if a, ok := l.Authors[e.ID]; ok && a.Pos > 0 {
+			item.Refused = fmt.Sprintf("a close for the holder at @%d was refused: %s", a.Pos, why)
+		}
+
+		return "ignored: " + why
+	}
+
+	admin := strings.TrimSpace(e.By)
+	effect := closeClaim(item, outcome)
+	item.ClosedBy, item.ClosedFor, item.Evidence, item.Refused = admin, holder, postString(e, "evidence"), ""
+	return effect + " (by " + admin + " for " + holder + ")"
+}
+
+// mayCloseFor answers why e may not close item's claim for holder, or "".
+// The holder is named, evidence is given, the member stamped who wrote the
+// row, no agent session wrote it through that person, and the person owns
+// the channel or is a tenant admin.
+func (l *workLog) mayCloseFor(e event.Event, item *WorkItem, holder string) string {
+	by := strings.TrimSpace(e.By)
+	switch {
+	case !strings.EqualFold(holder, item.HoldID):
+		return "--for names " + holder + ", but " + item.HoldID + " holds the claim"
+	case postString(e, "evidence") == "":
+		return "a close for the holder needs --evidence"
+	case by == "":
+		return "the close has no member stamp, so who wrote it is not proven"
+	case viaAuthor(e.Via, "") != "":
+		return "an agent session wrote it through " + by
+	}
+
+	names, read := l.adminSet()
+	switch {
+	case !read:
+		return "the channel owner and tenant admins could not be read from the directory"
+	case !isChannelAdmin(names, by):
+		return by + " is not a channel owner or tenant admin"
+	}
+
+	return ""
+}
+
+// adminSet is the set of channel owner and tenant admins, read once a fold
+// needs it, and kept on the log with whether it was read.
+func (l *workLog) adminSet() ([]string, bool) {
+	if l.admins == nil {
+		return l.Admins, l.AdminsRead
+	}
+
+	l.Admins, l.AdminsRead = l.admins()
+	l.admins = nil
+	return l.Admins, l.AdminsRead
+}
+
+// checkCloseFor refuses, before it is written, a close for the holder that
+// the fold would not count. The member stamps the row with the username of
+// its credential, which is the row's identity.
+func checkCloseFor(l *workLog, e event.Event, replyTo, outcome string) error {
+	if replyTo == "" {
+		return errors.New("a close for the holder replies to their claim")
+	}
+
+	if !validOutcome(outcome) {
+		return fmt.Errorf("a close needs an outcome: %s, %s or %s", OutcomeResolved, OutcomeHandedOver, OutcomeDropped)
+	}
+
+	row := e
+	row.ParentID, row.By = replyTo, e.Identity
+	effect := l.clone().close(row, outcome)
+	if strings.HasPrefix(effect, "ignored: ") {
+		return errors.New(plainLine(strings.TrimPrefix(effect, "ignored: ")))
+	}
+
+	if !strings.Contains(effect, " (by ") {
+		return errors.New("you hold this claim: close it without --for")
+	}
+
+	return nil
+}
+
+// closeRequest closes the request item, by its requester or its holder.
+func closeRequest(item *WorkItem, e event.Event, outcome string) string {
 	requester := postedBy(e) == item.ByID
 	holder := item.State == WorkClaimed && postedBy(e) == item.HoldID
 	switch {
@@ -1190,6 +1342,8 @@ func (l *workLog) clone() *workLog {
 	}
 
 	c.Order = append(c.Order, l.Order...)
+	c.Authors = l.Authors
+	c.Admins, c.AdminsRead, c.admins = l.Admins, l.AdminsRead, l.admins
 	return c
 }
 
@@ -1489,19 +1643,42 @@ func describeState(env Env, item *WorkItem) string {
 	switch item.State {
 	case WorkOpen:
 		if item.Outcome != "" {
-			return "open again (" + workField(item.Outcome, maxFieldRunes) + ")"
+			return "open again (" + workField(item.Outcome, maxFieldRunes) + closedFor(item) + ")"
 		}
 
 		return "open"
 	case WorkClaimed:
-		if item.ClaimID == item.ID {
-			return "in progress" + sessionTag(item.HoldSn) + whose(env, item.HoldID, item.HoldSn)
+		refused := ""
+		if item.Refused != "" {
+			refused = " · " + workField(item.Refused, maxRefused)
 		}
 
-		return fmt.Sprintf("claimed by %s @%d%s", holderLabel(item), item.ClaimAt, whose(env, item.HoldID, item.HoldSn))
+		if item.ClaimID == item.ID {
+			return "in progress" + sessionTag(item.HoldSn) + whose(env, item.HoldID, item.HoldSn) + refused
+		}
+
+		return fmt.Sprintf("claimed by %s @%d%s%s", holderLabel(item), item.ClaimAt, whose(env, item.HoldID, item.HoldSn), refused)
 	default:
-		return "closed, " + workField(item.Outcome, maxFieldRunes)
+		return "closed, " + workField(item.Outcome, maxFieldRunes) + closedFor(item)
 	}
+}
+
+// maxRefused bounds the reason a refused close for the holder shows.
+const maxRefused = 160
+
+// closedFor is ", by <admin> for <holder>: <evidence>" for work a channel
+// owner or tenant admin closed for its holder, else "".
+func closedFor(item *WorkItem) string {
+	if item.ClosedBy == "" {
+		return ""
+	}
+
+	s := ", by " + workField(item.ClosedBy, maxFieldRunes) + " for " + workField(item.ClosedFor, maxFieldRunes)
+	if item.Evidence != "" {
+		s += ": " + workField(item.Evidence, maxShippedIn)
+	}
+
+	return s
 }
 
 // whose marks what this reader wrote: by session when both sides have one,

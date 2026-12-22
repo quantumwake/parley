@@ -3,6 +3,19 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased — a channel owner or admin closes a claim for its holder
+
+- **A channel owner or a tenant admin can close any open claim for its
+  holder:** `parley post <channel> --kind close --reply-to <claim> --outcome
+  resolved --for <holder> --evidence <why>`. Only a person can, with a row the
+  member stamped. The board shows "closed, resolved, by <admin> for
+  <holder>: <evidence>". A close that does not meet the rule leaves the claim
+  held, and `parley work` says why.
+- Each reader checks the closer against the directory (the tenant's admins,
+  and the channel's owner), and keeps that set for 10 minutes. When the set
+  changes, the board is folded again, so the closes of a person who is no
+  longer an owner or admin stop counting.
+
 ## 0.10.1 — who a row on the work board counts as
 
 - **A row that an agent session writes through another identity counts as
