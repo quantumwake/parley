@@ -72,7 +72,7 @@ func LoadRoster() (r Roster, ok bool, err error) {
 	}
 
 	if err := json.Unmarshal(b, &r); err != nil {
-		return Roster{}, true, fmt.Errorf("roster %s: %w", RosterPath(), err)
+		return Roster{}, true, fmt.Errorf("roster %s: %w. parley does not change a roster that it cannot read: repair the file, or remove it", RosterPath(), err)
 	}
 
 	if r.Version != rosterVersion {
@@ -147,17 +147,40 @@ func CheckRosterRef(ref RosterRef) error {
 	return nil
 }
 
-// refOf is env's identity as the roster writes it.
-func refOf(env Env) RosterRef {
-	ref := RosterRef{Profile: env.Profile.Name}
-	if env.IdentityPath != "" && !UsesOIDC(env) {
-		own := profile.PathsFor(env.Profile.Name).DefaultIdentity
-		if absPath(env.IdentityPath) != absPath(own) {
-			ref.Identity = filepath.Base(filepath.Dir(env.IdentityPath))
+// Lookup is the roster's spelling of name: names compare without case.
+func (r Roster) Lookup(name string) (string, bool) {
+	if _, ok := r.Participants[name]; ok {
+		return name, true
+	}
+
+	for k := range r.Participants {
+		if strings.EqualFold(k, name) {
+			return k, true
 		}
 	}
 
+	return name, false
+}
+
+// refOf is env's identity as the roster writes it.
+func refOf(env Env) RosterRef {
+	ref := RosterRef{Profile: env.Profile.Name}
+	if env.IdentityPath != "" && !UsesOIDC(env) && absPath(env.IdentityPath) != absPath(ownKey(env.Profile.Name)) {
+		ref.Identity = filepath.Base(filepath.Dir(env.IdentityPath))
+	}
+
 	return ref
+}
+
+// ownKey is the file of a profile's own key: auth.identity when the profile
+// names one, else identities/default.
+func ownKey(name string) string {
+	f, paths, err := profile.Load(name)
+	if err != nil {
+		return profile.PathsFor(name).DefaultIdentity
+	}
+
+	return paths.IdentityPath(f)
 }
 
 // actsAs says that env acts as ref. "<profile>" is the profile's own key,
@@ -172,7 +195,7 @@ func usedNames(session string) map[string]string {
 	used := map[string]string{}
 	for _, s := range runningSessions() {
 		if s.ID != session && s.Handle != "" {
-			used[s.Handle] = s.ID
+			used[strings.ToLower(s.Handle)] = s.ID
 		}
 	}
 
@@ -183,7 +206,7 @@ func usedNames(session string) map[string]string {
 // session-start text and the refusals.
 func FreeNames(r Roster, session string) []string {
 	used := usedNames(session)
-	return slices.DeleteFunc(r.Names(), func(n string) bool { _, ok := used[n]; return ok })
+	return slices.DeleteFunc(r.Names(), func(n string) bool { _, ok := used[strings.ToLower(n)]; return ok })
 }
 
 // rosterChoice is what `parley participant <name>` does with a roster: set
@@ -197,17 +220,18 @@ type rosterChoice struct {
 // checkRosterName says what choosing name means for env's session.
 func checkRosterName(env Env, name string) (rosterChoice, error) {
 	r, ok, err := LoadRoster()
-	if err != nil || !ok {
-		return rosterChoice{}, err
+	if err != nil || !ok || len(r.Participants) == 0 {
+		return rosterChoice{}, err // an empty roster is no roster: any name
 	}
 
-	e, in := r.Participants[name]
+	key, in := r.Lookup(name)
+	e := r.Participants[key]
 	if !in {
 		return rosterChoice{Roster: true}, fmt.Errorf("%q is not in the roster of this machine (%s). Names: %s. The user adds a name: parley roster add %s --identity <profile>[/<identity>]",
 			name, RosterPath(), listOrNone(r.Names()), name)
 	}
 
-	if other, taken := usedNames(env.Session)[name]; taken {
+	if other, taken := usedNames(env.Session)[strings.ToLower(name)]; taken && env.Session != "" {
 		return rosterChoice{Roster: true}, fmt.Errorf("%q is the name of the live session %s on this machine. Free names: %s", name, other, listOrNone(FreeNames(r, env.Session)))
 	}
 

@@ -107,8 +107,9 @@ func whyActing(env Env, cwd string) string {
 }
 
 // holdStart fixes the identity of a session that parley sees for the first
-// time: its profile and, when a project file chose it, its identity are
-// pinned to the session, so a pin that appears later does not change it.
+// time: its profile (legacy too) and its identity are pinned to the
+// session, so a pin that appears later does not change it. What the
+// session's own pins or the environment chose is left as it is.
 func holdStart(env Env, pinnedBy, cwd string) {
 	if !carryWanted(env) || switchedBy(env) != "" {
 		return
@@ -118,15 +119,19 @@ func holdStart(env Env, pinnedBy, cwd string) {
 		return
 	}
 
-	if env.Profile.Named() && env.Profile.Source != profile.SourceSession && env.Profile.Source != profile.SourceEnv {
-		if err := profile.PinSession(env.Session, env.Profile.Name); err != nil {
+	if env.Profile.Source != profile.SourceSession && env.Profile.Source != profile.SourceEnv {
+		name := env.Profile.Name
+		if !env.Profile.Named() {
+			name = profile.Legacy
+		}
+
+		if err := profile.PinSession(env.Session, name); err != nil {
 			logLine(env, "hold-start", err.Error())
 		}
 	}
 
-	if pinnedBy == PinnedByProject {
-		b, _ := os.ReadFile(filepath.Join(cwd, projectIdentityFile))
-		if err := PinSessionIdentity(env, env.Session, strings.TrimSpace(string(b))); err != nil {
+	if pinnedBy != PinnedBySession && pinnedBy != PinnedByEnv && !UsesOIDC(env) && env.IdentityPath != "" {
+		if err := PinSessionIdentity(env, env.Session, env.IdentityPath); err != nil {
 			logLine(env, "hold-start", err.Error())
 		}
 	}
@@ -301,6 +306,10 @@ func ChooseParticipant(env Env, name string) (Chosen, error) {
 		out.Env, out.Now = next, choice.To.String()
 	}
 
+	// A change of identity not yet noted is noted now, before the name is
+	// set: the next post must not take the new name away (followActing).
+	cwd, _ := os.Getwd()
+	followActing(out.Env, whyActing(out.Env, cwd))
 	out.Updated, err = SetParticipant(out.Env, name)
 	return out, err
 }
@@ -319,11 +328,14 @@ func actAsRef(env Env, ref RosterRef) (Env, error) {
 	sel := profile.Selection{Name: ref.Profile, Source: profile.SourceSession, Pin: profile.SessionPinPath(env.Session)}
 	next := envFromProfile(profileOf(sel, nil))
 	next.Session = env.Session
-	if ref.Identity != "" {
-		if err := PinSessionIdentity(next, env.Session, ref.Identity); err != nil {
-			return env, err
-		}
-	} else if err := os.Remove(actingIdentityPath(next, env.Session)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// "<profile>" is the profile's own key, pinned like any other: a
+	// .parley-identity in the folder must not choose another one.
+	id := ref.Identity
+	if id == "" {
+		id = ownKey(ref.Profile)
+	}
+
+	if err := PinSessionIdentity(next, env.Session, id); err != nil {
 		return env, err
 	}
 

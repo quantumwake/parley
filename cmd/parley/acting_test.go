@@ -263,6 +263,10 @@ func TestTheRosterCommand(t *testing.T) {
 		t.Errorf("an agent session: %v", err)
 	}
 
+	if err := cmdRoster([]string{"remove", "plumb"}); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("an agent session removes a name: %v", err)
+	}
+
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	name := plugin.CurrentProfile().Name
 	if err := cmdRoster([]string{"add", "plumb", "--identity", name, "--identity", name + "/bot"}); err != nil {

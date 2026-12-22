@@ -375,9 +375,10 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		}
 	}
 
-	// With a roster, a name for a conversation follows the roster too, and
-	// changes no identity: `parley participant` does that (roster.go).
-	if as != "" && env.Session != "" {
+	// With a roster, a name for a conversation follows the roster too, in a
+	// session, a terminal tab or a script, and changes no identity: `parley
+	// participant` does that (roster.go).
+	if as != "" {
 		if c, err := checkRosterName(env, as); err != nil {
 			return err
 		} else if c.To != nil {
@@ -493,8 +494,11 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		return err
 	}
 
-	// A name an older parley made from the folder is no name (actingchange.go).
+	// A name an older parley made from the folder is no name, and a change
+	// of identity is noted, before the post reads the session's name: after
+	// a change, the old name is not this identity's (actingchange.go).
 	dropFolderName(env)
+	postNotice(ctx, env)
 	k := event.Kind("post." + strings.TrimPrefix(kind, "post."))
 	e := event.Event{
 		ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceClaudeCode, Kind: k,
@@ -505,9 +509,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		e.By = strings.TrimSpace(memberStamp(env))
 	}
 
-	// A change of identity is said first; then a post with no name from an
-	// agent session on an agent key is refused (actingchange.go).
-	postNotice(ctx, env)
+	// A post with no name from an agent session is refused (actingchange.go).
 	if err := needName(env, e.Participant); err != nil {
 		return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 	}

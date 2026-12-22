@@ -87,6 +87,7 @@ type WorkItem struct {
 	// counts only then, as on the board.
 	ByStamped bool      `json:"by_stamped,omitempty"`
 	BySn      string    `json:"by_session,omitempty"`
+	ByPt      string    `json:"by_participant,omitempty"` // the name it was opened under
 	Text      string    `json:"text"`
 	Subject   string    `json:"subject,omitempty"` // what an unprompted claim says it works on, as written
 	AtMs      int64     `json:"at_ms"`
@@ -292,7 +293,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 		// A question is folded so it can be claimed and so an answer
 		// silences it, but it is not listed as work: Order is what
 		// `parley work` walks, and a question is talk, not a task.
-		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
+		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
 		return
 	case event.KindPostAnswer:
 		// The first answer ends the question for everyone else. A later
@@ -308,7 +309,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 	objective := postObjective(e)
 	switch e.Kind {
 	case event.KindPostRequest:
-		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
+		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
 		l.add(item)
 		item.setStage(stage, project, pos)
 		item.setObjective(objective)
@@ -326,7 +327,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 				return
 			}
 
-			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
+			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
 			l.add(item)
 			l.hold(item, e, pos)
 			item.setStage(stage, project, pos)
@@ -1051,6 +1052,10 @@ func checkWork(l *workLog, kind event.Kind, actor, session, participant, replyTo
 		if err := otherSession(l, replyTo, session, participant, "close"); err != nil {
 			return err
 		}
+
+		if err := closeOfHeldRequest(l, replyTo, session, participant); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1073,6 +1078,24 @@ func otherSession(l *workLog, replyTo, session, participant, verb string) error 
 
 	if differs(session, item.HoldSn) && differs(participant, item.HoldPt) {
 		return fmt.Errorf("that claim is held by %s in another session: only that session can %s it. Reply with a comment to coordinate, or ask it to close the claim as handed_over", holderLabel(item), verb)
+	}
+
+	return nil
+}
+
+// closeOfHeldRequest refuses the close of a request while another session
+// holds its claim: closing the request would end that session's work. The
+// session or the name that wrote the request may still close it.
+func closeOfHeldRequest(l *workLog, replyTo, session, participant string) error {
+	item := l.Items[replyTo]
+	if item == nil || item.State != WorkClaimed || item.ClaimID == "" {
+		return nil
+	}
+
+	holder := differs(session, item.HoldSn) && differs(participant, item.HoldPt)
+	writer := differs(session, item.BySn) && differs(participant, item.ByPt)
+	if holder && writer {
+		return fmt.Errorf("that request is claimed by %s in another session: closing it would end that work. Reply to the claim with a comment to coordinate, or ask that session to close its claim", holderLabel(item))
 	}
 
 	return nil

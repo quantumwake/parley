@@ -108,6 +108,7 @@ func rosterAdd(args []string) error {
 		r.Participants = map[string]plugin.RosterEntry{}
 	}
 
+	name, _ = r.Lookup(name) // names compare without case: one entry for "Plumb" and "plumb"
 	e := r.Participants[name]
 	for _, s := range refs {
 		ref, err := plugin.ParseRosterRef(s)
@@ -154,7 +155,8 @@ func rosterRemove(args []string) error {
 		return err
 	}
 
-	e, in := r.Participants[name]
+	name, in := r.Lookup(name)
+	e := r.Participants[name]
 	if !ok || !in {
 		return fmt.Errorf("%q is not in the roster", name)
 	}

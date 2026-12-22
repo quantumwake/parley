@@ -27,21 +27,28 @@ its GitHub release.
   person's sign-in too. A script with no session is not changed.
 - **The name made from the folder is gone.** It was the same for every session in that
   folder, so it told nobody apart. A session that has only that name now chooses one.
-- **A session keeps the identity it started with.** parley pins the profile (and the
-  identity that a `.parley-identity` chose) to the session the first time it sees it. A
-  pin that appears in the folder later changes nothing for the open session; the next
-  session gets it. When the identity changes anyway (`identity use --session`,
-  `profile use --session`), the name does not follow: the session has no name again, and
-  is told once.
+- **A session keeps the identity it started with.** parley pins the profile (`legacy`
+  too) and the identity to the session the first time it sees it. A `.parley-profile` or
+  `.parley-identity` that appears or changes in the folder later changes nothing for the
+  open session; the next session gets it. A session that is open when you upgrade is
+  pinned at its first hook after the upgrade. When the identity changes anyway
+  (`identity use --session`, `profile use --session`), the name does not follow: the
+  session has no name again, its next post is refused, and it is told once. A name
+  that it chooses after that stays.
 - **The roster.** `~/.parley/roster.json` lists the participant names of this machine and
   the identities each one acts as (`<profile>` or `<profile>/<identity>`). `parley roster`
   shows it, with the live session that uses each name. The user changes it with
   `parley roster add <name> --identity <ref>` and `parley roster remove <name>`. With a
   roster, `parley participant <name>` takes only a name in it that no live session uses,
-  and the session starts to act as the name's identity when it does not already. With
-  no roster, any name works, as before. The session start lists the free names.
+  and the session starts to act as the name's identity when it does not already. `join
+  --as` takes only a roster name too, in a session, a terminal tab or a script. Names
+  compare without case. With no roster, or a roster with no names, any name works, as
+  before. A roster that parley cannot read stops `roster add` and `roster remove`, with
+  its path and the error: parley does not write over it. The session start lists the
+  free names.
 - **A claim belongs to its session.** Another session of the same identity, with another
-  name, cannot move or close it. A resumed session with the same name can.
+  name, cannot move or close it, or close the request that it claimed. The session or
+  name that wrote the request still can. A resumed session with the same name can.
   Limit: parley checks this before it writes. An older parley, or a direct write, can
   still close the claim of another session of the same identity, and the board shows it.
 - **Who the machine or a project acts as is not for an agent session to say.** Version

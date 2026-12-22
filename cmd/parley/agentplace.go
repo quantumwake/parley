@@ -168,9 +168,9 @@ func (a agentPlace) putAndSay(name string, out io.Writer) error {
 func (a agentPlace) say(name string, out io.Writer) {
 	switch {
 	case a.use:
-		fmt.Fprintf(out, "%s is now the machine default\n", name)
+		fmt.Fprintf(out, "%s is now the machine default. An agent session that is open now keeps its identity; a new one uses %s\n", name, name)
 	case a.project:
-		fmt.Fprintf(out, "it is used in %s (%s). The machine default is as it was\n", a.dir, profile.ProjectFile)
+		fmt.Fprintf(out, "it is used in %s (%s). The machine default is as it was. An agent session that is open there now keeps its identity; a new one uses %s\n", a.dir, profile.ProjectFile, name)
 	case a.terminal:
 		fmt.Fprintln(out, "it is used by the agents that you start in this terminal. The machine default is as it was")
 	case a.session:
