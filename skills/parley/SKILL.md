@@ -132,8 +132,9 @@ Rules:
   a script, `bash -c`, a variable or `git push` to main.
 - Never run `kubectl` or `helm`. The gate always denies them.
 - The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. The rules above still apply to every command you run, the gate or not.
-- The gate allows only a short safe list of `gh` and `git` commands with no
-  approval: reads, local work and `gh pr create`. Push a feature branch in
+- `gh`, `git` and `hub` are checked only where the machine turned on the
+  feature `github-gate` (`parley features` says). Then the gate allows only a
+  short safe list of them with no approval: reads, local work and `gh pr create`. Push a feature branch in
   this form: `git push -u origin HEAD:refs/heads/<branch>`. In Claude Code `git push -u origin HEAD` works too, with no `cd` on the line. Write each
   command plainly: no variable in front of `gh` or `git`, no
   `$( )` as the command name, no `xargs`, `npx` or `find -exec` around

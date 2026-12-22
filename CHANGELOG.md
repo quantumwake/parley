@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## 0.9.2 — one line for the link of an agent
+## 0.9.3 — one line for the link of an agent
 
 - **`parley agent attach '<link>' --project`** takes the enrollment link of an agent.
   Before you say yes, it shows the agent's name, the directory and the place. It works
@@ -61,6 +61,12 @@ its GitHub release.
   there, and parley says so.
 - Ctrl+C at the question for a passphrase stops the command at once.
 - `parley profile use <name>` in a script says what to do there: set `PARLEY_PROFILE`.
+## 0.9.2 — the GitHub part of the gate is a choice
+
+- **The approval gate no longer checks `gh`, `git` and `hub` by default.** They run
+  as any other command, on github.com or on a GitHub host of your company. To check
+  them as before (a merge, a release, a tag or a delete only with a person's yes):
+  `parley enable github-gate`. `kubectl` and `helm` are refused either way.
 
 ## 0.9.1 — sign in, and give a project or a session its own agent
 

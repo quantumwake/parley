@@ -252,3 +252,17 @@ func TestConcurrentEnablesLeaveAReadableConfig(t *testing.T) {
 		t.Fatalf("the config was damaged: directory=%q identity=%q gates=%d (%d bytes on disk)", c.Directory, c.Identity, len(c.Gates), len(b))
 	}
 }
+
+// The GitHub part of the gate is off until a machine turns it on, and a
+// project file cannot turn it off for the machine.
+func TestTheGitHubGateIsOffUntilTheMachineSaysOn(t *testing.T) {
+	t.Setenv("PARLEY_FEATURES", "")
+	os.Unsetenv("PARLEY_FEATURES")
+	if FeatureAt(Env{}, "", GitHubGateFeature).On || ProjectFeature(GitHubGateFeature) {
+		t.Error("on by default, or set by a project")
+	}
+
+	if !FeatureAt(Env{Features: []string{GitHubGateFeature}}, "", GitHubGateFeature).On {
+		t.Error("parley enable github-gate does not turn it on")
+	}
+}

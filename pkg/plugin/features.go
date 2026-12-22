@@ -72,8 +72,13 @@ var Features = []Feature{
 	{"ticket-cache", "reuse a grant ticket until it expires, instead of minting one per command", true, true},
 	{"daemon-relay", "a short command reuses the session daemon's open connection to the member, through a local socket (leave off)", false, false},
 	{"upgrade-check", "once a day, ask GitHub whether a newer parley is released and say so (never upgrades by itself)", true, false},
+	{GitHubGateFeature, "the approval gate also checks gh, git and hub: a merge, a release, a tag or a delete needs a person's yes, and other commands run from a safe list (kubectl and helm are refused either way)", false, false},
 	{SteFeature, "agents write their parley posts in ASD-STE100 Simplified Technical English (best set per project)", false, true},
 }
+
+// GitHubGateFeature is the name of the switch for the GitHub part of the
+// approval gate (pkg/gate). Off: gh, git and hub run as any other program.
+const GitHubGateFeature = "github-gate"
 
 // SteFeature is the name of the writing standard switch (ste.go).
 const SteFeature = "ste"

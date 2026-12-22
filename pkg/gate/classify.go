@@ -119,13 +119,26 @@ func notSafe(what string) Op {
 }
 
 // Classify says what one command does.
-func Classify(c Simple, repos Repos) Op {
+func Classify(c Simple, repos Repos) Op { return classify(c, repos, true) }
+
+// githubTools are the programs that only the GitHub part of the gate reads:
+// with that part off, they run as any other program.
+var githubTools = map[string]bool{"gh": true, "git": true, "hub": true, "curl": true, "wget": true, "http": true, "https": true, "xh": true}
+
+// classify is Classify, with the rules for gh, git and GitHub only when
+// github says so. kubectl, helm and a command name that is not a literal
+// word stay refused either way.
+func classify(c Simple, repos Repos, github bool) Op {
 	if c.Unreadable != "" {
 		return Op{Deny: c.Unreadable + "; write the command out", What: "an unreadable command"}
 	}
 
 	prog := c.Program()
 	args := c.Args[1:]
+	if !github && (githubTools[prog] || strings.HasPrefix(prog, "git-") || prog == "export" || prog == "declare" || prog == "typeset" || prog == "set") {
+		return Op{}
+	}
+
 	switch {
 	case prog == "":
 		return Op{Deny: "the command name is not a literal word", What: "a command with a dynamic name"}
@@ -159,12 +172,13 @@ func Classify(c Simple, repos Repos) Op {
 		return Op{}
 	}
 
-	return insideOther(prog, args)
+	return insideOther(prog, args, github)
 }
 
 // insideOther denies a gated tool named in the words of another program:
 // `npx gh …`, `setsid kubectl …`, `tmux new 'kubectl …'`, `script -q f gh …`.
-func insideOther(prog string, args []Word) Op {
+// With the GitHub part off, only kubectl and helm count.
+func insideOther(prog string, args []Word, github bool) Op {
 	for _, a := range args {
 		fields := strings.Fields(a.Text)
 		if len(fields) == 0 {
@@ -172,7 +186,7 @@ func insideOther(prog string, args []Word) Op {
 		}
 
 		first := strings.TrimSuffix(strings.ToLower(path.Base(fields[0])), ".exe")
-		if gatedTools[first] {
+		if gatedTools[first] && (github || !githubTools[first]) {
 			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog}
 		}
 	}
