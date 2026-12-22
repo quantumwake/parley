@@ -18,7 +18,7 @@ package tui
 // Each conversation keeps its own draft for as long as the TUI runs.
 //
 // Posting always speaks as the TUI's acting identity. While the channels
-// are browsed as another identity (the PROFILES screen), composing is
+// are browsed as another identity (the ACCOUNTS tab), composing is
 // refused rather than posting under a name the screen does not show.
 
 import (

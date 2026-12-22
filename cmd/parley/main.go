@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/kindrun"
@@ -36,6 +37,10 @@ import (
 var version string
 
 func main() {
+	// Every request says which parley sends it (pkg/clientver), the gate's
+	// and help's included, so the version is known before anything runs.
+	plugin.ClientVersion = strings.TrimSpace(version)
+
 	// The approval gate reads a command line that can hold flags of its own
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
@@ -69,10 +74,18 @@ func main() {
 		os.Exit(2)
 	}
 
+	// The command groups of 0.10.0 are the old commands (groups.go).
+	os.Args = append(os.Args[:1], groupArgs(os.Args[1:])...)
+
+	// parley --version and parley -v are parley version.
+	if len(os.Args) > 1 && isVersionFlag(os.Args[1]) {
+		os.Args[1] = "version"
+	}
+
 	// The fence goes up before anything can dial, and the default transport
 	// is the fenced one, so a client nobody listed is fenced too.
 	netfence.Set(plugin.CurrentProfile().Policy())
-	http.DefaultTransport = netfence.Transport()
+	http.DefaultTransport = clientver.Wrap(netfence.Transport())
 
 	// Help for `approve check`, wherever the words stand, is a usage line and
 	// exit 2, never 0 (approveHelp).
@@ -102,7 +115,6 @@ func main() {
 		os.Exit(0)
 	}
 
-	plugin.ClientVersion = strings.TrimSpace(version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var exit int // the exit code of a command that answers by it (parley approve check)
@@ -151,6 +163,10 @@ func main() {
 		err = cmdIdentity(ctx, os.Args[2:])
 	case "status":
 		err = cmdStatus(ctx)
+	case "accounts":
+		err = cmdAccounts(ctx, os.Args[2:])
+	case "settings":
+		err = cmdSettings(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
 	case "participant":
@@ -215,6 +231,8 @@ func main() {
 		err = cmdVersion(ctx, os.Args[2:])
 	case "upgrade-check":
 		err = cmdUpgradeCheck(ctx)
+	case "upgrade":
+		err = cmdUpgrade(ctx, os.Args[2:])
 	default:
 		unknownCommand(os.Stderr, os.Args[1])
 		_ = cmdHelp(nil, os.Stderr)
@@ -223,6 +241,22 @@ func main() {
 
 	if err == nil && exit != 0 {
 		os.Exit(exit)
+	}
+
+	// This parley is too old for its directory: the directory said so, or
+	// the floor it is known to have stopped the command before it sent
+	// anything. A failure in a process that met a 426 is that too, however
+	// the caller wrapped it.
+	if err != nil {
+		if e, ok := clientver.AsTooOld(err); ok {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
+
+		if e := clientver.Tripped(); e != nil {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
 	}
 
 	if err != nil && plugin.SessionSeatEnded(plugin.EnvFromProcess(), err) {
@@ -236,7 +270,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
 		if plugin.SponsorAway(err) {
-			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, or `parley login` when that says to. If they left the organization, make a new agent")
+			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, on any machine, or `parley login` when that says to. If they left the organization, make a new agent")
 		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
@@ -287,6 +321,40 @@ HELP
                                   --default --advanced  make that your list; --default --basic  go back
   parley help --all             this text
 
+START HERE
+  parley login                  a guide on a terminal: this machine as one tree, then what to do with the
+                                  arrow keys: sign in (or set up parley here), who your agents act as,
+                                  sign out. Any flag below answers it for a script   --no-tui  numbered lines
+  parley accounts               what signs in on this machine, as a tree: each profile (its directory, and
+                                  your sign-in or agent keys), its keys and the live agent sessions that act
+                                  as each, then the names the sessions here use. All of it is on this
+                                  machine   --verbose
+  parley install [host]         add parley to the agent CLIs on this machine: the same as parley setup auto
+                                  (with a host: parley setup <host>)   --verbose
+  parley settings               where parley is on, recording, the features and the gates, in one place
+
+ACCOUNTS (the words under parley accounts are the commands below them, with the same flags)
+  parley accounts guide [action]   the guide of parley login; with an action, only that one:
+                                  setup, sign-in, who, use, agent-new, agent-have, link, roster, sign-out
+  parley accounts use <profile> parley profile use
+  parley accounts agent create|attach|list|remove   parley agent ...
+  parley accounts name <name>   parley participant: the name this session posts under
+  parley accounts roster [add|remove]   parley roster ...
+  parley accounts org list|use|create|join|invite   parley org ...
+  parley accounts whoami        parley whoami
+  parley accounts logout        parley logout
+  parley accounts identity list|use|remove   parley identity ...
+  parley accounts profile create|show|remove|list   parley profile ...
+  parley accounts enroll <link> parley enroll
+
+SETTINGS (the words under parley settings are the commands below them, with the same flags)
+  parley settings parley on|off|clear   parley scope ...
+  parley settings record on|off|status   parley record ...
+  parley settings features      parley features
+  parley settings enable <feature>   parley enable
+  parley settings disable <feature>   parley disable
+  parley settings gates         parley config
+
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use
   parley profile show [name]    a profile's settings and where its files are
@@ -317,6 +385,10 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
                                 terminal session, or all agents on this machine (the default). The flags
                                 answer for you: --agent NAME or --own-account; --project, --session
                                 (with an ID: that agent session) or --default;   --no-guide  only sign in
+                                On a machine that keeps no sign-in yet, it first asks if it keeps yours:
+                                "A new agent, and do not keep my sign-in on this machine" is
+                                agent create --sign-in-once. For a script: --agent NAME --sign-in-once
+                                [--directory URL] [--org SLUG] and a place
   parley logout                 forget the sign-in and revoke it at the provider; the next command
                                 needs parley login again (exit 3). A running parley wait in that
                                 profile stops at its next request (exit 3); one running when the
@@ -340,6 +412,14 @@ organization, which the profile's tenant remembers)
                                 --session  use it in this terminal session only (with an ID: in that
                                 agent session); such an agent ends when it is not used for 7 days
                                 It signs you in first when that is necessary
+  parley agent create <name> --sign-in-once   for a machine that runs only agents: you sign in in
+                                a browser, only to make the agent. parley keeps the agent's key and
+                                its profile; it does not keep your sign-in (it is in memory, and parley
+                                revokes it at the provider after). No profile of yours is needed or made.
+                                The agent stops when you have not signed in anywhere for some time (7
+                                days, unless the directory says otherwise); your next sign-in, on any
+                                machine, starts it again   [--directory URL (default: the one in use here,
+                                else https://directory.statefs.io)] [--org SLUG] [--no-browser]
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
                                  with its enrollment link, no sign-in is necessary: attach '<link>', or
@@ -354,10 +434,13 @@ organization, which the profile's tenant remembers)
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
                                   person's login or a key), which sessions parley is on for, and who
-                                  acts in them, and where
+                                  acts in them, and where. On a terminal it opens the same guide as
+                                  parley login; on a machine with no profile, "Set up parley here" is
+                                  first   --no-tui  numbered lines
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
-                                  auto detects whichever of those is present
+                                  auto detects whichever of those is present, one line for each
+                                  --verbose (or PARLEY_VERBOSE=1)  also the files it writes and why
                                   each host gets its hooks and the parley skill, which teaches the
                                   agent this CLI; a parley MCP server an older setup registered is
                                   removed (only parley's own entry; the rest of the file stays)
@@ -368,6 +451,12 @@ SETUP
                                 it would remove. Nothing is deleted.
                                   --yes  remove them. Identities and the recorded
                                   sessions in ~/.statefs-ai stay either way
+  parley upgrade                update parley in place: run the official install script, then
+                                claude plugin update parley@parley when Claude Code has the plugin.
+                                Restart the agent sessions after it. A person runs it, not an agent
+                                session (that prints the command for the person)
+                                  --check  only compare this version with the newest release
+                                  --verbose  the installer's detail too
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
@@ -455,10 +544,13 @@ SETUP
 VIEW
   parley tui                    terminal UI (k9s-style), this terminal, no browser.
                                 With no profile yet it asks a few questions and makes one.
-                                3 CHANNELS: the channels; enter opens one.
-                                4 PROFILES: n makes one, l signs in, u and p choose it for the
-                                machine or the project, x puts it aside; enter on a key shows its
-                                channels (this TUI only), on another profile runs that profile's TUI
+                                1 CHANNELS: the channels; enter opens one.
+                                2 ACCOUNTS: the profiles, their keys and live sessions, the sign-in,
+                                the names. On the profile under ▶: enter opens it (on a key: its
+                                channels, this TUI only), l signs in, u and p choose it for the
+                                machine or the project, x puts it aside. On the profile in use:
+                                s signs out, o lists the organizations. w: who your agents act as.
+                                3 SESSIONS: who is on this machine. 4 SETTINGS: the name and features
                                 :  searches, completes and runs any command
                                 ctrl+g  Galactic mode: every command and every detail
                                 j/k  enter  esc  / filter  r refresh  ? keys  q quit
@@ -537,6 +629,7 @@ INTERNAL (called by the Claude Code plugin)
   parley fakedir [--listen :8477] [--username U]     local fake directory for tests (never production)
   parley cleanup-conformance [--dry-run]             delete purpose:conformance namespaces only
   parley version [--check]      this build; --check asks GitHub for the newest release now
+                                  (parley --version and parley -v are the same)
   parley upgrade-check          the detached once-a-day release check a hook starts
 
 EXAMPLES
@@ -570,6 +663,8 @@ Session:   PARLEY_SESSION, else the host's (CLAUDE_CODE_SESSION_ID, GROK_SESSION
            its wait and read show every post but its own and take nothing from agent sessions.
            A recurring job keeps one session and cursor by setting PARLEY_SESSION to a fixed UUID.
            parley whoami and parley status print it; guide: docs/guides/01_sessions.md
+Exit:      0 done, 2 usage, 3 sign in or enroll first, 4 any other error, 5 this parley is too
+           old for the directory (parley upgrade)
 `
 }
 
@@ -2044,12 +2139,14 @@ func cmdLabels(ctx context.Context, args []string) error {
 	return plugin.Labels(ctx, actingEnv(), *limit, os.Stdout)
 }
 
+// anyVersion is a directory's floor as parley reads it: a floor that is
+// not a version is no floor, as at the server, and is not printed.
 func anyVersion(v string) string {
-	if v == "" {
+	if !clientver.Valid(v) {
 		return "any version"
 	}
 
-	return v
+	return strings.TrimSpace(v)
 }
 
 // cmdVersion prints the build version and, from the directory, the statefs
@@ -2078,7 +2175,7 @@ func cmdVersion(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "statefs: version not published (a server older than the version route)")
 		default:
 			fmt.Fprintf(os.Stderr, "statefs %s (parley needs %s or newer; this statefs accepts parley %s or newer)\n",
-				strings.TrimPrefix(s.Version, "v"), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
+				clientver.Clean(strings.TrimPrefix(s.Version, "v"), 40), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
 		}
 		for _, n := range plugin.FloorNotices(s, cur) {
 			fmt.Fprintln(os.Stderr, n)
@@ -2162,6 +2259,13 @@ func reenrolled(cur plugin.Config, directory, identity, tenant, statefsAI string
 // command, so a stale cache is refreshed inline under a short timeout; a
 // failure says nothing.
 func statusUpgrade(ctx context.Context, env plugin.Env, w io.Writer) {
+	// Too old for the directory says the one thing to do; status itself
+	// still reports, and exits 0.
+	if stop := plugin.FloorStop(env); stop != nil {
+		fmt.Fprintf(w, "upgrade:    %s: run `%s`\n", stop.Error(), clientver.UpgradeCommand)
+		return
+	}
+
 	plugin.RefreshUpgrade(ctx, env)
 	cur := strings.TrimSpace(version)
 	if n := plugin.UpdateNotice(env, cur); n != "" {

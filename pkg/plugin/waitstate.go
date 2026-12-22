@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -353,6 +354,12 @@ func waiterSessions(env Env) []string {
 func refusedForGood(env Env, err error) bool {
 	if err == nil {
 		return false
+	}
+
+	// A parley too old for the directory stays too old until it is
+	// updated; the wait ends and says so (pkg/clientver).
+	if clientver.IsTooOld(err) {
+		return true
 	}
 
 	var pathErr *fs.PathError

@@ -24,9 +24,11 @@ import (
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/capture"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/netfence"
+	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/scope"
 	"github.com/quantumwake/parley/pkg/spool"
@@ -91,6 +93,9 @@ type Env struct {
 	Via *event.Via
 	// guarded: GuardWrite already passed this env.
 	guarded bool
+	// once is a person's sign-in in memory (SignInOnce): it answers the
+	// id_token, and nothing of it is on disk.
+	once *oidcauth.Client
 }
 
 // SessionFromEnv is the session this process belongs to. Every process
@@ -227,8 +232,16 @@ func newMachine(env Env) bool {
 // and everything below runs exactly as it did before profiles.
 func EnvFromProcess() Env { return envFromProfile(CurrentProfile()) }
 
-// envFromProfile is EnvFromProcess for profile p, legacy or named.
+// envFromProfile is EnvFromProcess for profile p, legacy or named. The
+// floor its directory is known to have is noted for every client
+// (floor.go), so a command too old for it stops before it sends anything.
 func envFromProfile(p Profile) Env {
+	e := envFromProfileOnly(p)
+	noteFloor(e)
+	return e
+}
+
+func envFromProfileOnly(p Profile) Env {
 	if p.Named() || p.Err != nil {
 		return envForProfile(p)
 	}
@@ -421,6 +434,15 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		}
 	}
 
+	// This parley is below the floor its directory is known to have: the
+	// row above stays in the spool, and nothing goes to the directory (no
+	// daemon, no read, no presence) until a newer parley sends it. The
+	// hook still answers, with valid output, so the session is never
+	// blocked; the agent is told on every start and prompt.
+	if stop := FloorStop(env); stop != nil {
+		return tooOldHook(env, in, host, stop, started, stdout)
+	}
+
 	// A profile that refuses this identity records nothing: the daemon
 	// would only fail to reach a store it may not use.
 	capturing := recording && IdentityFits(env) == nil && (author != "" || fileStore(env) != "")
@@ -490,6 +512,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		endRewakeWaiter(env, started)
 	}
 
+	// This hook's own calls can learn the floor: the version route at a
+	// start, or a 426 to a read. Then it is the answer above, and no
+	// daemon starts. What this turn took stays held for the next turn.
+	if stop := hookFloorStop(env); stop != nil {
+		return tooOldHook(env, in, host, stop, started, stdout)
+	}
+
 	// A daemon stops when its session leaves the profile, so a session that
 	// comes back in the middle of a turn needs one before its next prompt.
 	if capturing && in.SessionID != "" && (move.Moved || wantDaemon(tailTranscript, in.HookEventName)) {
@@ -517,6 +546,33 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	forgetHeld(held)
 	return nil
+}
+
+// hookFloorStop is the floor that this hook process learned after its
+// first check: from the version route, or from a 426, which may not name
+// a floor.
+func hookFloorStop(env Env) *clientver.ErrClientTooOld {
+	if stop := FloorStop(env); stop != nil {
+		return stop
+	}
+
+	return clientver.Tripped()
+}
+
+// tooOldHook is Handle's answer while parley is too old for its
+// directory: the reason for the agent at a start or a prompt, nothing for
+// the other events, and the session's rewake hook stopped at its end.
+func tooOldHook(env Env, in Input, host capture.Host, stop *clientver.ErrClientTooOld, started time.Time, stdout io.Writer) error {
+	out := Output{}
+	switch in.HookEventName {
+	case "SessionStart", "UserPromptSubmit", "PreInvocation":
+		out.AdditionalContext = tooOldContext(stop)
+	case "SessionEnd":
+		endRewakeWaiter(env, started)
+	}
+
+	logHook(env, in)
+	return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 }
 
 // wantDaemon is true when this hook should make sure a capture daemon is

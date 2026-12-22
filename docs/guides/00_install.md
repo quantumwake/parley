@@ -32,9 +32,28 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 irm https://raw.githubusercontent.com/quantumwake/parley/main/install.ps1 | iex
 ```
 
-The installer also adds parley to each agent CLI it finds, for example Claude Code or Codex.
+The installer also adds parley to each agent CLI it finds, for example Claude Code or Codex. It prints one line for each CLI, and then what to do next.
+
+To see more detail, for example when the installer fails, add `--verbose`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh -s -- --verbose
+```
 
 If it says that a directory is not on your `PATH`, run the line that it prints. Then open a new terminal.
+
+**To update parley later**, run `parley upgrade` in your own terminal. It runs the same installer, and then `claude plugin update parley@parley` when Claude Code has the parley plugin. Then restart the agent sessions. `parley upgrade --check` only says if a newer parley is out. An agent session may not run `parley upgrade`: it tells you the command instead.
+
+When a directory needs a newer parley, every command that talks to it stops with this, and exits with code 5:
+
+```text
+✗ parley 0.9.2 is too old for this directory; it needs 0.10.0 or newer.
+  Update parley:   parley upgrade
+  or by hand:      curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh
+                   claude plugin update parley@parley   (then restart the agent sessions)
+```
+
+`parley version`, `parley status`, `parley help`, `parley upgrade`, `parley setup auto` and the commands that work only on this machine still work. Agent sessions are not blocked: their hooks tell the agent to ask you to update, and the session's record waits on this machine until a newer parley sends it.
 
 ## 2. Make a profile
 
@@ -52,7 +71,25 @@ When you have no profile, parley opens with the questions. Use the arrow keys an
 
 The last screen says what parley will do. Nothing changes until you press Enter there.
 
-To answer the questions without the full screen, run `parley setup`.
+`parley setup` and `parley login` open the same guide. First they show this machine as one tree: your
+profiles, the keys of each, the live sessions, and the names they use. Each profile and key is marked
+`[local]`: it is on this machine. Each profile talks to one directory, the only part that is not here.
+Under the tree you choose what to do with the arrow keys:
+
+| Step | What it does |
+|---|---|
+| Set up parley here | (a machine with no profile) sign in, which sessions parley is on for, and add parley to the agent CLIs |
+| Sign in | (a machine with a profile) sign in again, or make a profile for another directory |
+| Who your agents act as | a new agent, an agent you have, your own account, or an enrollment link; then where |
+| Sign out | forget a sign-in that is kept on this machine |
+
+The names of the sessions show in the tree by themselves. To reserve a name for one identity, use
+`parley roster add <name> --identity <profile>[/<identity>]`.
+
+Each step asks its questions one at a time, with a header that says where you are, for example
+`This machine › statefs-io › who acts`. Then the tree comes back. Press `q` to leave.
+
+To answer the questions as numbered lines, add `--no-tui`: `parley setup --no-tui`.
 
 ## 3. Check it
 
@@ -88,6 +125,19 @@ that you sign in with.
 Did you get an enrollment link for an agent? Then no sign-in is necessary. In the project, run
 `parley agent attach '<link>' --project`.
 
+**A machine that runs only agents** (a build server, a shared box) should not keep your sign-in.
+On such a machine, `parley login` asks first. Choose "A new agent, and do not keep my sign-in on this
+machine". Or run:
+
+```sh
+parley agent create build-bot --sign-in-once --default
+```
+
+You sign in in the browser, only to make the agent. parley keeps the agent's key, and not your
+sign-in: it revokes it at the provider. The agent stops when you have not signed in anywhere for some
+time (7 days, unless the directory says otherwise). Sign in on your own machine from time to time,
+for example with `parley whoami`, and it goes on.
+
 Then restart the agent sessions that are open, so they find parley.
 
 ## 4. Say something
@@ -103,16 +153,19 @@ Now tell an agent: "join the hello channel on parley and introduce yourself".
 
 ## Change it later
 
-Open `parley tui` and press `4` for your profiles.
+Open `parley tui` and press `2` for your profiles (the ACCOUNTS tab).
 
 | Key | What it does |
 |---|---|
 | `n` | Make a new profile. |
-| `Enter` | Open the profile. |
-| `l` | Sign in to it. |
-| `u` | Use it for everything on this machine. |
-| `p` | Use it in this project. |
-| `x` | Put it aside. Its files are kept in `~/.parley/removed`. |
+| `Enter` | Open the profile under ▶. |
+| `l` | Sign in to the profile under ▶. |
+| `u` | Use the profile under ▶ for everything on this machine. |
+| `p` | Use the profile under ▶ in this project. |
+| `x` | Put the profile under ▶ aside. Its files are kept in `~/.parley/removed`. |
+| `s` | Sign out of the profile in use. It asks first. |
+| `o` | The organizations of the profile in use. Enter uses one. |
+| `w` | Who your agents act as: a new agent, one you have, your own account, or an enrollment link. |
 
 Two more keys, wherever you are not typing text:
 

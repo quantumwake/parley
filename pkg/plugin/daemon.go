@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/capture"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/spool"
 )
@@ -61,6 +62,10 @@ func RunDaemon(ctx context.Context, env Env, o DaemonOptions) error {
 
 	return nil
 }
+
+// tooOldRetry is how long a daemon that is too old for its directory waits
+// before it tries again.
+const tooOldRetry = 5 * time.Minute
 
 // daemonBinaryTick is how often a daemon checks whether its own binary was
 // replaced. A check is one stat; `version` runs only when the file changed.
@@ -227,6 +232,14 @@ func runDaemon(ctx context.Context, env Env, o DaemonOptions) (string, error) {
 			}
 
 			backoff = min(2*backoff, 30*time.Second)
+			if clientver.IsTooOld(err) {
+				// Too old for the directory: it stays so until parley is
+				// updated, and an update replaces this binary, which ends
+				// the wait above at once (watchDaemonBinary). The spool
+				// keeps every row meanwhile.
+				backoff = tooOldRetry
+			}
+
 			pusher = newPusher()
 			continue
 		}

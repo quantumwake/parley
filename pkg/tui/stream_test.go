@@ -160,7 +160,7 @@ func TestTheTitleFitsANarrowTerminal(t *testing.T) {
 			t.Fatalf("width %d: the title is %d wide: %q", w, got, xansi.Strip(head))
 		}
 
-		if plain := xansi.Strip(head); !strings.Contains(plain, "3 CHANNELS") || !strings.Contains(plain, " 5 ") && !strings.Contains(plain, "5 ACCOUNT") {
+		if plain := xansi.Strip(head); !strings.Contains(plain, "1 CHANNELS") || !strings.Contains(plain, " 4 ") && !strings.Contains(plain, "4 SETTINGS") {
 			t.Fatalf("width %d: %q", w, plain)
 		}
 	}

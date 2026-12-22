@@ -214,6 +214,10 @@ func (c *Client) Logout(ctx context.Context) (revokeErr error, err error) {
 
 // lock takes the refresh lock, creating the tokens directory if needed.
 func (c *Client) lock(ctx context.Context) (io.Closer, error) {
+	if c.store.mem != nil {
+		return c.store.mem.lock(ctx)
+	}
+
 	if err := os.MkdirAll(c.store.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("oidcauth: token store: %v", err)
 	}

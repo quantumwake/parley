@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/scope"
+	"github.com/quantumwake/parley/pkg/tui"
 )
 
 // signInWay is how the machine signs in.
@@ -114,6 +116,13 @@ func realSetupActions() setupActions {
 
 // guidedSetup asks, confirms, then does what was asked.
 func guidedSetup(ctx context.Context, p *prompt, do setupActions, w io.Writer) error {
+	return guidedSetupWith(ctx, p, do, w, true)
+}
+
+// guidedSetupWith is guidedSetup. Without askKeep, a profile in use is kept
+// without a question: the accounts guide shows every profile, and signing in
+// is an action of its own there (accountsguide.go).
+func guidedSetupWith(ctx context.Context, p *prompt, do setupActions, w io.Writer, askKeep bool) error {
 	if p == nil {
 		return errSetupNeedsTerminal
 	}
@@ -123,7 +132,7 @@ func guidedSetup(ctx context.Context, p *prompt, do setupActions, w io.Writer) e
 		return err
 	}
 
-	plan, err := askSetup(p, plugin.EnvFromProcess())
+	plan, err := askSetupWith(p, plugin.EnvFromProcess(), askKeep)
 	if err != nil {
 		return err
 	}
@@ -194,11 +203,15 @@ func (plan setupPlan) withSeat(ctx context.Context, p *prompt, do setupActions, 
 }
 
 // askSetup asks every question. It changes nothing.
-func askSetup(p *prompt, env plugin.Env) (setupPlan, error) {
+func askSetup(p *prompt, env plugin.Env) (setupPlan, error) { return askSetupWith(p, env, true) }
+
+func askSetupWith(p *prompt, env plugin.Env, askKeep bool) (setupPlan, error) {
 	var plan setupPlan
-	if name := profileInUse(env); name != "" {
+	if name := profileInUse(env); name != "" && !askKeep {
+		plan.Keep = name
+	} else if name != "" {
 		i, err := p.choose("This machine already uses the profile "+name+" ("+orNone(env.Directory)+").",
-			[]choice{{Label: "Keep it"}, {Label: "Set up another one"}})
+			[]choice{{Label: "Keep it", Hint: "parley accounts shows every profile on this machine"}, {Label: "Set up another one", Hint: "sign in to another directory, or with another account"}})
 		if err != nil {
 			return plan, err
 		}
@@ -215,9 +228,9 @@ func askSetup(p *prompt, env plugin.Env) (setupPlan, error) {
 	}
 
 	i, err := p.choose("Which agent sessions is parley on for? Parley records the sessions it is on for.", []choice{
-		{Label: "All sessions on this machine"},
-		{Label: "Only in projects I turn on"},
-		{Label: "Only in sessions I turn on"},
+		{Label: "All sessions on this machine", Hint: "every agent session here is recorded"},
+		{Label: "Only in projects I turn on", Hint: "then, in a project: parley enable --project"},
+		{Label: "Only in sessions I turn on", Hint: "then, in a session: /parley-enable"},
 	})
 	if err != nil {
 		return plan, err
@@ -248,8 +261,8 @@ func profileInUse(env plugin.Env) string {
 // askSignIn asks which statefs, and how to sign in there.
 func (plan *setupPlan) askSignIn(p *prompt) error {
 	i, err := p.choose("Which statefs does parley use?", []choice{
-		{Label: "statefs.io"},
-		{Label: "My organization's own statefs"},
+		{Label: "statefs.io", Hint: "the public directory"},
+		{Label: "My organization's own statefs", Hint: "you type the URL of its directory"},
 		{Label: statefsAI, Closed: notYet},
 	})
 	if err != nil {
@@ -264,9 +277,9 @@ func (plan *setupPlan) askSignIn(p *prompt) error {
 	}
 
 	i, err = p.choose("How does this machine sign in?", []choice{
-		{Label: "Log in, in a browser"},
-		{Label: "With an enrollment URL from your organization's admin"},
-		{Label: "Not now"},
+		{Label: "Log in, in a browser", Hint: "your own account; then you choose who acts in your agent sessions"},
+		{Label: "With an enrollment URL from your organization's admin", Hint: "a key for this machine; you paste the URL"},
+		{Label: "Not now", Hint: "sign in later: parley login"},
 	})
 	if err != nil {
 		return err
@@ -546,6 +559,10 @@ type choice struct {
 	Label   string
 	Closed  string // why it cannot be chosen; "" when it can
 	Default bool   // Enter takes it; with none, Enter takes the first
+	// Hint is a line under the label, shown with the arrow keys only: the
+	// numbered lines stay as they were, for scripts and tests. With none,
+	// a label "A. B" shows as A, with B under it.
+	Hint string
 }
 
 // defaultChoice is the choice that Enter takes.
@@ -563,8 +580,21 @@ func defaultChoice(choices []choice) int {
 const tries = 3
 
 // choose asks a question with numbered answers. An empty line is the first.
-// The lines of the question after its first one are a hint.
+// The lines of the question after its first one are a hint. On a terminal
+// (p.pick) the answers are chosen with the arrow keys instead.
 func (p *prompt) choose(question string, choices []choice) (int, error) {
+	if p.pick != nil {
+		i, err := p.pick(p.question(question, choices))
+		switch {
+		case errors.Is(err, tui.ErrBack):
+			return 0, errInterrupted
+		case err == nil:
+			return i, nil
+		}
+
+		p.pick = nil // it cannot be drawn here: the lines, from now on
+	}
+
 	ui := newPrinter(p.out)
 	question, hint, hinted := strings.Cut(question, "\n")
 	fmt.Fprintln(p.out, "\n"+ui.Strong(question))
@@ -620,6 +650,60 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 	}
 
 	return 0, errNoAnswer
+}
+
+// question is a choice for the arrow keys: the header says where the person
+// is, and each label "A. B" shows as A, with B under it.
+func (p *prompt) question(question string, choices []choice) tui.Question {
+	title, note, _ := strings.Cut(question, "\n")
+	q := tui.Question{Title: title, Note: note, Default: defaultChoice(choices)}
+	if len(p.path) > 0 {
+		q.Header = strings.Join(append(slices.Clone(p.path), stepOf(title)...), " › ")
+	}
+
+	for _, c := range choices {
+		label, hint := c.Label, c.Hint
+		if hint == "" {
+			if a, b, ok := strings.Cut(label, ". "); ok {
+				label, hint = a, b
+			}
+		}
+
+		q.Choices = append(q.Choices, tui.Choice{Label: label, Hint: hint, Closed: c.Closed})
+	}
+
+	return q
+}
+
+// steps name the questions in the header, by how they start.
+var steps = []struct{ starts, step string }{
+	{"Who acts", "who acts"},
+	{"Where is", "where"},
+	{"Go ahead", "confirm"},
+	{"Which agent sessions", "on for"},
+	{"Which agent", "which agent"},
+	{"Which session", "which session"},
+	{"Which statefs", "directory"},
+	{"How does this machine sign in", "how to sign in"},
+	{"Which profile", "which profile"},
+	{"Which organization", "organization"},
+	{"This machine already uses", "profile"},
+	{"What changes in the roster", "roster"},
+	{"Who does", "acts as"},
+	{"Which name", "which name"},
+	{"Which sign-in", "sign out"},
+	{"What do you want to do", "what to do"},
+}
+
+// stepOf is the step of a question, for the header; none when it has no name.
+func stepOf(title string) []string {
+	for _, s := range steps {
+		if strings.HasPrefix(title, s.starts) {
+			return []string{s.step}
+		}
+	}
+
+	return nil
 }
 
 // ask reads one line that check accepts.

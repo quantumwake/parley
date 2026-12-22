@@ -231,7 +231,10 @@ func RewakeHook(ctx context.Context, env Env, stdin io.Reader, stderr io.Writer)
 		env = EnvFromProcess()
 	}
 
-	if env.Refused != nil {
+	// Too old for the directory: nothing to listen with. The prompt hook
+	// tells the agent why (floor.go); waking the session here for it would
+	// wake it again at every idle.
+	if env.Refused != nil || FloorStop(env) != nil {
 		return 0
 	}
 

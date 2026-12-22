@@ -166,7 +166,7 @@ func menuHead(p *termui.Printer) {
 
 // menuLines is one line for each command that show takes.
 func menuLines(p *termui.Printer, show func(catalog.Command) bool) {
-	cmds := slices.DeleteFunc(slices.Clone(catalog.Commands), func(c catalog.Command) bool { return !show(c) })
+	cmds := slices.DeleteFunc(slices.Clone(catalog.Commands), func(c catalog.Command) bool { return c.Old || !show(c) })
 	width := 0
 	for _, c := range cmds {
 		width = max(width, len(c.Name)+len(c.Args))

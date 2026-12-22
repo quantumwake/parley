@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/conversation"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/store"
@@ -213,6 +214,12 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 	// before it takes anything (waitdeliver.go).
 	if err := canDeliver(env); err != nil {
 		return waitEnded, err
+	}
+
+	// Too old for the directory: every read would be refused, so the wait
+	// ends at once and says how to update (floor.go).
+	if stop := FloorStop(env); stop != nil {
+		return waitEnded, stop
 	}
 
 	// A viewer has a cursor of its own on every follow before it reads.
@@ -1993,6 +2000,14 @@ func toReport(env Env, failed map[string]error, since map[string]time.Time, repo
 
 // waitFailure is the error a wait exits with.
 func waitFailure(env Env, failed map[string]error, report []string, allFailed bool) error {
+	// The directory refused this parley as too old: that is the one
+	// thing to say, and main says it with how to update.
+	for _, name := range report {
+		if e, ok := clientver.AsTooOld(failed[name]); ok {
+			return e
+		}
+	}
+
 	detail := make([]string, 0, len(report))
 	refused := true
 	for _, name := range report {

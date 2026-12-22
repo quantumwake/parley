@@ -95,7 +95,7 @@ func (m model) channelsPanel(width int) string {
 			marker = invert.Render("▶") + " "
 		}
 
-		desc := cellPlain(r.Description, max(width-2-26-8-8-9, 10))
+		desc := cellPlain(r.Description, max(boxInner(width)-2-26-8-8-9, 10))
 		b.WriteString(marker + cell(bright, r.Name, 26) + cell(jstyle, joined, 8) + cell(ustyle, unread, 8) + cell(dim, r.Access, 9) + dim.Render(desc) + "\n")
 	}
 

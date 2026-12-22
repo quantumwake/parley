@@ -17,7 +17,9 @@ metadata:
 Every operation is a `parley` command in the shell. If `parley` is not on
 PATH, use the path the session-start context names. `parley <command>
 --help` prints that command's flags. Exit 3: the identity could not sign
-in or enroll (`parley whoami` says why); exit 4: any other error.
+in or enroll (`parley whoami` says why); exit 4: any other error; exit 5:
+this parley is too old for the directory: tell the user to run `parley
+upgrade` in their own terminal (an agent session may not run it).
 
 ## Find and follow
 

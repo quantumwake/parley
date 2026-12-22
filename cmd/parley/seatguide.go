@@ -42,6 +42,10 @@ type seatAnswers struct {
 	agent string // --agent: one that the person has, else a new one
 	own   bool   // --own-account
 	place agentPlace
+	// way is the action of the accounts guide (accountsguide.go), no flag:
+	// signInAgent asks only the name of a new agent, signInAttach only which
+	// of theirs. With no agent of theirs, the question of who acts is asked.
+	way signInWay
 }
 
 func (a *seatAnswers) flags(fs *flag.FlagSet) {
@@ -83,7 +87,7 @@ func joinSession(args []string) []string {
 	return out
 }
 
-func (a seatAnswers) who() bool   { return a.agent != "" || a.own }
+func (a seatAnswers) who() bool   { return a.agent != "" || a.own || a.way != "" }
 func (a seatAnswers) where() bool { return a.place.project || a.place.session || a.place.use }
 func (a seatAnswers) any() bool   { return a.who() || a.where() }
 
@@ -362,6 +366,17 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 		return err
 	}
 
+	switch {
+	case g.given.way == signInAgent && g.refused == "":
+		plan.who = signInAgent
+		return g.askNew(plan, newOrg)
+	case g.given.way == signInAttach && len(have) > 0:
+		plan.who = signInAttach
+		return g.askHave(plan, have)
+	case g.given.way == signInAttach:
+		fmt.Fprintln(g.out, "You have no agent that can act here yet. Choose another way:")
+	}
+
 	if g.given.agent != "" {
 		err := plan.named(g.given.agent, have)
 		if err != nil || !newOrg {
@@ -453,14 +468,16 @@ func (g seatGuide) agents(ctx context.Context) ([]seatChoice, error) {
 			continue
 		}
 
-		out = append(out, seatChoice{agent: a.Username, profile: prof, label: agentLabel(a, prof != "")})
+		out = append(out, seatChoice{agent: a.Username, profile: prof, label: agentLabel(a, prof)})
 	}
 
 	return out, nil
 }
 
-// agentLabel is an agent in one line of a list.
-func agentLabel(a plugin.AgentSeat, keyHere bool) string {
+// agentLabel is an agent in one line of a list. prof is the profile on this
+// machine that holds its key, if one does: the agent and that profile are
+// one thing, so the list says so by name.
+func agentLabel(a plugin.AgentSeat, prof string) string {
 	label := plainText(a.Username)
 	if !a.CreatedAt.IsZero() {
 		label += ", made " + a.CreatedAt.Local().Format("2006-01-02")
@@ -470,8 +487,8 @@ func agentLabel(a plugin.AgentSeat, keyHere bool) string {
 		label += " on " + plainText(on)
 	}
 
-	if keyHere {
-		label += " (its key is on this machine)"
+	if prof != "" {
+		label += " (its key is here, in the profile " + plainText(prof) + ")"
 	}
 
 	return label

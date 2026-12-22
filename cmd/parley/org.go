@@ -38,6 +38,7 @@ import (
 
 	"github.com/quantumwake/parley/internal/termui"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/tui"
 )
 
 // prompt is where a choice among several organizations is asked; nil
@@ -46,6 +47,12 @@ type prompt struct {
 	in       *bufio.Reader
 	out      io.Writer
 	terminal bool // a person is there, who can press ctrl+c
+	// pick asks a choice with the arrow keys (pkg/tui/choose.go); nil asks it
+	// as numbered lines. Only promptFromTerminal sets it (arrowsHere).
+	pick func(tui.Question) (int, error)
+	// path is where the person is in a guide, for the header of each
+	// question: This machine › statefs-io. Empty outside the guide.
+	path []string
 }
 
 var errInterrupted = errors.New("stopped")
@@ -84,7 +91,32 @@ func promptFromTerminal() *prompt {
 		return nil
 	}
 
-	return &prompt{in: bufio.NewReader(os.Stdin), out: os.Stderr, terminal: true}
+	p := &prompt{in: bufio.NewReader(os.Stdin), out: os.Stderr, terminal: true}
+	if arrowsHere() {
+		p.pick = func(q tui.Question) (int, error) { return tui.Choose(q, os.Stdin, os.Stderr) }
+	}
+
+	return p
+}
+
+// tuiOff is --no-tui: the questions are numbered lines, as on a pipe.
+var tuiOff bool
+
+// arrowsHere says that a question can be answered with the arrow keys: a
+// person at a terminal, on every end, and no agent host. An agent can have a
+// terminal too, and it answers numbered lines best. --no-tui and
+// PARLEY_NO_TUI ask for the lines.
+func arrowsHere() bool {
+	if tuiOff || os.Getenv("PARLEY_NO_TUI") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+
+	if plugin.AgentHost() != "" || strings.TrimSpace(os.Getenv("PARLEY_SESSION")) != "" {
+		return false
+	}
+
+	// The questions are drawn on stderr, as the numbered ones are printed.
+	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stderr.Fd())
 }
 
 // settleOrg chooses the organization a fresh sign-in acts in and learns

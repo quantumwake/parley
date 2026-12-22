@@ -84,6 +84,10 @@ func OIDCClient(env Env, opts ...oidcauth.Option) (*oidcauth.Client, error) {
 		return nil, env.Refused
 	}
 
+	if env.once != nil {
+		return env.once, nil // a sign-in in memory has no profile directory
+	}
+
 	if !UsesOIDC(env) {
 		return nil, fmt.Errorf("profile %s signs in with an enrolled key (auth keypair), not `parley login`", env.Profile.Label())
 	}
@@ -105,6 +109,10 @@ func OIDCClient(env Env, opts ...oidcauth.Option) (*oidcauth.Client, error) {
 func Credentials(env Env) sfs.Credentials {
 	if !UsesOIDC(env) {
 		return sfs.Credentials{KeyFile: env.IdentityPath, Tenant: env.Tenant}
+	}
+
+	if env.once != nil {
+		return sfs.Credentials{IDTokenSource: env.once, Tenant: env.Tenant} // in this process only
 	}
 
 	return sfs.Credentials{IDTokenCommand: oidcauth.IDTokenCommand(selfPath(env), env.Profile.Name), Tenant: env.Tenant}

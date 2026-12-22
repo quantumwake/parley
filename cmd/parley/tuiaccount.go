@@ -1,6 +1,6 @@
 package main
 
-// tuiaccount.go is what `parley tui`'s ACCOUNT screen runs: the very
+// tuiaccount.go is what the Sign-in box of `parley tui` runs: the very
 // functions `parley login`, `parley logout`, `parley org list` and
 // `parley org use` run, so the TUI has no second implementation of a
 // sign-in, a token or an organization rule.
@@ -20,7 +20,7 @@ import (
 	"github.com/quantumwake/parley/pkg/tui"
 )
 
-// tuiAccount is the ACCOUNT screen's actions. profileEnv is the profile's
+// tuiAccount is the Sign-in box's actions. profileEnv is the profile's
 // env, read when each action runs (plugin.EnvFromProcess; tests pass
 // their own).
 func tuiAccount(profileEnv func() plugin.Env) tui.Account {

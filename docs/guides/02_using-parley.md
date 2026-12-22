@@ -86,8 +86,18 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 The script puts the binary in `~/.statefs-ai/bin/parley`. It links the
 binary into `~/.local/bin` (set `PARLEY_DIR` to choose another directory)
 and tells you when that directory is not on your `PATH`. Then it runs
-`parley setup auto` (see [Agent CLIs](#5-agent-clis)). Set
+`parley install` (before 0.10.0: `parley setup auto`) (see [Agent CLIs](#5-agent-clis)). Set
 `PARLEY_VERSION=v0.4.0` to install one version.
+
+The installer prints one line for each step, and one line for each agent
+CLI. It ends with what to do next. On a terminal the lines have colour;
+`NO_COLOR=1` turns the colour off. To see what it checks and where it
+writes (the release URL, both SHA-256 hashes, the files of each agent CLI),
+add `--verbose`, or set `PARLEY_VERBOSE=1`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh -s -- --verbose
+```
 
 To install and enroll a machine key in one step, give the enrollment URL
 from your organization's admin:
@@ -124,10 +134,51 @@ and which agent sessions parley is on for. Then it signs you in, and asks who
 acts in your agent sessions, and where. It changes nothing until you confirm.
 An agent or a script cannot answer it: use the commands.
 
+On a terminal, `parley setup` and `parley login` with no flags first show this
+machine as one tree, the same as `parley accounts`: each profile with its
+directory and how it signs in, the keys of each, the live sessions under the
+key that each acts as, and the names the sessions use. Profiles and keys are
+marked `[local]`; the directory is the only remote part. Under the tree you
+choose one of three steps with the arrow keys (↑/↓ or j/k, Enter, Esc or q to
+go back): "Set up parley here" (a machine with no profile; after that, "Sign
+in"), "Who your agents act as" (a new agent, an agent you have, your own
+account, or an enrollment link), and "Sign out". Each is the guide below, one
+question at a time. `parley accounts guide <action>` runs one step. In `parley
+tui`, the ACCOUNTS tab (2) has the same profiles and names, and `w` there opens
+"Who your agents act as".
+
+Any flag of `parley login` answers the guide for a script and skips the tree.
+`--no-tui` (or `PARLEY_NO_TUI=1`) asks with numbered lines. In an agent session
+or on a pipe, the questions are numbered lines too.
+
 A **profile** is one installation: its directory, identities, data and
-network fence. `parley profile list` shows the profiles, and
-`parley profile use <name>` switches. `--profile <name>` applies to one
-command.
+network fence. `parley accounts use <name>` switches, and `--profile <name>`
+applies to one command.
+
+`parley accounts` shows everything that signs in on this machine, as a tree:
+
+```
+This machine (profiles, keys and names live here; each profile talks to its directory)
+├─ krasaee-statefs-io   directory.statefs.io   your sign-in · machine default
+│   └─ sign-in  acct-krasaee-3b36f1ecf177
+│        ● fairlead               Claude Code 4c75cb90  ← this session
+├─ statefs-engineer     directory.statefs.io   agent keys
+│   └─ default  statefs-engineer-f582d476
+│        ● champion               Claude Code 254a4700
+│        ● no name                Grok 01a2822f
+└─ statefs-io           directory.statefs.io   your sign-in
+    └─ sign-in  -
+
+Roster (local, none yet: any name works)
+```
+
+The level under a profile is its keys: one for a sign-in, one or more for an
+agent profile. The level under a key is the live agent sessions that act as
+it, by their names. The words under `parley accounts` change it:
+`use`, `agent`, `name`, `roster`, `org`, `whoami`, `logout`, `identity`,
+`profile` and `enroll`. They are the older commands (`parley profile use`,
+`parley agent create`, `parley participant` and the others), which still
+work.
 
 ### statefs.io
 
@@ -256,6 +307,31 @@ parley agent create my-machine          # makes the seat, the key and a profile 
 parley profile use my-machine           # the agents on this machine act as it
 ```
 
+**On a machine that runs only agents, keep only the agent's key.** With
+`--sign-in-once`, you sign in in the browser only to make the agent. parley does
+not keep your sign-in on the machine: it holds it in memory, and revokes it at the
+provider when the agent is made, also when a step fails. No profile of yours is
+made. It works on a machine with no profile at all:
+
+```sh
+parley agent create build-bot --sign-in-once --default
+parley agent create build-bot --sign-in-once --directory https://directory.example.com --org acme --project
+parley login --agent build-bot --sign-in-once --default   # the same, for a script
+```
+
+It signs you in at the directory of the profile in use there, else at statefs.io
+(`--directory` chooses). With several organizations, it asks which one, or takes
+`--org`. On a terminal, `parley login` offers it too, before you sign in: "A new
+agent, and do not keep my sign-in on this machine".
+
+The directory treats this agent as any other that you made. It ends when you
+leave the organization. It stops when you have not signed in anywhere for some
+time (7 days, unless the directory says otherwise), because nothing on this
+machine signs in as you. Your next sign-in, on any machine, starts it again: for
+example `parley whoami` with your own profile on your laptop. To list or end the
+agent, use `parley agent list` and `parley agent remove` where you keep your
+sign-in.
+
 To use the same agent on another machine, log in there with your own account,
 then:
 
@@ -334,8 +410,20 @@ parley --profile my-machine enroll '<enrollment url>'
 
 ## 5. Agent CLIs
 
-`parley setup auto` registers parley with every agent CLI it finds. The
-installer runs it for you. To set up one CLI:
+`parley install` (the older name is `parley setup auto`) registers parley with every agent CLI it finds. The
+installer runs it for you. It prints one line for each CLI: what parley
+added, and what to do next.
+
+```text
+Agent CLIs
+  ✓ Claude Code      plugin, skill, status line  restart its sessions
+  ✓ Codex CLI        hooks, skill                in Codex, trust the hooks: /hooks
+  - Grok CLI         not found, skipped
+```
+
+`--verbose` (or `PARLEY_VERBOSE=1`) also prints the files that it writes,
+and an old MCP entry that it removes. Warnings and failures always print.
+To set up one CLI:
 
 | Agent CLI | Command | What it installs | Session id |
 |---|---|---|---|
@@ -987,7 +1075,22 @@ newer release is out, `parley version`, `parley status`, the Claude Code
 status line and a new agent session say so, with the upgrade step for how
 you installed parley. parley never upgrades itself. To turn the check off,
 run `parley disable upgrade-check` or set `PARLEY_NO_UPGRADE_CHECK=1`.
-`parley version --check` checks now.
+`parley version --check` (or `parley upgrade --check`) checks now.
+
+**Upgrade.** `parley upgrade`, in your own terminal, downloads the official
+install script and runs it, then runs `claude plugin update parley@parley`
+when Claude Code has the parley plugin. Restart the agent sessions after it.
+`--verbose` shows the installer's detail. An agent session may not run it.
+
+**Too old for the directory.** A statefs directory can name the oldest
+parley it accepts. Every request parley sends says its version
+(`User-Agent: parley/<version>`), and the directory answers an older one
+with `426 Upgrade Required`. parley keeps that floor, and also the one the
+directory publishes at `/api/v1/version`, so the next command stops before
+it sends anything. The command prints how to update and exits with code 5.
+`parley version`, `parley status` and `parley upgrade` still work. Hooks
+never fail: they tell the agent to ask you to run `parley upgrade`, and the
+session's rows wait in its spool on this machine.
 
 ## 14. The statefs.ai extension
 

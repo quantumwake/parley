@@ -33,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 )
@@ -128,6 +129,15 @@ func chooserOf(env plugin.Env, pinnedBy string) string {
 func whoami(ctx context.Context, c chosen, w io.Writer) error {
 	var facts bytes.Buffer
 	if err := plugin.WhoAmI(ctx, c.env, &facts); err != nil {
+		// Too old for the directory: what is known here, then main says
+		// why and how to update (exit 5).
+		if clientver.IsTooOld(err) {
+			fmt.Fprintf(w, "profile: %s\ndirectory: %s\n", c.env.Profile.Label(), c.env.Directory)
+			if !plugin.UsesOIDC(c.env) {
+				fmt.Fprintf(w, "file: %s\n", c.env.IdentityPath)
+			}
+		}
+
 		return err
 	}
 

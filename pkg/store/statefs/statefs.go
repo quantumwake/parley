@@ -16,6 +16,7 @@ import (
 	sfs "github.com/quantumwake/statefs/client"
 	"github.com/quantumwake/statefs/pkg/types"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/store"
 
@@ -71,9 +72,11 @@ func New(cfg Config) *Store {
 
 	// No Timeout on the client: the transport bounds each request itself,
 	// and the live tail is the one request that must not be bounded as a
-	// whole (transport.go).
+	// whole (transport.go). Every request, to the directory or to one of
+	// its members, says which parley sends it and is held to the
+	// directory's floor (pkg/clientver).
 	tr := newFencedTransport(cfg.Fence)
-	c := sfs.New(cfg.Directory, "", &http.Client{Transport: tr})
+	c := sfs.New(cfg.Directory, "", &http.Client{Transport: clientver.WrapFor(cfg.Directory, tr)})
 	c.Credentials = cfg.Credentials
 	c.Cache = cfg.Cache
 	st := &Store{c: c, cfg: cfg, transport: tr}

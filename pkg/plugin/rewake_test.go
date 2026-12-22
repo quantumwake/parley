@@ -637,3 +637,37 @@ func TestRewakeForNeedsTheHookToRun(t *testing.T) {
 		t.Fatal("the hook exits 0 at once here, so nothing may defer to it")
 	}
 }
+
+// Too old for the directory: an armed session's rewake hook does not
+// listen. It exits 0 at once and sends nothing; the prompt hook tells the
+// agent why.
+func TestTheRewakeHookDoesNotListenWhenTooOld(t *testing.T) {
+	a, _, _ := rewakeSetup(t)
+	if err := Arm(a); err != nil {
+		t.Fatal(err)
+	}
+
+	floorWorld(t, "0.9.2")
+	dir, srv := newFloorDir(t, "")
+	env := Env{DataDir: a.DataDir, IdentityPath: a.IdentityPath, Directory: srv.URL}
+	writeFloor(t, env, srv.URL, "0.10.0", time.Minute)
+	in, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "session_id": a.Session, "cwd": t.TempDir()})
+	code := make(chan int, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { code <- RewakeHook(ctx, env, bytes.NewReader(in), &lockedBuffer{}) }()
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Fatalf("exit %d, want 0", c)
+		}
+	case <-time.After(2 * time.Second):
+		cancel()
+		<-code
+		t.Fatal("an armed session too old for its directory listens")
+	}
+
+	if dir.hits.Load() != 0 {
+		t.Fatalf("the hook sent %d requests", dir.hits.Load())
+	}
+}

@@ -125,6 +125,17 @@ func SetProfileFlag(name string) {
 	profileFlag.Store(&name)
 }
 
+// ProfileFlag is --profile as this process recorded it, "" for none. A
+// command that acts with another profile for a while puts it back with
+// SetProfileFlag.
+func ProfileFlag() string {
+	if f := profileFlag.Load(); f != nil {
+		return *f
+	}
+
+	return ""
+}
+
 // profileHints are what a hook learned from its stdin: the session and the
 // working directory the host named, which beat this process's own.
 type profileHints struct{ session, cwd string }

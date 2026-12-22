@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/gate"
 	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/netfence"
@@ -43,7 +44,7 @@ func realGateDeps(session string) gate.Deps {
 // check` has it.
 func gateEnv(session string) plugin.Env {
 	netfence.Set(plugin.CurrentProfile().Policy())
-	http.DefaultTransport = netfence.Transport()
+	http.DefaultTransport = clientver.Wrap(netfence.Transport())
 	env := plugin.EnvFromProcess()
 	if session != "" {
 		env.Session = session

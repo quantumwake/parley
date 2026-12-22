@@ -28,6 +28,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/plugin"
@@ -374,6 +375,10 @@ func newProfile(args []string) (f profile.File, use bool, err error) {
 		switch {
 		case err == nil:
 			*issuer, *clientID, *scopes, *flow = got.issuer, got.clientID, got.scopes, got.flow
+		case clientver.IsTooOld(err):
+			// A directory that refuses this parley lists no provider for
+			// it either; a key profile would only fail at enroll.
+			return f, false, err
 		case mayFallBack:
 			fmt.Fprintf(os.Stderr, "note: %s lists no sign-in provider this machine can use (%v); the profile enrolls a key instead (parley enroll). For a sign-in, pass --auth oidc with --issuer and --client-id.\n", f.Directory, err)
 			*authKind, *scopes = profile.AuthKeypair, ""

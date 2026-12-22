@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/store"
 	adapter "github.com/quantumwake/parley/pkg/store/statefs"
 )
@@ -31,7 +32,10 @@ func installRelay(env Env, st *adapter.Store) {
 		base = c.HTTP.Transport
 	}
 
-	c.HTTP.Transport = relayRoundTripper{base: base, dataDir: env.DataDir, session: env.Session}
+	// The wrapper goes on the outside: a request the daemon forwards
+	// carries this command's User-Agent, and a 426 the daemon passes back
+	// is read here (pkg/clientver).
+	c.HTTP.Transport = clientver.WrapFor(env.Directory, relayRoundTripper{base: base, dataDir: env.DataDir, session: env.Session})
 }
 
 // startSessionRelay listens for this session when the switch is on.

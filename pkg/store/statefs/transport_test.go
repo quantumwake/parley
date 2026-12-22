@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/quantumwake/parley/pkg/clientver"
 )
 
 // hangingServer answers at once until told to hang. From then on a
@@ -396,8 +398,13 @@ func TestTheClientThatCarriesTheTailHasNoWholeRequestTimeout(t *testing.T) {
 		t.Fatalf("the client's Timeout would cut every tail at %s; it must be 0, with ordinary requests bounded by the transport", d)
 	}
 
-	if _, ok := st.Client().HTTP.Transport.(*transport); !ok {
-		t.Fatalf("the client must send through the store's transport, got %T", st.Client().HTTP.Transport)
+	tr := st.Client().HTTP.Transport
+	if w, ok := tr.(*clientver.Transport); ok {
+		tr = w.Unwrap() // the User-Agent and floor wrapper sits on top
+	}
+
+	if _, ok := tr.(*transport); !ok {
+		t.Fatalf("the client must send through the store's transport, got %T", tr)
 	}
 }
 

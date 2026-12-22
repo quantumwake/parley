@@ -51,6 +51,9 @@ func cmdLogin(ctx context.Context, args []string) error {
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in link instead of opening a browser (flow pkce_loopback)")
 	org := fs.String("org", "", "the organization (tenant slug) to act in when the account holds several; remembered in the profile")
 	noGuide := fs.Bool("no-guide", false, "only sign in: ask nothing about agents")
+	noTUI := fs.Bool("no-tui", false, "ask as numbered lines: no full-screen guide, no arrow keys")
+	once := fs.Bool("sign-in-once", false, "with --agent NAME: sign in only to make that agent. This machine keeps its key, and not your sign-in")
+	directory := fs.String("directory", "", "with --sign-in-once: the statefs directory (default: the one in use here, else "+defaultDirectory+")")
 	var given seatAnswers
 	given.flags(fs)
 	if err := fs.Parse(joinSession(args)); err != nil {
@@ -61,6 +64,14 @@ func cmdLogin(ctx context.Context, args []string) error {
 		return fmt.Errorf("login: unexpected %q", fs.Arg(0))
 	}
 
+	// With no flag, a person at a terminal gets the full-screen guide: this
+	// machine as one tree, and what to do with it (accountsguide.go). Any flag
+	// answers a question, so it keeps the path below.
+	tuiOff = tuiOff || *noTUI
+	if fs.NFlag() == 0 && hubHere() {
+		return accountsHub(ctx)
+	}
+
 	if err := given.check("login"); err != nil {
 		return err
 	}
@@ -69,12 +80,26 @@ func cmdLogin(ctx context.Context, args []string) error {
 		return errors.New("login: --no-guide goes with none of --agent, --own-account, --project, --session and --default")
 	}
 
+	if *directory != "" && !*once {
+		return errors.New("login: --directory goes with --sign-in-once only. To sign in at another directory: parley profile create <name> --directory URL")
+	}
+
+	env, p := plugin.EnvFromProcess(), promptFromTerminal()
+	ask := onceAsk{env: env, p: p, out: os.Stdout, given: given,
+		req: onceHere(env, AgentOnce{Directory: *directory, Org: strings.TrimSpace(*org), NoBrowser: *noBrowser})}
+	if *once {
+		if *noGuide {
+			return errors.New("login: --sign-in-once makes an agent, and --no-guide only signs in. Give one of them")
+		}
+
+		return ask.run(ctx)
+	}
+
 	opts := []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}
 	if *noBrowser {
 		opts = append(opts, oidcauth.WithOpener(func(string) error { return errors.New("--no-browser") }))
 	}
 
-	env, p := plugin.EnvFromProcess(), promptFromTerminal()
 	if o := strings.TrimSpace(*org); o != "" && o != env.Tenant {
 		if err := orgForAll(env, o); err != nil {
 			return err // before the sign-in
@@ -94,22 +119,26 @@ func cmdLogin(ctx context.Context, args []string) error {
 		return err // before the sign-in: the answers cannot be used
 	}
 
+	// Before a sign-in that this machine would keep: a machine for agents only
+	// keeps none.
+	if guide && !given.who() && !signedInHere(ask.req.Directory) {
+		if done, err := ask.first(ctx); done {
+			return err
+		}
+	}
+
 	if guide {
 		if env, err = guideStart(ctx, env, p, os.Stdout); err != nil {
 			return err
 		}
 	}
 
-	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
-		if guide {
-			return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
-		}
-
-		return err
+	if guide {
+		return loginGuided(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout, given)
 	}
 
-	if guide {
-		return seatGuide{env: reread(env), p: p, out: os.Stdout, given: given}.run(ctx)
+	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
+		return err
 	}
 
 	if p := newPrinter(os.Stdout); p.Styled() {
@@ -122,6 +151,16 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// loginGuided signs in, then asks who acts in the agent sessions, and where:
+// `parley login` for a person, and the accounts guide's Sign in.
+func loginGuided(ctx context.Context, env plugin.Env, opts []oidcauth.Option, org string, p *prompt, out io.Writer, given seatAnswers) error {
+	if err := login(ctx, env, opts, org, p, out); err != nil {
+		return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
+	}
+
+	return seatGuide{env: reread(env), p: p, out: out, given: given}.run(ctx)
 }
 
 // guideStart is personHere, and says where the person signs in: they did not
