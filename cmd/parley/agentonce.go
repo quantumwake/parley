@@ -390,6 +390,26 @@ func (a onceAsk) first(ctx context.Context) (bool, error) {
 	return true, a.run(ctx)
 }
 
+// keep is the question of the accounts guide's "Make an agent", on a
+// machine that keeps no sign-in: done when the person chose not to keep it,
+// and the agent was made (or they stopped).
+func (a onceAsk) keep(ctx context.Context) (bool, error) {
+	i, err := a.p.choose("Does this machine keep your sign-in?", []choice{
+		{Label: "No: sign in only to make the agent. This machine keeps the agent's key, not your sign-in", Default: true},
+		{Label: "Yes: keep my sign-in here too, to make or change agents later"},
+	})
+	switch {
+	case errors.Is(err, errInterrupted), errors.Is(err, errNoAnswer):
+		return true, nil
+	case err != nil:
+		return true, err
+	case i == 1:
+		return false, nil
+	}
+
+	return true, a.run(ctx)
+}
+
 // run makes the agent. A person at a terminal answers what the flags did not,
 // and says yes; a script gives --agent, and its sign-in is the yes.
 func (a onceAsk) run(ctx context.Context) error {

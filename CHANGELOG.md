@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased — an install that you can read
+## 0.10.0 — one place to sign in, and an install that you can read
 
 - **`parley accounts` shows what signs in on this machine, as a tree.** Each
   profile with its directory, and whether it is your sign-in or agent keys. Under
@@ -41,18 +41,6 @@ its GitHub release.
   says so.
 - **`parley --version` and `parley -v`** print the same as `parley version`.
   Before, they said that there is no such command.
-- **`parley agent create <name> --sign-in-once`** is for a machine that runs only
-  agents. You sign in in the browser, only to make the agent. parley keeps the
-  agent's key and its profile, and not your sign-in: it is held in memory, and
-  parley revokes it at the provider after, also when a step fails. No profile of
-  yours is needed or made. `--directory URL` and `--org SLUG` say where.
-- **`parley login` asks first on a machine that keeps no sign-in yet**: "A new
-  agent, and do not keep my sign-in on this machine" does the same. For a script:
-  `parley login --agent NAME --sign-in-once` with `--project`, `--session` or
-  `--default`.
-- Such an agent stops when you have not signed in anywhere for some time (7 days,
-  unless the directory says otherwise). Your next sign-in, on any machine, starts
-  it again. `parley agent create` and its help say so.
 - **`parley login` and `parley setup` open a guide on a terminal.** It shows this
   machine as one tree: every profile with its directory, your sign-in or agent keys,
   and the machine default; the keys of each; the live sessions under the key that each
@@ -104,6 +92,18 @@ its GitHub release.
 - The notice for a parley below the directory's floor now says `parley upgrade`.
   Before, it said `claude plugin update parley@parley`, which does not update a
   parley that the install script installed.
+- **`parley agent create <name> --sign-in-once`** is for a machine that runs only
+  agents. You sign in in the browser, only to make the agent. parley keeps the
+  agent's key and its profile, and not your sign-in: it is held in memory, and
+  parley revokes it at the provider after, also when a step fails. No profile of
+  yours is needed or made. `--directory URL` and `--org SLUG` say where.
+- **`parley login` asks first on a machine that keeps no sign-in yet**: "A new
+  agent, and do not keep my sign-in on this machine" does the same. For a script:
+  `parley login --agent NAME --sign-in-once` with `--project`, `--session` or
+  `--default`.
+- Such an agent stops when you have not signed in anywhere for some time (7 days,
+  unless the directory says otherwise). Your next sign-in, on any machine, starts
+  it again. `parley agent create` and its help say so.
 
 ## 0.9.3 — one line for the link of an agent
 

@@ -51,9 +51,9 @@ func cmdLogin(ctx context.Context, args []string) error {
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in link instead of opening a browser (flow pkce_loopback)")
 	org := fs.String("org", "", "the organization (tenant slug) to act in when the account holds several; remembered in the profile")
 	noGuide := fs.Bool("no-guide", false, "only sign in: ask nothing about agents")
+	noTUI := fs.Bool("no-tui", false, "ask as numbered lines: no full-screen guide, no arrow keys")
 	once := fs.Bool("sign-in-once", false, "with --agent NAME: sign in only to make that agent. This machine keeps its key, and not your sign-in")
 	directory := fs.String("directory", "", "with --sign-in-once: the statefs directory (default: the one in use here, else "+defaultDirectory+")")
-	noTUI := fs.Bool("no-tui", false, "ask as numbered lines: no full-screen guide, no arrow keys")
 	var given seatAnswers
 	given.flags(fs)
 	if err := fs.Parse(joinSession(args)); err != nil {

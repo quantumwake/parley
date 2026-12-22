@@ -8,12 +8,12 @@ package main
 // profile that signed out) has none to act with.
 //
 // Decision: the guide calls newAgentWithoutKeptSignIn then, and nothing else
-// does. Today it takes the existing path: it signs the person in with a
-// profile that is kept (a new one when there is none), then the seat guide
-// makes the agent, or uses one of theirs. Signing in once only, to make the
-// agent's key, and keeping no sign-in after it, belongs to the work on
-// feat/agent-key-once (pkg/plugin agent create, pkg/oidcauth): it replaces
-// the body of this function, and the guide (accountsguide.go) stays as it is.
+// does. For a new agent it first asks if this machine keeps the person's
+// sign-in. No: the sign-in is only to make the agent's key, and is not kept
+// (agentonce.go, the same steps as `parley login`). Yes, and for an agent
+// they have: it signs the person in with a profile that is kept (a new one
+// when there is none), then the seat guide makes the agent, or uses one of
+// theirs.
 
 import (
 	"context"
@@ -27,6 +27,14 @@ import (
 // p asks; its path is the guide's header so far.
 func newAgentWithoutKeptSignIn(ctx context.Context, p *prompt, out io.Writer, way signInWay) error {
 	given := seatAnswers{way: way}
+	if way == signInAgent {
+		env := plugin.EnvFromProcess()
+		once := onceAsk{env: env, p: p, out: out, given: given, req: onceHere(env, AgentOnce{})}
+		if done, err := once.keep(ctx); done || err != nil {
+			return err
+		}
+	}
+
 	list := people(plugin.Machine(), false) // a person's profiles, signed out
 	switch len(list) {
 	case 0:
