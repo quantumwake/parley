@@ -23,6 +23,8 @@ type (
 )
 
 const (
+	MilestoneApproved = work.MilestoneApproved
+	MilestoneReady    = work.MilestoneReady
 	WorkOpen          = work.WorkOpen
 	WorkClaimed       = work.WorkClaimed
 	WorkClosed        = work.WorkClosed

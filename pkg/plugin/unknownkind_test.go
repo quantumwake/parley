@@ -35,17 +35,24 @@ func TestAPostOfAKindWithNoExtensionIsShownAndNeverFolded(t *testing.T) {
 		t.Fatalf("a post of an unregistered kind: %v, want ErrUnknownKind", err)
 	}
 
-	// Another client registered post.vote and wrote one.
-	if err := event.RegisterKinds(event.KindRule{Kind: "post.vote"}); err != nil {
-		t.Fatal(err)
-	}
+	// Another client, with an extension that registers post.vote, wrote
+	// one. Its registration ends with the subtest.
 	st, _ := StoreFromEnv(env)
 	cid, _ := resolveShared(ctx, env, st, "platform")
 	vote := event.Event{ID: event.NewID(), TSMs: 1, Source: "claude-code", Kind: "post.vote", Identity: "bob", Content: []byte(`{"text":"yes to the plan"}`)}
-	if _, err := conversation.Attach(st, cid).Append(ctx, true, vote); err != nil {
-		t.Fatal(err)
+	t.Run("another client writes a vote", func(t *testing.T) {
+		if err := event.RegisterKinds(event.KindRule{Kind: "post.vote"}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { event.ForgetKinds("post.vote") })
+
+		if _, err := conversation.Attach(st, cid).Append(ctx, true, vote); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if event.Known("post.vote") {
+		t.Fatal("post.vote is still registered after the other client's subtest")
 	}
-	event.ForgetKinds("post.vote")
 
 	posts, _, err := ReadPosts(ctx, env, "platform", 0, 80)
 	if err != nil {

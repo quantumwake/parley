@@ -5,6 +5,20 @@ its GitHub release.
 
 ## Unreleased
 
+- **Work is an extension of parley's core, built in and on.** Nothing
+  changes for a person who uses the `parley` command. For a Go program that
+  imports parley's packages:
+  - The work board moved from `pkg/plugin` to `pkg/work`, and the text
+    rules it shares with the core to `pkg/posttext`. `pkg/plugin` keeps
+    its exported names (`WorkItem`, `WorkState`, the outcomes,
+    `MilestoneApproved`, `MilestoneReady`) as aliases.
+  - `pkg/event` knows the base kinds. The work kinds (request, claim,
+    close, move, objective, assessment) are known once `work.Register`
+    runs, which `pkg/plugin` does when it starts. A program that writes
+    through `pkg/store` or `pkg/conversation` without `pkg/plugin` now has
+    a work post refused as an unknown kind, until it calls
+    `work.Register`. This is by design: a client without the work
+    extension does not write work unchecked. Reading still takes any kind.
 - **A wait moves to a new parley on a busy machine too.** When the
   version check of a replaced binary timed out, the wait never asked again
   and stayed on the old binary until the next release. It now asks once
