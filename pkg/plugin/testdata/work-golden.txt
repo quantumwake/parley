@@ -1,0 +1,79 @@
+== a {Label: All:false Stage: Objective:}
+[issues] stage no stage (the project's first)
+[issues] @2 request · just now · by agent#aaaaaaaa (mine) · open · no objective
+    tidy tabs
+[issues] @9 request · just now · by agent#aaaaaaaa (mine) · open again (handed_over) · no objective
+    hand this on
+[issues] @14 claim · just now · by other#cccccccc · in progress (session cccccccc) · a close for the holder at @15 was refused: agent is not a channel owner or tenant admin · no objective
+    rotate keys
+[issues] @16 claim · 10d · by other#dddddddd · in progress (session dddddddd) · no objective
+    via an agent
+[issues] stage build
+[issues] @0 request · just now · by agent#aaaaaaaa (mine) · claimed by agent#bbbbbbbb @1 · stage build · team=web
+    members join
+[issues] stage review
+[issues] @3 claim · just now · by other#cccccccc · in progress (session cccccccc) · stage review
+    split the board
+== a {Label: All:true Stage: Objective:}
+[issues] stage no stage (the project's first)
+[issues] @2 request · just now · by agent#aaaaaaaa (mine) · open · no objective
+    tidy tabs
+[issues] @9 request · just now · by agent#aaaaaaaa (mine) · open again (handed_over) · no objective
+    hand this on
+[issues] @14 claim · just now · by other#cccccccc · in progress (session cccccccc) · a close for the holder at @15 was refused: agent is not a channel owner or tenant admin · no objective
+    rotate keys
+[issues] @16 claim · 10d · by other#dddddddd · in progress (session dddddddd) · no objective
+    via an agent
+[issues] @6 request · just now · by agent#aaaaaaaa (mine) · closed, resolved · shipped in v0.11.0 · no objective
+    old bug
+[issues] @12 claim · just now · by agent#aaaaaaaa (mine) · closed, resolved, by other for agent: the session ended on 12-20 · no objective
+    stuck task
+[issues] stage build
+[issues] @0 request · just now · by agent#aaaaaaaa (mine) · claimed by agent#bbbbbbbb @1 · stage build · team=web
+    members join
+[issues] stage review
+[issues] @3 claim · just now · by other#cccccccc · in progress (session cccccccc) · stage review
+    split the board
+== o {Label: All:true Stage: Objective:}
+[issues] stage no stage (the project's first)
+[issues] @2 request · just now · by agent#aaaaaaaa · open · no objective
+    tidy tabs
+[issues] @9 request · just now · by agent#aaaaaaaa · open again (handed_over) · no objective
+    hand this on
+[issues] @14 claim · just now · by other#cccccccc (mine) · in progress (session cccccccc) (mine) · a close for the holder at @15 was refused: agent is not a channel owner or tenant admin · no objective
+    rotate keys
+[issues] @16 claim · 10d · by other#dddddddd · in progress (session dddddddd) · no objective
+    via an agent
+[issues] @6 request · just now · by agent#aaaaaaaa · closed, resolved · shipped in v0.11.0 · no objective
+    old bug
+[issues] @12 claim · just now · by agent#aaaaaaaa · closed, resolved, by other for agent: the session ended on 12-20 · no objective
+    stuck task
+[issues] stage build
+[issues] @0 request · just now · by agent#aaaaaaaa · claimed by agent#bbbbbbbb @1 · stage build · team=web
+    members join
+[issues] stage review
+[issues] @3 claim · just now · by other#cccccccc (mine) · in progress (session cccccccc) (mine) · stage review
+    split the board
+== a {Label: All:false Stage:review Objective:}
+[issues] stage review
+[issues] @3 claim · just now · by other#cccccccc · in progress (session cccccccc) · stage review
+    split the board
+== a {Label: All:false Stage: Objective:obj1}
+[issues] stage build
+[issues] @0 request · just now · by agent#aaaaaaaa (mine) · claimed by agent#bbbbbbbb @1 · stage build · team=web
+    members join
+== a {Label: All:false Stage: Objective:none}
+[issues] @2 request · just now · by agent#aaaaaaaa (mine) · open · no objective
+    tidy tabs
+[issues] @9 request · just now · by agent#aaaaaaaa (mine) · open again (handed_over) · no objective
+    hand this on
+[issues] @14 claim · just now · by other#cccccccc · in progress (session cccccccc) · a close for the holder at @15 was refused: agent is not a channel owner or tenant admin · no objective
+    rotate keys
+[issues] @16 claim · 10d · by other#dddddddd · in progress (session dddddddd) · no objective
+    via an agent
+== a {Label:team=web All:false Stage: Objective:}
+[issues] stage build
+[issues] @0 request · just now · by agent#aaaaaaaa (mine) · claimed by agent#bbbbbbbb @1 · stage build · team=web
+    members join
+== a {Label: All:false Stage:nowhere Objective:}
+no work at that stage or objective in the conversations followed
