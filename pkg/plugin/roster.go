@@ -202,6 +202,26 @@ func usedNames(session string) map[string]string {
 	return used
 }
 
+// RosterUse says, for each name of r that a live session uses, which
+// session: "<program> <id>". Names compare without case, as everywhere.
+func RosterUse(r Roster) map[string]string {
+	live := map[string]string{}
+	for _, s := range runningSessions() {
+		if s.Handle != "" {
+			live[strings.ToLower(s.Handle)] = s.Program + " " + s.ID
+		}
+	}
+
+	use := map[string]string{}
+	for _, n := range r.Names() {
+		if s, ok := live[strings.ToLower(n)]; ok {
+			use[n] = s
+		}
+	}
+
+	return use
+}
+
 // FreeNames are the roster's names that no live session uses, for the
 // session-start text and the refusals.
 func FreeNames(r Roster, session string) []string {
@@ -274,7 +294,8 @@ func rosterLine(env Env, cmd string) string {
 	switch {
 	case err != nil:
 		return fmt.Sprintf(" This session has no name, so it cannot post, and the roster cannot be read (%v).", err)
-	case !ok:
+	case !ok || len(r.Participants) == 0:
+		// An empty roster is no roster: any name works.
 		return fmt.Sprintf(" This session has no name, so it cannot post. Choose one: `%s participant <name>`.", cmd)
 	}
 

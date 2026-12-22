@@ -48,7 +48,10 @@ its GitHub release.
   free names.
 - **A claim belongs to its session.** Another session of the same identity, with another
   name, cannot move or close it, or close the request that it claimed. The session or
-  name that wrote the request still can. A resumed session with the same name can.
+  name that wrote the request still can, when the request records it: a request from a
+  terminal or a script records no session or no name, so only the claim's session closes
+  it while it is claimed. Another identity closes its own request as before. A resumed
+  session with the same name can.
   Limit: parley checks this before it writes. An older parley, or a direct write, can
   still close the claim of another session of the same identity, and the board shows it.
 - **Who the machine or a project acts as is not for an agent session to say.** Version

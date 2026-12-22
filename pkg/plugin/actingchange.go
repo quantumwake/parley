@@ -254,7 +254,7 @@ func needName(env Env, participant string) error {
 	}
 
 	free := ""
-	if r, ok, err := LoadRoster(); err == nil && ok {
+	if r, ok, err := LoadRoster(); err == nil && ok && len(r.Participants) > 0 {
 		free = " Free names in the roster: " + listOrNone(FreeNames(r, env.Session)) + "."
 	}
 

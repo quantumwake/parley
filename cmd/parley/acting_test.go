@@ -293,4 +293,34 @@ func TestTheRosterCommand(t *testing.T) {
 	if r, _, _ := plugin.LoadRoster(); len(r.Participants) != 0 {
 		t.Errorf("after the remove: %+v", r)
 	}
+
+	// A roster that cannot be read: add and remove stop, say where and what
+	// to do, and do not write over it.
+	broken := []byte("{not json")
+	if err := os.WriteFile(plugin.RosterPath(), broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"add", "tern", "--identity", name}, {"remove", "plumb"}} {
+		err := cmdRoster(args)
+		if err == nil || !strings.Contains(err.Error(), plugin.RosterPath()) || !strings.Contains(err.Error(), "repair the file, or remove it") {
+			t.Errorf("roster %s on a broken roster: %v", args[0], err)
+		}
+
+		if b, _ := os.ReadFile(plugin.RosterPath()); string(b) != string(broken) {
+			t.Errorf("roster %s wrote over a broken roster: %s", args[0], b)
+		}
+	}
+}
+
+// Q3: a placement for the machine or a project says that an open agent
+// session keeps its identity.
+func TestAPlacementSaysOpenSessionsKeepTheirIdentity(t *testing.T) {
+	for _, a := range []agentPlace{{use: true}, {project: true, dir: "/p"}} {
+		var b strings.Builder
+		a.say("bot", &b)
+		if !strings.Contains(b.String(), "An agent session that is open") || !strings.Contains(b.String(), "keeps its identity; a new one uses bot") {
+			t.Errorf("%+v: %s", a, b.String())
+		}
+	}
 }

@@ -336,7 +336,8 @@ func (e Env) ActingPin(session, cwd string) (Env, string) {
 		}
 	}
 
-	if id, ok := pinnedIdentity(session != "", actingIdentityPath(e, session), resolve); ok {
+	pinned := func(v string) (LocalIdentity, error) { return resolveSessionPin(e.Profile, v) }
+	if id, ok := pinnedIdentity(session != "", actingIdentityPath(e, session), pinned); ok {
 		return e.WithIdentity(id), PinnedBySession
 	}
 
@@ -361,6 +362,25 @@ func pinnedIdentity(applies bool, path string, resolve func(string) (LocalIdenti
 
 	id, err := resolve(strings.TrimSpace(string(b)))
 	return id, err == nil
+}
+
+// resolveSessionPin reads a session pin. parley writes it (identityNameIn):
+// "default", a name in the profile's identity folder, or an absolute path.
+// A name is read in that folder, never in the working directory: in the
+// legacy layout a file or folder there with the same name would turn the
+// pin into no pin, and a later .parley-identity would win.
+func resolveSessionPin(prof Profile, v string) (LocalIdentity, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.ContainsAny(v, `/\`) || strings.HasPrefix(v, "~") {
+		return resolveIdentityIn(prof, v)
+	}
+
+	root, def := identityRoots(prof)
+	if v == "default" {
+		return resolveIdentityIn(prof, def)
+	}
+
+	return resolveIdentityIn(prof, filepath.Join(root, v, "identity"))
 }
 
 func actingIdentityPath(env Env, session string) string {
@@ -426,7 +446,7 @@ func KeyUse(env Env, id LocalIdentity, own, cwd string) string {
 			continue
 		}
 
-		if pin, ok := pinnedIdentity(true, actingIdentityPath(env, s.Name()), resolve); ok && absPath(pin.Path) == absPath(id.Path) {
+		if pin, ok := pinnedIdentity(true, actingIdentityPath(env, s.Name()), func(v string) (LocalIdentity, error) { return resolveSessionPin(env.Profile, v) }); ok && absPath(pin.Path) == absPath(id.Path) {
 			return "the key of the session " + s.Name()
 		}
 	}

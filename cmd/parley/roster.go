@@ -55,13 +55,7 @@ func rosterList(args []string) error {
 		return nil
 	}
 
-	used := map[string]string{}
-	for _, s := range plugin.RunningSessions() {
-		if s.Handle != "" {
-			used[s.Handle] = s.Program + " " + s.ID
-		}
-	}
-
+	used := plugin.RosterUse(r)
 	for _, n := range r.Names() {
 		who := "free"
 		if s, ok := used[n]; ok {

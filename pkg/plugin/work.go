@@ -140,7 +140,7 @@ type WorkPass struct {
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 13
+const workFoldVersion = 14
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -1053,7 +1053,7 @@ func checkWork(l *workLog, kind event.Kind, actor, session, participant, replyTo
 			return err
 		}
 
-		if err := closeOfHeldRequest(l, replyTo, session, participant); err != nil {
+		if err := closeOfHeldRequest(l, replyTo, actor, session, participant); err != nil {
 			return err
 		}
 	}
@@ -1084,21 +1084,31 @@ func otherSession(l *workLog, replyTo, session, participant, verb string) error 
 }
 
 // closeOfHeldRequest refuses the close of a request while another session
-// holds its claim: closing the request would end that session's work. The
-// session or the name that wrote the request may still close it.
-func closeOfHeldRequest(l *workLog, replyTo, session, participant string) error {
+// of the holder's identity holds its claim: closing the request would end
+// that session's work. The session or the name that wrote the request may
+// still close it, but only on a positive match: a side that the request
+// does not carry (a terminal, a script, a gateway, or a fold before 0.9.3)
+// proves nothing. Another identity keeps the rules for its own request.
+func closeOfHeldRequest(l *workLog, replyTo, actor, session, participant string) error {
 	item := l.Items[replyTo]
-	if item == nil || item.State != WorkClaimed || item.ClaimID == "" {
+	if item == nil || item.State != WorkClaimed || item.ClaimID == "" || actor != item.HoldID {
 		return nil
 	}
 
 	holder := differs(session, item.HoldSn) && differs(participant, item.HoldPt)
-	writer := differs(session, item.BySn) && differs(participant, item.ByPt)
-	if holder && writer {
+	writer := sameValue(session, item.BySn) || sameValue(participant, item.ByPt)
+	if holder && !writer {
 		return fmt.Errorf("that request is claimed by %s in another session: closing it would end that work. Reply to the claim with a comment to coordinate, or ask that session to close its claim", holderLabel(item))
 	}
 
 	return nil
+}
+
+// sameValue says two client-written values are both present and the same
+// once trimmed and case-folded: the positive match that differs is not.
+func sameValue(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
 }
 
 // clone copies the log deeply enough to try a close on it.
