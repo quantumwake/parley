@@ -5,6 +5,25 @@ its GitHub release.
 
 ## Unreleased — an install that you can read
 
+- **`parley accounts` shows what signs in on this machine, as a tree.** Each
+  profile with its directory, and whether it is your sign-in or agent keys. Under
+  each profile, its keys; under each key, the live agent sessions that act as it,
+  by name. Then the roster of names. All of it is on this machine, except the
+  directory. `--verbose` adds the organization and the folder of each session.
+- **The commands are in groups.** `parley help` shows a short list. The full
+  list (`parley help --advanced`) has seven groups: Start here, Accounts,
+  Channels, Work and listening, Your recorded sessions, Settings, and For agents
+  and admins.
+  - `parley accounts use|agent|name|roster|org|whoami|logout|identity|profile|enroll`
+    are the commands for profiles, agents, names and sign-in.
+  - `parley install` adds parley to the agent CLIs. Before, it was
+    `parley setup auto`, which was easy to confuse with `parley setup`.
+  - `parley settings` shows each setting in one place: where parley is on,
+    recording, the features and the gates. `parley settings parley|record|enable|disable|gates`
+    change them.
+  - The old names (`profile`, `agent`, `participant`, `scope`, `record`,
+    `setup auto`, and the others) still work, with the same flags. The lists
+    show the new names. `parley help accounts use` shows the help of both.
 - **The installer is easier to read.** It prints one line for each step, with
   ✓, ! or ✗, and ends with a short "Next" block. On a terminal the lines have
   colour. `NO_COLOR=1`, `TERM=dumb` or a pipe turns the colour off.

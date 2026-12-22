@@ -48,11 +48,11 @@ var Groups = []string{GroupStart, GroupAccounts, GroupChannels, GroupListen, Gro
 // Commands is every command a person runs. The ones the hooks call are not
 // here.
 var Commands = []Command{
-	{Name: "login", Group: GroupStart, Short: "sign in, and choose who your agents act as: a guide", Terminal: true, Basic: true},
+	{Name: "login", Group: GroupStart, Short: "sign in in a browser, and choose who your agents act as", Terminal: true, Basic: true},
 	{Name: "accounts", Group: GroupStart, Short: "what signs in here: profiles, keys, names, live sessions", Basic: true},
 	{Name: "status", Group: GroupStart, Short: "is parley working here: sign-in, directory, recording", Basic: true},
 	{Name: "install", Group: GroupStart, Short: "add parley to the agent CLIs on this machine", Ask: true, Basic: true},
-	{Name: "settings", Group: GroupStart, Short: "parley on or off, recording, features: in one place"},
+	{Name: "settings", Group: GroupStart, Short: "on or off, recording, features: every setting in one place"},
 	{Name: "tui", Group: GroupStart, Short: "the screens: accounts, channels, command search", Outside: true},
 	{Name: "version", Group: GroupStart, Short: "this version; --check looks for a newer one"},
 
@@ -70,7 +70,7 @@ var Commands = []Command{
 	{Name: "auth id-token", Group: GroupAccounts, Short: "print a token for the statefs client", Outside: true, Advanced: true},
 
 	// The older spellings. They work; the lists show the new ones above.
-	{Name: "setup", Group: GroupAccounts, Short: "the guide of parley login, and the questions of a new profile", Terminal: true, AskMore: true, Old: true},
+	{Name: "setup", Group: GroupAccounts, Short: "the guide of parley login, for a new profile", Terminal: true, AskMore: true, Old: true},
 	{Name: "setup auto", Group: GroupStart, Short: "parley install", Ask: true, Old: true},
 	{Name: "whoami", Group: GroupAccounts, Short: "parley accounts whoami", Old: true},
 	{Name: "logout", Group: GroupAccounts, Short: "parley accounts logout", Ask: true, Old: true},
@@ -117,7 +117,7 @@ var Commands = []Command{
 	{Name: "describe", Args: "[channel]", Group: GroupSessions, Short: "give a conversation a title", Advanced: true},
 	{Name: "classify", Group: GroupSessions, Short: "file your conversations under the console's groups", Ask: true, Advanced: true},
 
-	{Name: "settings parley", Args: "on|off|clear", Group: GroupSettings, Short: "turn parley on or off: for the machine, a project or a session", AskMore: true},
+	{Name: "settings parley", Args: "on|off|clear", Group: GroupSettings, Short: "parley on or off: for the machine, a project, a session", AskMore: true},
 	{Name: "settings record", Args: "on|off|status", Group: GroupSettings, Short: "record this session or project, or stop", AskMore: true},
 	{Name: "settings features", Group: GroupSettings, Short: "the optional features, and which are on"},
 	{Name: "settings enable", Args: "<feature>", Group: GroupSettings, Short: "turn a feature on", Ask: true},
@@ -189,8 +189,8 @@ func Search(typed string) []Command {
 	var hits []hit
 	for _, c := range Commands {
 		if r, ok := rank(c, q); ok {
-			if c.Old {
-				r += 10 // the new spelling first
+			if c.Old && r > 0 {
+				r += 10 // the new spelling first, unless the old one is typed whole
 			}
 
 			hits = append(hits, hit{c, r})

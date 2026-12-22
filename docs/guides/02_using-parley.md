@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 The script puts the binary in `~/.statefs-ai/bin/parley`. It links the
 binary into `~/.local/bin` (set `PARLEY_DIR` to choose another directory)
 and tells you when that directory is not on your `PATH`. Then it runs
-`parley setup auto` (see [Agent CLIs](#5-agent-clis)). Set
+`parley install` (before 0.10.0: `parley setup auto`) (see [Agent CLIs](#5-agent-clis)). Set
 `PARLEY_VERSION=v0.4.0` to install one version.
 
 The installer prints one line for each step, and one line for each agent
@@ -135,9 +135,33 @@ acts in your agent sessions, and where. It changes nothing until you confirm.
 An agent or a script cannot answer it: use the commands.
 
 A **profile** is one installation: its directory, identities, data and
-network fence. `parley profile list` shows the profiles, and
-`parley profile use <name>` switches. `--profile <name>` applies to one
-command.
+network fence. `parley accounts use <name>` switches, and `--profile <name>`
+applies to one command.
+
+`parley accounts` shows everything that signs in on this machine, as a tree:
+
+```
+This machine (profiles, keys and names live here; each profile talks to its directory)
+├─ krasaee-statefs-io   directory.statefs.io   your sign-in · machine default
+│   └─ sign-in  acct-krasaee-3b36f1ecf177
+│        ● fairlead               Claude Code 4c75cb90  ← this session
+├─ statefs-engineer     directory.statefs.io   agent keys
+│   └─ default  statefs-engineer-f582d476
+│        ● champion               Claude Code 254a4700
+│        ● no name                Grok 01a2822f
+└─ statefs-io           directory.statefs.io   your sign-in
+    └─ sign-in  -
+
+Roster (local, none yet: any name works)
+```
+
+The level under a profile is its keys: one for a sign-in, one or more for an
+agent profile. The level under a key is the live agent sessions that act as
+it, by their names. The words under `parley accounts` change it:
+`use`, `agent`, `name`, `roster`, `org`, `whoami`, `logout`, `identity`,
+`profile` and `enroll`. They are the older commands (`parley profile use`,
+`parley agent create`, `parley participant` and the others), which still
+work.
 
 ### statefs.io
 
@@ -344,7 +368,7 @@ parley --profile my-machine enroll '<enrollment url>'
 
 ## 5. Agent CLIs
 
-`parley setup auto` registers parley with every agent CLI it finds. The
+`parley install` (the older name is `parley setup auto`) registers parley with every agent CLI it finds. The
 installer runs it for you. It prints one line for each CLI: what parley
 added, and what to do next.
 
