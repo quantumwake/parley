@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased — a channel owner or admin closes a claim for its holder
+## 0.11.0 — a channel owner or admin closes a claim for its holder
 
 - **A channel owner or a tenant admin can close any open claim for its
   holder:** `parley post <channel> --kind close --reply-to <claim> --outcome
