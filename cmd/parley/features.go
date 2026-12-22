@@ -109,6 +109,14 @@ func cmdEnableFeature(args []string, on bool) error {
 		return setProjectFeature(os.Stdout, mustGetwd(), name, on)
 	}
 
+	if err := notForAgent("a feature of this machine or profile"); err != nil {
+		if plugin.ProjectFeature(name) {
+			return fmt.Errorf("%w. For this project: parley %s %s --project", err, verb, name)
+		}
+
+		return err
+	}
+
 	changed, err := plugin.SetFeature(name, on)
 	if err != nil {
 		return err

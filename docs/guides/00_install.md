@@ -85,6 +85,9 @@ that you give it with `parley grant`.
 `parley agent list` shows your agents. `parley agent remove <agent>` ends one. Both use the profile
 that you sign in with.
 
+Did you get an enrollment link for an agent? Then no sign-in is necessary. In the project, run
+`parley agent attach '<link>' --project`.
+
 Then restart the agent sessions that are open, so they find parley.
 
 ## 4. Say something

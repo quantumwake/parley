@@ -10,6 +10,8 @@ package main
 // decides who may (statefs cluster/pkg/api/sponsors.go): an agent that is
 // tied to the person, or a seat that has no key yet.
 //
+// With an enrollment link in place of the name, attachlink.go does the work.
+//
 // The guards are those of `agent create`: a person at a terminal, and a
 // token that is never printed.
 
@@ -19,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,9 +33,11 @@ import (
 	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
-func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) error {
+func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, out io.Writer) (err error) {
 	name, rest := leadingArg(args)
 	fs := flag.NewFlagSet("agent attach", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // main says the error, without the link
+	askLink := fs.Bool("link", false, "with an enrollment link: "+enrollURLEnv+", or parley asks for it")
 	as := fs.String("as", "", "the name of the profile that holds the key (default: the agent's name)")
 	capsFlag := fs.String("caps", "", "what the new key may do: some of read,write,own (default: what the agent's other keys may do)")
 	var place agentPlace
@@ -44,10 +49,33 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	if name == "" && fs.NArg() == 1 {
 		name = fs.Arg(0)
 	} else if fs.NArg() > 0 {
-		return fmt.Errorf("agent attach: unexpected %q", fs.Arg(0))
+		return fmt.Errorf("agent attach: unexpected %q", withoutLink(fs.Args())[0])
 	}
 
-	if err := personProfile(env, "agent attach"); err != nil {
+	// A link in the environment is not in the list of processes.
+	fromEnv := false
+	if given := os.Getenv(enrollURLEnv); name == "" && given != "" {
+		name, *askLink, fromEnv = given, true, true
+	} else if *askLink && name != "" && !isLink(name) {
+		return errors.New("agent attach: give the name of an agent or --link, not both")
+	} else if given != "" && !isLink(name) {
+		fmt.Fprintf(out, "note: %s is set, and it is not used: this command names the agent %s. For the link: parley agent attach --link\n", enrollURLEnv, plainText(name))
+	}
+
+	link := linkAttach{env: env, as: *as, p: p, out: out}
+	if isLink(name) {
+		if link.req, err = attachTarget(name); err != nil {
+			return err
+		}
+
+		if *capsFlag != "" {
+			if link.caps, err = checkCaps("agent attach", *capsFlag); err != nil {
+				return err
+			}
+		}
+	} else if *askLink {
+		// it is asked below
+	} else if err := personProfile(env, "agent attach"); err != nil {
 		return err
 	}
 
@@ -56,10 +84,31 @@ func agentAttach(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	}
 
 	if err := atTerminal("a new key for an agent"); err != nil {
-		return place.forPerson(err, env, "agent attach", args)
+		if isLink(name) || *askLink {
+			env = plugin.Env{} // no profile of this machine has a part in it
+		}
+
+		shown := withoutLink(args)
+		if fromEnv && !slices.Contains(shown, "--link") {
+			shown = append(shown, "--link") // the person's terminal has no such variable
+		}
+
+		return place.forPerson(err, env, "agent attach", shown)
 	}
 
-	env, err := signedIn(ctx, env, p, out)
+	if *askLink && name == "" {
+		if link.req, err = link.ask(); errors.Is(err, errInterrupted) || errors.Is(err, errNoAnswer) {
+			return link.stopped(ctx, err)
+		} else if err != nil {
+			return err
+		}
+	}
+
+	if isLink(name) || *askLink {
+		return link.run(ctx, place)
+	}
+
+	env, err = signedIn(ctx, env, p, out)
 	if err != nil {
 		return fmt.Errorf("agent attach: %w", err)
 	}
@@ -267,18 +316,25 @@ func undoAttach(ctx context.Context, env plugin.Env, agent, prof, token string, 
 // endNewKey revokes the key that the profile holds: the one with its
 // fingerprint, so never a key of another machine. It answers what is left.
 func endNewKey(ctx context.Context, env plugin.Env, agent, prof string) string {
+	return endKeyAt(ctx, env, agent, profile.PathsFor(prof).IdentityPath(profile.File{}))
+}
+
+// endKeyAt is endNewKey for the key in a file. env is who ends it: the person,
+// or the key itself.
+func endKeyAt(ctx context.Context, env plugin.Env, agent, path string) string {
+	agent = plainText(agent)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpTime)
 	defer cancel()
-	id, err := identityfile.Read(profile.PathsFor(prof).IdentityPath(profile.File{}))
+	id, err := identityfile.Read(path)
 	if err != nil {
 		return " " + agent + " has one more key at the directory now. An admin can end it in the console."
 	}
 
 	print := plugin.KeyFingerprint(id.PublicKey)
-	keys, err := plugin.AgentKeys(ctx, env, agent)
+	keys, err := plugin.AgentKeys(ctx, env, id.Username)
 	i := slices.IndexFunc(keys, func(k plugin.AgentKey) bool { return print != "" && k.Fingerprint == print })
 	if err == nil && i >= 0 {
-		err = plugin.EndAgentKey(ctx, env, agent, keys[i].ID)
+		err = plugin.EndAgentKey(ctx, env, id.Username, keys[i].ID)
 	}
 
 	if err != nil || i < 0 {

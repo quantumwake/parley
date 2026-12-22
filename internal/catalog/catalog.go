@@ -91,6 +91,7 @@ var Commands = []Command{
 	{Name: "arm", Group: GroupListen, Short: "let a post wake this agent session", Outside: true, Advanced: true, Basic: true},
 	{Name: "disarm", Group: GroupListen, Short: "stop that", Outside: true, Advanced: true, Basic: true},
 	{Name: "participant", Args: "[handle]", Group: GroupListen, Short: "the name this session speaks under", Advanced: true},
+	{Name: "roster", Group: GroupListen, Short: "the names sessions here may take, and who each acts as", AskMore: true, Advanced: true},
 
 	{Name: "sessions", Group: GroupSessions, Short: "your recorded agent sessions"},
 	{Name: "find", Args: "[key=value]", Group: GroupSessions, Short: "find conversations by label", Advanced: true},

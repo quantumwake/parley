@@ -75,13 +75,27 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	env, p := plugin.EnvFromProcess(), promptFromTerminal()
+	if o := strings.TrimSpace(*org); o != "" && o != env.Tenant {
+		if err := orgForAll(env, o); err != nil {
+			return err // before the sign-in
+		}
+	}
+
+	// The first sign-in of a profile chooses its organization, for every
+	// session that uses it. The person signs in once, in their terminal.
+	if env.Refused == nil && plugin.UsesOIDC(env) && env.Tenant == "" {
+		if err := notForAgent("the first sign-in of profile " + env.Profile.Name + ", which chooses its organization for all sessions that use it,"); err != nil {
+			return err
+		}
+	}
+
 	guide, err := guides(p, *noGuide, given)
 	if err != nil {
 		return err // before the sign-in: the answers cannot be used
 	}
 
 	if guide {
-		if env, err = personHere(ctx, env, p); err != nil {
+		if env, err = guideStart(ctx, env, p, os.Stdout); err != nil {
 			return err
 		}
 	}
@@ -108,6 +122,17 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// guideStart is personHere, and says where the person signs in: they did not
+// have to name it.
+func guideStart(ctx context.Context, env plugin.Env, p *prompt, out io.Writer) (plugin.Env, error) {
+	env, err := personHere(ctx, env, p)
+	if err == nil && plugin.UsesOIDC(env) { // the sign-in refuses any other
+		fmt.Fprintf(out, "You sign in at %s, with the profile %s.\n", plainText(env.Directory), env.Profile.Label())
+	}
+
+	return env, err
 }
 
 // personHere is the profile that a person at a terminal signs in with. Where an
@@ -251,7 +276,14 @@ func cmdLogout(ctx context.Context, args []string) error {
 		return fmt.Errorf("logout: unexpected %q", args[0])
 	}
 
-	return logout(ctx, plugin.EnvFromProcess(), os.Stdout)
+	env := plugin.EnvFromProcess()
+	if used := agentProfileUsers(env); used != "" {
+		if err := notForAgent("the sign-in of profile " + env.Profile.Label() + ", which " + used + " uses,"); err != nil {
+			return err
+		}
+	}
+
+	return logout(ctx, env, os.Stdout)
 }
 
 // logout is `parley logout`, and the TUI's sign-out.

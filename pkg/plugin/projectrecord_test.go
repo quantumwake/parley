@@ -81,6 +81,10 @@ func TestAProjectWhoseSessionsAreNotRecorded(t *testing.T) {
 
 	// A session that was recorded keeps what it has, and stops here.
 	before := lastRowMs(of("beside"))
+	for time.Now().UnixMilli() <= before { // the switch is after the row, not in its millisecond
+		time.Sleep(time.Millisecond)
+	}
+
 	if hook("beside", private) != 0 {
 		t.Error("an open session goes on in the project")
 	}

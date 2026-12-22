@@ -326,6 +326,38 @@ func readPin(path string) (string, bool, error) {
 // DefaultPinPath is ~/.parley/default.
 func DefaultPinPath() string { return filepath.Join(Home(), "default") }
 
+// UsedBy says what uses the profile name, other than the session own: the
+// machine default, a project pin from cwd up, or the pin of another session
+// or of a terminal session. "" when nothing that parley can see uses it.
+func UsedBy(name, own, cwd string) string {
+	if v, ok, _ := readPin(DefaultPinPath()); ok && v == name {
+		return "the machine default"
+	}
+
+	if cwd != "" {
+		for _, c := range projectPins(cwd) {
+			if v, ok, _ := readPin(c.path); ok && v == name {
+				return "the project " + filepath.Dir(c.path)
+			}
+		}
+	}
+
+	sessions, _ := os.ReadDir(filepath.Join(Home(), "sessions"))
+	for _, s := range sessions {
+		for _, file := range []string{"profile", "terminal-profile"} {
+			if s.Name() == own && file == "profile" {
+				continue
+			}
+
+			if v, ok, _ := readPin(SessionFile(s.Name(), file)); ok && v == name {
+				return "the session " + s.Name()
+			}
+		}
+	}
+
+	return ""
+}
+
 // SessionPinPath is ~/.parley/sessions/<sid>/profile, or "" for a session
 // id that could not be a directory name.
 func SessionPinPath(session string) string { return SessionFile(session, "profile") }

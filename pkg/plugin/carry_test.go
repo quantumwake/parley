@@ -168,7 +168,7 @@ func TestAProfileChangeKeepsArmedTheHandleAndTheReadableChannels(t *testing.T) {
 		t.Fatal("the session is armed under the new profile")
 	}
 
-	if h := Participant(w.cur); h != "champion" {
+	if h := Participant(w.cur); h != "" { // a name does not follow (actingchange.go)
 		t.Fatalf("handle %q", h)
 	}
 
@@ -178,7 +178,7 @@ func TestAProfileChangeKeepsArmedTheHandleAndTheReadableChannels(t *testing.T) {
 	}
 
 	sb, _ := subOfID(subs, b)
-	if sb.Mode != "digest" || sb.Cursor != 2 || sb.Participant != "champion" {
+	if sb.Mode != "digest" || sb.Cursor != 2 || sb.Participant != "" {
 		t.Fatalf("bravo: %+v (mode and the old cursor stay, the handle is the session's)", sb)
 	}
 
@@ -186,7 +186,7 @@ func TestAProfileChangeKeepsArmedTheHandleAndTheReadableChannels(t *testing.T) {
 		t.Fatalf("alpha cursor %d: the old cursor is where this session had read, not the head (3)", sa.Cursor)
 	}
 
-	want := "This session changed profile (legacy → new): kept armed, the name champion, and 2 channels. Not readable here: 1 channel."
+	want := "This session changed profile (legacy → new): kept armed and 2 channels. Not readable here: 1 channel."
 	if got := carryNotice(w.cur); got != " "+want {
 		t.Fatalf("notice %q", got)
 	}
@@ -274,7 +274,7 @@ func TestADisarmedSessionIsNeverArmedByACarry(t *testing.T) {
 				t.Fatalf("armed although disarmed in the %s profile", where)
 			}
 
-			if Participant(w.cur) != "champion" || len(Subscriptions(w.cur)) != 2 {
+			if Participant(w.cur) != "" || len(Subscriptions(w.cur)) != 2 {
 				t.Fatal("the rest still carries")
 			}
 		})
@@ -437,7 +437,7 @@ func TestLegacyToAProfileAndBack(t *testing.T) {
 		t.Fatal("the channel followed under the new profile is followed in legacy now")
 	}
 
-	if Participant(w.old) != "champion" {
+	if Participant(w.old) != "champion" { // its own name, never carried away
 		t.Fatalf("legacy handle %q", Participant(w.old))
 	}
 
@@ -644,10 +644,6 @@ func TestADefaultHandleIsNotCopiedToTheCarriedChannels(t *testing.T) {
 		t.Fatalf("%+v %v", s, ok)
 	}
 
-	rememberKind(w.cur, Claims{Kind: "person"})
-	if h := ensureDefaultHandle(w.cur, filepath.Join(t.TempDir(), "newfolder")); h != "newfolder" {
-		t.Fatalf("the new profile's own default: %q", h)
-	}
 }
 
 // The start text carries the notice, and a second start does not.
@@ -655,7 +651,7 @@ func TestSessionStartSaysWhatWasCarried(t *testing.T) {
 	w := newCarryWorld(t)
 	w.seatedOld()
 	first := sessionStart(context.Background(), w.cur, true)
-	want := "This session changed profile (legacy → new): kept armed, the name champion, and 2 channels. Not readable here: 1 channel."
+	want := "This session changed profile (legacy → new): kept armed and 2 channels. Not readable here: 1 channel."
 	if !strings.Contains(first, want) {
 		t.Fatalf("start text %q", first)
 	}

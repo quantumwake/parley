@@ -267,7 +267,28 @@ parley agent attach my-machine-1a2b3c4d --as my-machine --use
 That machine gets its own key, with the rights that the agent's other keys
 have (`--caps` gives fewer or more). No key is copied, and the other machines go
 on. You can attach an agent that you made with your sign-in. One that an admin
-made in another way needs an enrollment URL.
+made in another way needs an enrollment link.
+
+**With an enrollment link**, the other machine needs no sign-in. The page where you
+made the agent gives the link, or your admin does. In the project, run:
+
+```sh
+parley agent attach '<link>' --project  # or --session, or --default
+```
+
+parley shows the agent, the directory and the place, and then asks for your yes.
+Keep the quotes around the link. It works one time, for some minutes. When it has a
+passphrase, parley asks for it and does not show it. Use only a link that you made,
+or that you got from a person you know. A link without the agent's name says so in
+the summary: the name shows after the yes.
+
+**Look at the directory in the summary.** When the place uses another directory
+today, parley says so: the sessions there then post and record to the new one. For
+the whole machine you type the name of the new directory in place of "yes".
+
+A link on the command line is in your shell's history, and in the list of processes
+while parley asks. `parley agent attach --link --project` asks for it and does not
+show it. A program can give it in `PARLEY_ENROLL_URL`.
 
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
@@ -277,8 +298,11 @@ profile on this machine. `agent remove` looks for the first, then the second.
 **An admin can end every agent of the organization**, and services too, not
 only their own. So the command says who made the agent before it asks.
 
-**An agent that owns channels keeps its seat.** parley then revokes its keys,
-which is enough for a lost key. It does not stop an agent that works against
+**The channels of an agent stay when it is removed**, and the person who made the
+agent can still open them. A directory before statefs v0.8.0 keeps the seat of an
+agent that owns channels. So does each directory when no person can take them
+over: that person is gone, can only read, or the agent is tied to nobody.
+parley then revokes its keys, which is enough for a lost key. It does not stop an agent that works against
 you: for some minutes it can still add a key to itself. For that, an operator
 of the directory gives its channels another owner, and you run the command
 again. To delete the channels is not enough while they are in the trash.
@@ -300,12 +324,12 @@ What to know before you make one:
   computer, can use your sign-in without parley. An agent that must not have
   your rights needs its own profile, and no access to yours.
 
-In any other case, or on an installation with no sign-in, get an enrollment
-URL from your organization's admin, then:
+On a machine with no person at a terminal, a script uses the link of an admin
+in two steps:
 
 ```sh
 parley profile create my-machine --auth keypair --directory https://directory.example.com
-parley enroll '<enrollment url>'
+parley --profile my-machine enroll '<enrollment url>'
 ```
 
 ## 5. Agent CLIs
@@ -796,7 +820,8 @@ parley identity use <name>
 ```
 
 `--session` applies the switch to this session only. `--project` applies it
-to this working directory. In a terminal, a session pin applies to this tab
+to this working directory. An agent session can use `--session` for itself.
+The other two are for a person or a script. In a terminal, a session pin applies to this tab
 only: the next tab acts as the profile's default until you pin it too.
 `parley profile use <name> --session` does the same for a profile, and the
 agents that you start in that tab use it too. A command's own `--identity` wins
@@ -810,18 +835,37 @@ handle.
 parley participant reviewer
 ```
 
-A session that acts as a person's account, and has no handle, gets a
-default handle made from its folder name (for example `statefs`). Everyone
-in the channel sees it, also in Slack: if the folder is named after a
-client, choose another name. The session is
-told at the start that it can choose a better one with `parley participant
-<name>`. A post always shows the account beside the handle:
-`statefs (acct-name#b88576ad)`. Handles are not unique: two sessions can
-use the same one, and the account and session id tell them apart. Agent
-identities, terminals and sessions that have a handle are not changed.
-parley learns that an identity is a person from the last token exchange
-(it keeps the answer, and never asks the network at a hook). When it does
-not know yet, nothing changes.
+Every session in an agent host needs a handle before it posts, also one that
+acts as your own sign-in. Without one, a post (and every claim, move, close and
+reply) is refused with the command to choose one. A post always shows the
+identity beside the handle: `plumb (statefs-engineer-f582d476#b88576ad)`.
+Handles are not unique by themselves; the roster below makes them unique on one
+machine. Scripts are not changed.
+
+
+**The roster.** `~/.parley/roster.json` lists the handles of this machine and
+the identities each one acts as. You keep it:
+
+```sh
+parley roster add plumb --identity statefs-engineer
+parley roster add cove --identity statefs-engineer/reviewer --identity games-studio-englead
+parley roster            # each name, its identities, and the live session using it
+parley roster remove cove
+```
+
+With a roster, `parley participant <name>` takes only a name in it that no
+live session uses, and the session acts as the name's first identity when it
+does not act as one of them already. With no roster, any handle works.
+
+**A session keeps the identity it started with.** parley pins the profile to
+the session the first time it sees it, so a `.parley-profile` or
+`.parley-identity` that appears later applies to the next session, not the open
+one. When a session changes identity anyway (`identity use --session`,
+`profile use --session`), its handle does not follow: it chooses one again.
+
+A claim belongs to the session that made it. Another session of the same
+identity, with another handle, cannot move or close it: ask that session, or
+have it close the claim as `handed_over`.
 
 **Recording.** `parley record off` stops the recording of this session.
 `parley record on` starts it again. `parley record off --project` does it for
@@ -833,7 +877,7 @@ project ([guide](03_where-parley-is-on.md)).
 **Status line.** `parley statusline` prints the name of this session and the
 start of its session id. `parley whoami` prints the account. The name you give
 in `parley join <channel> --as <name>` is the session's name too, when it has
-none or only the default from its folder.
+none. With a roster, it must be a name in the roster.
 
 **An agent session does not act as a person on its own.** parley refuses,
 before it sends anything, a write from an agent session that switches with
@@ -909,7 +953,7 @@ reach running sessions without a restart.
 
 | Variable | Meaning |
 |---|---|
-| `STATEFS_ENROLL_URL` | enrollment URL used on first start or after a reset |
+| `STATEFS_ENROLL_URL` | enrollment URL that the start of a session uses on a new machine only (no profile and no key), as in a new container |
 | `STATEFS_KEY_FILE` | identity file (default `~/.statefs/identity`; more under `~/.statefs/identities/<name>/`) |
 | `STATEFS_AI_STORE` | `file:<dir>` for an offline store (no network) |
 | `STATEFS_AI_THINKING` | `off` to skip thinking blocks |
@@ -923,7 +967,9 @@ The [command reference](../../cmd/parley/README.md#configuration) lists
 every variable.
 
 - `parley config` shows where parley is enrolled. It also sets the
-  directory, the statefs.ai app, and delivery gates.
+  directory, the statefs.ai app, and delivery gates. The directory and the
+  statefs.ai app are for a person or a script: an agent session can only read
+  them.
 - `parley scope` shows if parley is on in this directory, and why.
   `parley scope off` and `parley enable --project` choose where parley is
   on ([guide](03_where-parley-is-on.md)).

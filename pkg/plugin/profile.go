@@ -278,6 +278,22 @@ func DefaultIdentityPath(env Env) string {
 	return def
 }
 
+// LegacyDirectory is the directory of the layout from before profiles, "" when
+// it has none.
+func LegacyDirectory() string {
+	if d := strings.TrimSpace(os.Getenv("STATEFS_DIRECTORY")); d != "" {
+		return d
+	}
+
+	var c Config
+	b, err := os.ReadFile(legacyConfigPath())
+	if err != nil || json.Unmarshal(b, &c) != nil {
+		return ""
+	}
+
+	return c.Directory
+}
+
 // OffIfEmpty is a statefs.ai URL for display: "off" when there is none.
 func OffIfEmpty(s string) string {
 	if s == "" {

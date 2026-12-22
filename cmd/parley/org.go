@@ -226,6 +226,10 @@ func settleWithoutAccounts(ctx context.Context, env plugin.Env, asked string, p 
 // exchange.
 func useOrg(ctx context.Context, env plugin.Env, slug string, out io.Writer) error {
 	if env.Tenant != slug {
+		if err := orgForAll(env, slug); err != nil {
+			return err
+		}
+
 		was := ""
 		if env.Tenant != "" {
 			was = " (was " + env.Tenant + ")"
@@ -357,22 +361,36 @@ func cmdOrg(ctx context.Context, args []string) error {
 		sub, args = args[0], args[1:]
 	}
 
-	env := plugin.EnvFromProcess()
+	return runOrg(ctx, plugin.EnvFromProcess(), sub, args, os.Stdout)
+}
+
+// runOrg is cmdOrg for env.
+func runOrg(ctx context.Context, env plugin.Env, sub string, args []string, out io.Writer) error {
 	if err := orgProfile(env); err != nil {
 		return err
 	}
 
+	// A session acts in the organization that it chose for itself.
+	acting := plugin.ActingEnv(env)
 	switch sub {
 	case "list", "ls":
-		return orgList(ctx, env, args, os.Stdout)
+		return orgList(ctx, acting, args, out)
 	case "use":
-		return orgUse(ctx, env, args, os.Stdout)
-	case "create":
-		return orgCreate(ctx, env, args, os.Stdout)
-	case "join", "redeem":
-		return orgJoin(ctx, env, args, os.Stdout)
+		return orgUse(ctx, env, args, out)
+	case "create", "join", "redeem":
+		// Both act for the person's account, and then the profile uses the
+		// organization.
+		if err := notForAgent("a new organization of the account"); err != nil {
+			return err
+		}
+
+		if sub == "create" {
+			return orgCreate(ctx, env, args, out)
+		}
+
+		return orgJoin(ctx, env, args, out)
 	case "invite":
-		return orgInvite(ctx, env, args, os.Stdout)
+		return orgInvite(ctx, acting, args, out)
 	}
 
 	return fmt.Errorf("org: unknown subcommand %q (list, use, create, join, invite)", sub)
@@ -485,12 +503,44 @@ func orgListWithoutAccounts(ctx context.Context, env plugin.Env, out io.Writer) 
 	return nil
 }
 
-func orgUse(ctx context.Context, env plugin.Env, args []string, out io.Writer) error {
-	if len(args) != 1 {
-		return errors.New("usage: parley org use <slug>")
+// orgForAll refuses an agent session that would change the organization of
+// the profile: every session that uses it would change. It names the way for
+// its own session.
+func orgForAll(env plugin.Env, slug string) error {
+	if err := notForAgent("the organization of profile " + env.Profile.Name + ", for all sessions that use it,"); err != nil {
+		return fmt.Errorf("%w. For this session only: %s org use %s --session", err, parleyCmd(env), plainText(slug))
 	}
 
-	slug := strings.TrimSpace(args[0])
+	return nil
+}
+
+func orgUse(ctx context.Context, env plugin.Env, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("org use", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	session := fs.Bool("session", false, "this session only; the profile and the other sessions keep their organization")
+	slug, rest := leadingArg(args)
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+
+	if slug == "" && fs.NArg() == 1 {
+		slug, rest = fs.Arg(0), nil
+	} else {
+		rest = fs.Args()
+	}
+
+	if slug = strings.TrimSpace(slug); slug == "" || len(rest) > 0 {
+		return errors.New("usage: parley org use <slug> [--session]")
+	}
+
+	if *session {
+		return orgUseForSession(ctx, env, slug, out)
+	}
+
+	if err := orgForAll(env, slug); env.Tenant != slug && err != nil {
+		return err // before anything is asked of the directory
+	}
+
 	acct, err := plugin.ReadAccount(ctx, env)
 	if accountless(err) {
 		return settleWithoutAccounts(ctx, env, slug, nil, out)
@@ -505,6 +555,56 @@ func orgUse(ctx context.Context, env plugin.Env, args []string, out io.Writer) e
 	}
 
 	return useOrg(ctx, env, slug, out)
+}
+
+// orgUseForSession is `org use <slug> --session`: the session acts in slug,
+// after the directory let this sign-in act there.
+func orgUseForSession(ctx context.Context, env plugin.Env, slug string, out io.Writer) error {
+	sid := ownSession()
+	if sid == "" {
+		sid = plugin.SessionFromEnv()
+	}
+
+	if sid == "" {
+		return errors.New("org use --session: no session id here (Claude, Grok, Codex, Cursor, or PARLEY_SESSION)")
+	}
+
+	if err := plugin.SessionOrgAllowed(env, slug); err != nil {
+		return err
+	}
+
+	acct, err := plugin.ReadAccount(ctx, env)
+	switch {
+	case accountless(err):
+	case err != nil:
+		return err
+	default:
+		if _, _, err := plugin.PickOrg(plugin.Slugs(acct.Orgs()), slug, ""); err != nil {
+			return err
+		}
+	}
+
+	in := env
+	in.Tenant, in.Session = slug, sid
+	cl, err := plugin.LearnSeat(ctx, in)
+	if err != nil {
+		return fmt.Errorf("the directory %s did not let this sign-in act in %s, and nothing changed: %w", env.Directory, plainText(slug), err)
+	}
+
+	// An older directory can keep its own choice. Then the session would post
+	// in one organization and believe that it is in the other.
+	if cl.Tenant != slug {
+		return fmt.Errorf("the directory %s answered for organization %s, not for %s, and nothing changed", env.Directory, plainText(orNone(cl.Tenant)), plainText(slug))
+	}
+
+	if err := plugin.PinSessionOrg(env, sid, slug); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "the session %s acts in organization %s; profile %s and the other sessions keep %s\n", sid, slug, env.Profile.Name, orNone(env.Profile.File.Tenant))
+	noteOtherSession(sid)
+	printActing(out, in, cl)
+	return nil
 }
 
 func orgCreate(ctx context.Context, env plugin.Env, args []string, out io.Writer) error {

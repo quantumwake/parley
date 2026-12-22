@@ -566,11 +566,19 @@ func (g seatGuide) askWhere(plan *seatPlan) error {
 		question = "Where is your account used?"
 	}
 
-	i, err := g.p.choose(question, []choice{
+	choices := []choice{
 		{Label: project + ". It is used again next time"},
 		{Label: session},
 		{Label: "All agents on this machine. It becomes the default"}, // only the person can choose this one
-	})
+	}
+
+	// For an agent, Enter takes this session: a project pin makes every
+	// session there act as the same agent, so it is a choice, not a default.
+	if plan.who != signInLogin {
+		choices[1].Default = true
+	}
+
+	i, err := g.p.choose(question, choices)
 	if err != nil {
 		return err
 	}
@@ -779,7 +787,7 @@ func (plan seatPlan) notes(env plugin.Env) []string {
 	case plan.place.use:
 		out = append(out, "A project or a session with its own choice keeps it.")
 	case plan.place.project && profile.IsMainCheckout(plan.place.dir):
-		out = append(out, "This is the main checkout. Its worktrees use it too, from their next command. Other projects do not change.")
+		out = append(out, plan.place.dir+" is the main checkout. Its worktrees use it too, from their next command. Other projects do not change.")
 	default:
 		out = append(out, "Other projects and sessions do not change.")
 	}
@@ -788,7 +796,9 @@ func (plan seatPlan) notes(env plugin.Env) []string {
 		out = append(out, "A new pane of "+by+" does not get this choice.")
 	}
 
-	if line := plan.leaves(env); line != "" {
+	if line := plan.elsewhere(env); line != "" {
+		out = append(out, line)
+	} else if line := plan.leaves(env); line != "" {
 		out = append(out, line)
 	}
 
@@ -807,13 +817,9 @@ func multiplexer() string {
 	return ""
 }
 
-// leaves says whose channels go out of sight: a new choice for a place that
-// has work in it. "" when there is nothing to lose there.
-func (plan seatPlan) leaves(env plugin.Env) string {
-	if plan.who == signInLogin || plan.org != "" {
-		return ""
-	}
-
+// now is the profile that the place uses today, and the start of a sentence
+// about it.
+func (plan seatPlan) now() (profile.Selection, string) {
 	in, where := profile.Inputs{CWD: plan.place.dir}, "This project uses "
 	switch {
 	case plan.place.use:
@@ -828,7 +834,41 @@ func (plan seatPlan) leaves(env plugin.Env) string {
 	}
 
 	sel, err := profile.Select(in)
-	if err != nil || sel.Legacy() {
+	if err != nil {
+		return profile.Selection{}, ""
+	}
+
+	return sel, where
+}
+
+// elsewhere says that the place goes to another directory: nothing of the old
+// one is seen there, and all that is recorded goes to the new one. "" when it
+// stays, or when nothing is there today.
+func (plan seatPlan) elsewhere(env plugin.Env) string {
+	sel, where := plan.now()
+	old := ""
+	if sel.Legacy() {
+		old = plugin.LegacyDirectory()
+	} else if f, _, err := profile.Load(sel.Name); err == nil {
+		old = f.Directory
+	}
+
+	if old == "" || plugin.SameDirectory(old, env.Directory) {
+		return ""
+	}
+
+	return where + "the directory " + plainText(old) + " now. " + plainText(env.Directory) + " is another directory: the sessions there do not see their channels of today, and what they post and record goes to the new one."
+}
+
+// leaves says whose channels go out of sight: a new choice for a place that
+// has work in it. "" when there is nothing to lose there.
+func (plan seatPlan) leaves(env plugin.Env) string {
+	if plan.who == signInLogin || plan.org != "" {
+		return ""
+	}
+
+	sel, where := plan.now()
+	if sel.Name == "" || sel.Legacy() {
 		return ""
 	}
 
@@ -848,7 +888,7 @@ func (plan seatPlan) leaves(env plugin.Env) string {
 	}
 
 	if plan.who == signInAttach {
-		return where + old + " now. " + plainText(plan.have.agent) + " does not see its channels, except the ones that it has access to already."
+		return where + old + " now. The agent " + plainText(plan.have.agent) + " does not see its channels, except the ones that it has access to already."
 	}
 
 	return where + old + " now. The new agent does not see its channels until you give them."

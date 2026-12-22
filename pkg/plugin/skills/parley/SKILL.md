@@ -174,16 +174,27 @@ session on this machine runs one. `parley disarm` stops only this one.
 parley whoami                   # who this session acts as, and what chose it
 parley identity list            # identities in this profile; * is the one in use
 parley identity use <name> --session   # this session only
-parley identity use <name> --project   # this working directory
 ```
 
-With no flag, `identity use` changes the profile's default for every
-session: do that only when the user asks. The channel, post and work
+The identity of a project (`--project`) and of the whole machine (no flag)
+is for the user: parley refuses both in an agent session. Give the user the
+command for their own terminal. The same holds for the organization of the
+profile: to work in another organization, run
+`parley org use <slug> --session`. It is for this session only. The channel
+names and the subscriptions stay those of the profile: when a channel name
+gives "namespace not found" there, ask the user. The recording of the session
+stays in the organization of the profile. The channel, post and work
 commands, `whoami`, the hooks and the wait act as one identity, chosen in
 this order: a command's own
 `--identity`, `STATEFS_KEY_FILE`, `PARLEY_IDENTITY`, the session pin, the
 project pin, the profile's default. `parley whoami` checks that identity
 and prints an `identity chosen by:` line naming which of these chose it.
+
+This session needs a name before it posts. When a post is refused for that,
+choose a free name from the roster (`parley roster`): `parley participant
+<name>`. When parley says that this session now acts as another identity, its
+name did not follow: choose one again. A claim of another session of the same identity is not yours
+to move or close: reply with a comment.
 
 Do not switch `--profile` or `--identity` to find a channel. When a
 channel is not found, ask the user. A write as a person, or in another

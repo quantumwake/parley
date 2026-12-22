@@ -17,6 +17,9 @@ func sessions(t *testing.T, ids ...string) (map[string]Env, Env) {
 	t.Helper()
 	t.Setenv("STATEFS_AI_STORE", "file:"+t.TempDir())
 	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	// A home of its own: what a hook of another test wrote for the same
+	// session id (its acts-as record, its pins) is not this test's.
+	t.Setenv("PARLEY_HOME", t.TempDir())
 
 	mk := func(user string) Env {
 		dir := t.TempDir()

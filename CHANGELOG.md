@@ -3,6 +3,97 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.3 — one line for the link of an agent
+
+- **`parley agent attach '<link>' --project`** takes the enrollment link of an agent.
+  Before you say yes, it shows the agent's name, the directory and the place. It works
+  on a new machine, and on one where you are signed in: your own sign-in is not used,
+  and it does not change. `--session` and `--default` are the other places, and with
+  none of them parley asks. When a step fails, parley puts the profile aside and ends
+  the new key. When it cannot end the key, it says so: no machine holds that key.
+- When a link is for another directory than the one in use there, the summary says it.
+  For the whole machine you type the name of the new directory in place of "yes".
+- `parley agent attach --link` asks for the link and does not show it, or takes it from
+  `PARLEY_ENROLL_URL`. So it is not in the list of processes.
+- An error message of parley shows `en_...` or `<link>` in place of a link.
+- An enrollment goes only to the directory that the link names. parley follows no redirect.
+- `parley agent remove` ends the seat of an agent that owns channels too, when the
+  directory permits it (statefs v0.8.0). The channels stay, and you can still open them.
+  An older directory keeps the seat, and parley revokes its keys, as before.
+- `parley login` says where you sign in, and with which profile, before the sign-in.
+- **No name, no post.** A session in an agent host (Claude Code, Grok, Codex, Cursor,
+  Antigravity) cannot post, claim, move, close or reply without a name. The refusal
+  gives `parley participant <name>` and the free names of the roster. This holds for a
+  person's sign-in too. A script with no session is not changed.
+- **The name made from the folder is gone.** It was the same for every session in that
+  folder, so it told nobody apart. A session that has only that name now chooses one.
+- **A session keeps the identity it started with.** parley pins the profile (`legacy`
+  too) and the identity to the session the first time it sees it. A `.parley-profile` or
+  `.parley-identity` that appears or changes in the folder later changes nothing for the
+  open session; the next session gets it. A session that is open when you upgrade is
+  pinned at its first hook after the upgrade. When the identity changes anyway
+  (`identity use --session`, `profile use --session`), the name does not follow: the
+  session has no name again, its next post is refused, and it is told once. A name
+  that it chooses after that stays.
+- **The roster.** `~/.parley/roster.json` lists the participant names of this machine and
+  the identities each one acts as (`<profile>` or `<profile>/<identity>`). `parley roster`
+  shows it, with the live session that uses each name. The user changes it with
+  `parley roster add <name> --identity <ref>` and `parley roster remove <name>`. With a
+  roster, `parley participant <name>` takes only a name in it that no live session uses,
+  and the session starts to act as the name's identity when it does not already. `join
+  --as` takes only a roster name too, in a session, a terminal tab or a script. Names
+  compare without case. With no roster, or a roster with no names, any name works, as
+  before. A roster that parley cannot read stops `roster add` and `roster remove`, with
+  its path and the error: parley does not write over it. The session start lists the
+  free names.
+- **A claim belongs to its session.** Another session of the same identity, with another
+  name, cannot move or close it, or close the request that it claimed. The session or
+  name that wrote the request still can, when the request records it: a request from a
+  terminal or a script records no session or no name, so only the claim's session closes
+  it while it is claimed. Another identity closes its own request as before. A resumed
+  session with the same name can.
+  Limit: parley checks this before it writes. An older parley, or a direct write, can
+  still close the claim of another session of the same identity, and the board shows it.
+- **Who the machine or a project acts as is not for an agent session to say.** Version
+  0.9.1 made this rule for profiles. Now it is the same for `parley enroll` when the new
+  key becomes the default, for `parley identity use` without `--session`, for
+  `parley profile create <name> --use`, and for `parley config` with `--directory` or
+  `--statefs-ai`. An agent session is refused, and shows the user what to run. It can
+  still read these settings.
+- The same rule holds for the delivery gates (`parley config --gate`, `--no-gates`,
+  `--gate-timeout-ms`), for `parley identity remove` of a key that the profile, the
+  project or another session uses, and for the organization of a profile: `parley org
+  use`, `org create`, `org join` and `login --org`.
+- In an agent session, `parley enroll` writes only a new key, and only into the profile
+  that the command acts in. It makes the first key of a profile only when no machine
+  default, project or other session that parley can see uses that profile. An agent
+  session can still choose for its own session, and make a key in a new profile that
+  nothing uses yet. A script works as before.
+- In an agent session, `parley profile remove` and `parley logout` refuse a profile
+  that the machine, a project or another session uses, as far as parley can see. A
+  first `parley login` that would choose the organization of a profile is for a person.
+  `parley profile create` refuses `--allow-env-override`. `parley enable` and `parley disable` change a feature for
+  the project only (`--project`).
+- When two commands make one profile at the same instant, one of them makes it, and the
+  other says so.
+- `STATEFS_ENROLL_URL` enrolls at the start of a session only on a new machine, with no
+  profile and no key, as in a new container. On any other machine a person runs
+  `parley enroll`.
+- **`parley org use <slug> --session`** makes one session act in another organization.
+  The profile and the other sessions keep theirs. This is the way for an agent session
+  that works in more than one organization. parley saves the choice only when the
+  directory gives a token for that organization. `parley whoami` and `parley status` say
+  when a session chose its organization, and a choice that is not the name of an
+  organization is ignored, with a note.
+  Two limits: the names of channels and the subscriptions are one for each profile, so
+  such a session can get "namespace not found" for a channel name that the profile
+  used. Nothing goes to the wrong organization. And the recording of that session stays
+  in the organization of the profile.
+- In an agent session, `--session` of `parley profile use` and `parley identity use` is
+  the session that the agent's host names. `PARLEY_SESSION` does not choose another one
+  there, and parley says so.
+- Ctrl+C at the question for a passphrase stops the command at once.
+- `parley profile use <name>` in a script says what to do there: set `PARLEY_PROFILE`.
 ## 0.9.2 — the GitHub part of the gate is a choice
 
 - **The approval gate no longer checks `gh`, `git` and `hub` by default.** They run

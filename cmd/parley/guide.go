@@ -363,6 +363,10 @@ func checkNewDirectory(s string) error {
 	}
 
 	u, _ := url.Parse(s)
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New("that URL is not safe: the name of its host has letters that can look like others")
+	}
+
 	ip := net.ParseIP(u.Hostname())
 	if u.Scheme != "https" && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return fmt.Errorf("that URL is not safe: it uses http, not https, for %s", u.Hostname())
@@ -539,8 +543,20 @@ func (plan setupPlan) next() string {
 
 // choice is one answer to a question.
 type choice struct {
-	Label  string
-	Closed string // why it cannot be chosen; "" when it can
+	Label   string
+	Closed  string // why it cannot be chosen; "" when it can
+	Default bool   // Enter takes it; with none, Enter takes the first
+}
+
+// defaultChoice is the choice that Enter takes.
+func defaultChoice(choices []choice) int {
+	for i, c := range choices {
+		if c.Default {
+			return i
+		}
+	}
+
+	return 0
 }
 
 // tries is how many unusable answers a question takes.
@@ -556,12 +572,13 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 		fmt.Fprintln(p.out, ui.Faint(hint))
 	}
 
+	def := defaultChoice(choices)
 	for i, c := range choices {
 		note := ""
 		switch {
 		case c.Closed != "":
 			note = " (" + c.Closed + ")"
-		case i == 0:
+		case i == def:
 			note = " (default)"
 		}
 
@@ -586,7 +603,7 @@ func (p *prompt) choose(question string, choices []choice) (int, error) {
 
 		line = strings.TrimSpace(line)
 		if line == "" {
-			return 0, nil
+			return def, nil
 		}
 
 		n, err := strconv.Atoi(line)

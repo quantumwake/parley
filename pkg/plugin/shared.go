@@ -375,6 +375,17 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		}
 	}
 
+	// With a roster, a name for a conversation follows the roster too, in a
+	// session, a terminal tab or a script, and changes no identity: `parley
+	// participant` does that (roster.go).
+	if as != "" {
+		if c, err := checkRosterName(env, as); err != nil {
+			return err
+		} else if c.To != nil {
+			return fmt.Errorf("%q acts as %s in the roster, and this session acts as %s: choose the name with `parley participant %s` first", as, c.To, refOf(env), as)
+		}
+	}
+
 	chosen := as
 	if as == "" {
 		// A join that names no handle speaks under the session's, so a
@@ -483,10 +494,11 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		return err
 	}
 
-	// An agent session that acts as a person must not post as the account
-	// alone (defaulthandle.go). From the cache; no network call.
-	cwd, _ := os.Getwd()
-	ensureDefaultHandle(env, cwd)
+	// A name an older parley made from the folder is no name, and a change
+	// of identity is noted, before the post reads the session's name: after
+	// a change, the old name is not this identity's (actingchange.go).
+	dropFolderName(env)
+	postNotice(ctx, env)
 	k := event.Kind("post." + strings.TrimPrefix(kind, "post."))
 	e := event.Event{
 		ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceClaudeCode, Kind: k,
@@ -495,6 +507,11 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	}
 	if memberStamp != nil {
 		e.By = strings.TrimSpace(memberStamp(env))
+	}
+
+	// A post with no name from an agent session is refused (actingchange.go).
+	if err := needName(env, e.Participant); err != nil {
+		return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 	}
 	if replyTo != "" {
 		e.ParentID, e.Thread = replyTo, replyTo
@@ -582,7 +599,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 			}
 		}
 
-		if err := checkWork(work, k, postedBy(event.Event{Identity: e.Identity, Via: e.Via}), replyTo, o.outcome, subject, stage, project, gate); err != nil {
+		if err := checkWork(work, k, postedBy(event.Event{Identity: e.Identity, Via: e.Via}), e.SessionID, e.Participant, replyTo, o.outcome, subject, stage, project, gate); err != nil {
 			return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 		}
 	}

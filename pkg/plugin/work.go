@@ -87,6 +87,7 @@ type WorkItem struct {
 	// counts only then, as on the board.
 	ByStamped bool      `json:"by_stamped,omitempty"`
 	BySn      string    `json:"by_session,omitempty"`
+	ByPt      string    `json:"by_participant,omitempty"` // the name it was opened under
 	Text      string    `json:"text"`
 	Subject   string    `json:"subject,omitempty"` // what an unprompted claim says it works on, as written
 	AtMs      int64     `json:"at_ms"`
@@ -139,7 +140,7 @@ type WorkPass struct {
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 13
+const workFoldVersion = 14
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -292,7 +293,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 		// A question is folded so it can be claimed and so an answer
 		// silences it, but it is not listed as work: Order is what
 		// `parley work` walks, and a question is talk, not a task.
-		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
+		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
 		return
 	case event.KindPostAnswer:
 		// The first answer ends the question for everyone else. A later
@@ -308,7 +309,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 	objective := postObjective(e)
 	switch e.Kind {
 	case event.KindPostRequest:
-		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
+		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
 		l.add(item)
 		item.setStage(stage, project, pos)
 		item.setObjective(objective)
@@ -326,7 +327,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 				return
 			}
 
-			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
+			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
 			l.add(item)
 			l.hold(item, e, pos)
 			item.setStage(stage, project, pos)
@@ -945,7 +946,7 @@ func postSubject(e event.Event) string {
 // work; the append is advisory. The fold decides which claim holds, and the
 // poster is told after the append (see claimOutcome), which is also the only
 // place that sees a claim another host's cache had not yet folded.
-func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, stage, project string, gate moveGate) error {
+func checkWork(l *workLog, kind event.Kind, actor, session, participant, replyTo, outcome, subject, stage, project string, gate moveGate) error {
 	if kind != event.KindPostClose && outcome != "" {
 		return errors.New("an outcome belongs on a close")
 	}
@@ -1021,6 +1022,10 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 			return errors.New(plainLine(why))
 		}
 
+		if err := otherSession(l, replyTo, session, participant, "move"); err != nil {
+			return err
+		}
+
 		if item := l.Items[l.Claims[replyTo]]; item != nil {
 			if why := gateRefusal(item, gate); why != "" {
 				return errors.New(why)
@@ -1043,9 +1048,67 @@ func checkWork(l *workLog, kind event.Kind, actor, replyTo, outcome, subject, st
 
 			return errors.New(plainLine(why))
 		}
+
+		if err := otherSession(l, replyTo, session, participant, "close"); err != nil {
+			return err
+		}
+
+		if err := closeOfHeldRequest(l, replyTo, actor, session, participant); err != nil {
+			return err
+		}
 	}
 
 	return nil
+}
+
+// otherSession refuses a move or a close of a claim by another session of
+// the holder's identity: one identity has many participants, and each holds
+// its own work. A session that differs from the holder's, with a name that
+// differs too, is another participant. A claim from before sessions and
+// names, or a resumed session with the same name, keeps the identity's rule.
+//
+// This is the check before a write, not the fold: an older client or a
+// direct write can still do it, and the board that statefs.ai folds stays
+// the same as parley's.
+func otherSession(l *workLog, replyTo, session, participant, verb string) error {
+	item := l.Items[l.Claims[replyTo]]
+	if item == nil || item.ClaimID != replyTo || item.State != WorkClaimed {
+		return nil
+	}
+
+	if differs(session, item.HoldSn) && differs(participant, item.HoldPt) {
+		return fmt.Errorf("that claim is held by %s in another session: only that session can %s it. Reply with a comment to coordinate, or ask it to close the claim as handed_over", holderLabel(item), verb)
+	}
+
+	return nil
+}
+
+// closeOfHeldRequest refuses the close of a request while another session
+// of the holder's identity holds its claim: closing the request would end
+// that session's work. The session or the name that wrote the request may
+// still close it, but only on a positive match: a side that the request
+// does not carry (a terminal, a script, a gateway, or a fold before 0.9.3)
+// proves nothing. Another identity keeps the rules for its own request.
+func closeOfHeldRequest(l *workLog, replyTo, actor, session, participant string) error {
+	item := l.Items[replyTo]
+	if item == nil || item.State != WorkClaimed || item.ClaimID == "" || actor != item.HoldID {
+		return nil
+	}
+
+	holder := differs(session, item.HoldSn) && differs(participant, item.HoldPt)
+	writer := sameValue(session, item.BySn) || sameValue(participant, item.ByPt)
+	if holder && !writer {
+		return fmt.Errorf("that request is claimed by %s in another session: closing it would end that work. Reply to the claim with a comment to coordinate, or ask that session to close its claim", holderLabel(item))
+	}
+
+	return nil
+}
+
+// sameValue says two client-written values are both present and the same
+// once trimmed and case-folded: the positive match that differs is not.
+func sameValue(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
 }
 
 // clone copies the log deeply enough to try a close on it.

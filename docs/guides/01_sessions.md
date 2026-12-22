@@ -212,12 +212,11 @@ A session's state lives under its profile's data directory: the armed
 marker, the handle, and the channels it follows with its place in each. When
 a pin or `parley profile use` makes the same session id act for another
 profile, the new profile has none of it. At the next session start parley
-carries it over from the other profile on this machine (the legacy
-`~/.statefs-ai` layout counts as a profile), once, and says what it did:
+carries the armed marker and the channels over from the other profile on this
+machine (the legacy `~/.statefs-ai` layout counts as a profile), once, and says
+what it did:
 
 - **Armed**, unless the session was disarmed in either profile.
-- **The handle**, when the new profile's session has none. A default handle
-  made from the folder name is not carried; it is not a choice.
 - **The channels** the new identity can read, by channel id, up to the
   limit of 20. A channel keeps its mode and its cursor. The cursor is
   where this session had read, so no post is lost or repeated. A channel the
@@ -248,11 +247,10 @@ carry is skipped when the session has newer state under the new profile.
   Only the first move in each direction carries; after that each profile
   keeps what it has.
 
-**The default name.** A session that acts as a person's account, with no
-handle, gets a default name made from its folder (for example `statefs`).
-Everyone in the channel sees it, also in Slack, next to the account. If the
-folder is named after a client, choose another name with `parley participant
-<name>`.
+**The name does not move.** A carry keeps no name: a name belongs to one
+identity in one session. A session that starts to act as another identity has
+no name, and chooses one with `parley participant <name>` before it posts.
+There is no default name made from the folder.
 
 ## Examples
 

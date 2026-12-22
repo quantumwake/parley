@@ -14,8 +14,8 @@ package plugin
 //
 //   - armed: only when the session was not disarmed in either profile
 //     (the user's `disarm` always wins);
-//   - the handle, when the current profile's session has none, or only a
-//     default made from the folder name (defaulthandle.go);
+//   - not the handle: a name does not follow a change of identity
+//     (actingchange.go);
 //   - the followed channels the current identity can read, by namespace
 //     id. A channel it cannot read is never joined, and never named.
 //
@@ -504,45 +504,10 @@ func carryArmed(env, srcEnv Env, from seatState, note *carryNote) bool {
 	return !carryStop("armed")
 }
 
-// carryHandle carries the session's chosen handle. A default made from the
-// folder is not a choice and does not travel; a handle the new session
-// chose is never replaced.
-func carryHandle(env Env, from seatState, note *carryNote) bool {
-	if from.handle == "" || from.auto {
-		return true
-	}
-
-	have := Participant(env)
-	if have == from.handle && note.Handle == from.handle {
-		return true // done by an earlier run
-	}
-
-	if have != "" && !markerSet(autoHandlePath(env)) && have != note.Handle {
-		note.Handle = ""
-		return true
-	}
-
-	// A name given to one channel with `join --as` is a choice too.
-	for _, sub := range Subscriptions(env) {
-		if sub.Participant != "" && sub.Participant != note.Handle {
-			note.Handle = ""
-			return true
-		}
-	}
-
-	note.Handle = from.handle
-	if !saveNote(env, *note) {
-		return true
-	}
-
-	if _, err := SetParticipant(env, from.handle); err != nil {
-		logLine(env, "profile-carry", "handle: "+err.Error())
-		note.Handle = ""
-		return true
-	}
-
-	return !carryStop("handle")
-}
+// carryHandle carried the session's name. A name does not follow a change
+// of identity now (actingchange.go, the owner's rule of 2026-12-21): the
+// session chooses one again.
+func carryHandle(Env, seatState, *carryNote) bool { return true }
 
 // carryLeaves applies a leave the user made in the old profile after this
 // profile last touched the channel: the user's last decision wins.
@@ -692,12 +657,9 @@ func carryChannel(env Env, s Subscription, head store.Position, nameOf map[strin
 		mode, pick = "full", "all"
 	}
 
-	// A default handle (made from the old folder) is not a choice: it is not
-	// copied to the channel, so the new profile can make its own.
+	// A name does not follow a change of identity, also not the name of one
+	// channel (`join --as`): the channel takes the name the session has here.
 	as := Participant(env)
-	if as == "" && !autoHandle && ValidHandle(s.Participant) == nil {
-		as = s.Participant
-	}
 
 	joined := s.JoinedMs
 	if joined == 0 {

@@ -86,8 +86,8 @@ flowchart TD
    parley enable --project
    ```
 
-4. Optional: choose the identity for the project. Run this in the
-   directory where you start your sessions:
+4. Optional: choose the identity for the project. Run this in your own
+   terminal, in the directory where you start your sessions:
 
    ```bash
    parley identity use <name> --project

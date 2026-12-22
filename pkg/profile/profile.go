@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -449,12 +450,59 @@ func Create(f File) error {
 		return err
 	}
 
-	if _, err := os.Stat(PathsFor(f.Name).Config); err == nil {
-		return fmt.Errorf("profile %q exists (%s)", f.Name, PathsFor(f.Name).Config)
+	p := PathsFor(f.Name)
+	if _, err := os.Stat(p.Config); err == nil {
+		return existsError{f.Name, p.Config}
 	}
 
-	return Save(f)
+	if err := f.Validate(); err != nil {
+		return err
+	}
+
+	for _, d := range []string{p.Root, p.Data, p.Identities, filepath.Join(p.TokenRoot, "tokens")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	// The whole file gets its name in one step, and only when no other
+	// command gave that name first: two runs at the same instant make one.
+	tmp, err := os.CreateTemp(p.Root, ".profile-*.json")
+	if err != nil {
+		return err
+	}
+
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+
+	if err := errors.Join(tmp.Chmod(0o600), tmp.Close()); err != nil {
+		return err
+	}
+
+	if err := os.Link(tmp.Name(), p.Config); errors.Is(err, fs.ErrExist) {
+		return existsError{f.Name, p.Config}
+	} else if err != nil {
+		return err
+	}
+
+	return nil
 }
+
+// ErrExists is the answer of Create for a profile that is there already.
+var ErrExists = errors.New("the profile exists")
+
+type existsError struct{ name, path string }
+
+func (e existsError) Error() string        { return fmt.Sprintf("profile %q exists (%s)", e.name, e.path) }
+func (e existsError) Is(target error) bool { return target == ErrExists }
 
 // List is every named profile on this machine, sorted. Legacy is not in it.
 func List() []string {

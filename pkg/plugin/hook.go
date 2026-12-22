@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/capture"
@@ -133,6 +134,18 @@ func HostSessionFromEnv() string {
 	return id
 }
 
+// AgentSessionFromEnv is the session that the agent host itself names, and
+// never PARLEY_SESSION. "" when no host names one.
+func AgentSessionFromEnv() string {
+	for _, k := range sessionVars {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" && k != "PARLEY_SESSION" {
+			return v
+		}
+	}
+
+	return antigravityConversationID(os.Getenv("ANTIGRAVITY_SOURCE_METADATA"))
+}
+
 // hostSession is HostSessionFromEnv and the variable it came from.
 func hostSession() (string, string) {
 	for _, k := range sessionVars {
@@ -175,6 +188,32 @@ func antigravityConversationID(meta string) string {
 		return ""
 	}
 	return strings.TrimSpace(body.Tool.ConversationID)
+}
+
+// newMachine says that nothing on this machine says who it acts as: no
+// profile, no choice of one, and no key. Only there does the start of a
+// session enroll itself, as a new container does. A person's machine is set
+// up by the person, and an agent cannot use the hook to set it up instead.
+func newMachine(env Env) bool {
+	if env.Profile.Named() || len(profile.List()) > 0 {
+		return false
+	}
+
+	for _, p := range []string{profile.DefaultPinPath(), env.IdentityPath, identityfile.DefaultPath()} {
+		if _, err := os.Stat(p); p != "" && err == nil {
+			return false
+		}
+	}
+
+	// The layout from before profiles: more keys, or a directory that a person
+	// chose. STATEFS_DIRECTORY of a container is not a choice of this machine.
+	if keys, _ := os.ReadDir(legacyIdentitiesRoot()); len(keys) > 0 {
+		return false
+	}
+
+	var c Config
+	b, err := os.ReadFile(legacyConfigPath())
+	return err != nil || json.Unmarshal(b, &c) != nil || c.Directory == ""
 }
 
 // EnvFromProcess reads the environment, then the config file written by
@@ -326,7 +365,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 	}
 
-	env = env.ResolveActing(in.SessionID, in.CWD)
+	env, pinnedBy := env.ActingPin(in.SessionID, in.CWD)
 
 	// Cursor runs the Claude Code plugin and, after setup, ~/.cursor/hooks.json.
 	// Grok can run Claude's hooks as well as ~/.grok/hooks/parley.json
@@ -337,6 +376,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	if (host == capture.HostCursor || host == capture.HostGrok) && !hookOnce(env, in) {
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, Output{}, stdout)
 	}
+
+	// A session keeps the identity it started with. When it changes anyway,
+	// its name does not follow, and it is told at its next start or prompt
+	// (actingchange.go). A name an older parley made from the folder goes.
+	holdStart(env, pinnedBy, in.CWD)
+	followActing(env, chosenBy(env, pinnedBy, in.CWD))
+	dropFolderName(env)
 
 	out := Output{}
 	author := authorOf(env)
@@ -456,7 +502,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	}
 
 	if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
-		out.AdditionalContext += recordMoveNotice(env, moveErr)
+		out.AdditionalContext = actingNotice(ctx, env, in.HookEventName != "SessionStart") + out.AdditionalContext + recordMoveNotice(env, moveErr)
 	}
 
 	hookPresence(env, hookStateFor(in.HookEventName, out.Decision == "block"), in.CWD, time.Now())
@@ -854,8 +900,7 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		carryProfileState(cctx, env)
 		cancelCarry()
 		n := inheritMachineFollows(env)
-		defaultHandle := ensureDefaultHandle(env, hintedCWD())
-		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. This project: `--project`. Machine default: no flag.", cmd)
+		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. For this project or the whole machine, ask the user: a person does that in their own terminal.", cmd)
 		if UsesOIDC(env) {
 			// One sign-in, no identity files: nothing to switch to.
 			switchIdentity = fmt.Sprintf(" This profile acts as its one sign-in (`%s`); there are no other identities to switch to.", LoginHint(env))
@@ -868,14 +913,11 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		if len(Subscriptions(env)) > 0 {
 			line += " This session follows conversations: " + listenAdvice(env, claude) + ". " + WorkGuide(cmd) + "."
 			line += resumedWait(env, cmd, claude)
-			line += noHandleYet(env, cmd)
 		}
 
 		line += carryNotice(env)
 		line += steContext(env)
-		if defaultHandle != "" {
-			line += defaultHandleNotice(defaultHandle, cmd)
-		}
+		line += rosterLine(env, cmd)
 
 		if s, ok := CheckServer(ctx, env, false); ok {
 			for _, n := range FloorNotices(s, ClientVersion) {
@@ -905,6 +947,10 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 
 	if env.EnrollURL == "" {
 		return "parley: this machine is not enrolled or signed in for this user. Ask the user to sign in to statefs.io in a terminal (`parley profile create statefs-io --auth oidc --use`, then `parley login`), or for an enrollment URL from their organization's admin to run `parley enroll <url>` (`parley status` shows the current setup); capture stays off until then."
+	}
+
+	if !newMachine(env) {
+		return "parley: STATEFS_ENROLL_URL enrolls only a new machine, with no profile and no key, and this one has them. Ask the user to run `parley enroll '<url>'` in their own terminal; capture stays off."
 	}
 
 	req, err := enroll.ParseURL(env.EnrollURL)

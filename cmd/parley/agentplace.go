@@ -44,6 +44,24 @@ func (a *agentPlace) flags(fs *flag.FlagSet) {
 	fs.StringVar(&a.sessionID, "session-id", "", "the same as --session with an id")
 }
 
+// ownSession is the session that this process is in. An agent session is the
+// one that its host names: PARLEY_SESSION on one command can name another.
+func ownSession() string {
+	if plugin.AgentHost() != "" {
+		return plugin.AgentSessionFromEnv()
+	}
+
+	return plugin.HostSessionFromEnv()
+}
+
+// noteOtherSession says that commands here act for another session than the one
+// that got the choice.
+func noteOtherSession(chosen string) {
+	if by := strings.TrimSpace(os.Getenv("PARLEY_SESSION")); by != "" && by != chosen {
+		fmt.Printf("note: PARLEY_SESSION is %s in this shell, so commands here act for that session and not for %s\n", by, chosen)
+	}
+}
+
 // check reads the flags once they are parsed, before anything is made.
 func (a *agentPlace) check(what string) error {
 	a.session = a.session || a.sessionID != ""
@@ -65,7 +83,7 @@ func (a *agentPlace) check(what string) error {
 	}
 
 	if a.sessionID == "" {
-		a.sessionID = plugin.HostSessionFromEnv()
+		a.sessionID = ownSession()
 	}
 
 	if id, ok := plugin.ThisTerminal(); a.sessionID == "" && ok {
@@ -150,9 +168,9 @@ func (a agentPlace) putAndSay(name string, out io.Writer) error {
 func (a agentPlace) say(name string, out io.Writer) {
 	switch {
 	case a.use:
-		fmt.Fprintf(out, "%s is now the machine default\n", name)
+		fmt.Fprintf(out, "%s is now the machine default. An agent session that is open now keeps its identity; a new one uses %s\n", name, name)
 	case a.project:
-		fmt.Fprintf(out, "it is used in %s (%s). The machine default is as it was\n", a.dir, profile.ProjectFile)
+		fmt.Fprintf(out, "it is used in %s (%s). The machine default is as it was. An agent session that is open there now keeps its identity; a new one uses %s\n", a.dir, profile.ProjectFile, name)
 	case a.terminal:
 		fmt.Fprintln(out, "it is used by the agents that you start in this terminal. The machine default is as it was")
 	case a.session:

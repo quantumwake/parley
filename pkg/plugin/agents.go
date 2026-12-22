@@ -187,27 +187,37 @@ func Agents(ctx context.Context, env Env) ([]AgentSeat, error) {
 	return out, nil
 }
 
-// EndAgent removes an agent's seat. The directory keeps a seat that owns
-// channels, so that nobody loses them; its keys are revoked then, which ends
-// its sign-in all the same. seatStays says that this is what happened.
-func EndAgent(ctx context.Context, env Env, username string) (seatStays bool, err error) {
-	err = actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/members/"+url.PathEscape(username), nil, nil)
+// Ended is what is left of an agent.
+type Ended struct {
+	SeatStays  bool // only its keys are revoked
+	Namespaces int  // what it owned, when the directory says so. They stay
+}
+
+// EndAgent removes an agent's seat. The directory removes one that owns
+// channels when a live sponsor can take them over. In all other cases, and
+// before statefs v0.8.0, it keeps the seat, so that nobody loses the channels;
+// its keys are revoked then, which ends its sign-in all the same.
+func EndAgent(ctx context.Context, env Env, username string) (Ended, error) {
+	var gone struct {
+		Namespaces int `json:"namespaces"`
+	}
+	err := actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/members/"+url.PathEscape(username), nil, &gone)
 	if DirectoryCode(err) != "seat_owns_namespaces" {
-		return false, err
+		return Ended{Namespaces: gone.Namespaces}, err
 	}
 
 	keys, err := AgentKeys(ctx, env, username)
 	if err != nil {
-		return true, err
+		return Ended{SeatStays: true}, err
 	}
 
 	for _, k := range keys {
 		if err := EndAgentKey(ctx, env, username, k.ID); err != nil {
-			return true, err
+			return Ended{SeatStays: true}, err
 		}
 	}
 
-	return true, nil
+	return Ended{SeatStays: true}, nil
 }
 
 // SponsorAway is true when the directory stopped an agent because the person

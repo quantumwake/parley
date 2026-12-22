@@ -21,7 +21,7 @@ Four switches can decide. The first one that says something wins:
 |---|---|---|---|
 | 1 | `PARLEY_FEATURES=a,b` | you, in the environment | one process; it names every feature that is on |
 | 2 | `.parley-features` in the project | `parley enable <name> --project` | the project, for `ste`, `route-cache` and `ticket-cache` |
-| 3 | the config's `features` and `features_off` | `parley enable <name>`, `parley disable <name>` | this machine |
+| 3 | the config's `features` and `features_off` | `parley enable <name>`, `parley disable <name>` | this machine (a person or a script; an agent session uses `--project`) |
 | 4 | the feature's default | parley | every machine that said nothing |
 
 ```

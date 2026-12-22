@@ -190,6 +190,11 @@ func TestAgentSessionWritesAsAnotherIdentity(t *testing.T) {
 				r.home = env
 			}
 
+			// An agent session on an agent key posts with a name (actingchange.go).
+			if _, err := SetParticipant(env, "mac-agent"); err != nil {
+				t.Fatal(err)
+			}
+
 			SetActAs(c.flags)
 			if c.deleg != nil {
 				allow(t, *c.deleg)

@@ -97,6 +97,27 @@ func atTerminal(what string) error {
 	return nil
 }
 
+// notForAgent refuses an agent session that would change what other sessions
+// use: who they act as, and where they record and read. A script can still
+// change it, so this asks for no terminal.
+func notForAgent(what string) error {
+	if plugin.AgentHost() == "" {
+		return nil
+	}
+
+	return atTerminal(what)
+}
+
+// agentProfileUsers says what uses the profile of env besides this session, or "".
+// The layout from before profiles is the machine's.
+func agentProfileUsers(env plugin.Env) string {
+	if !env.Profile.Named() {
+		return "this machine"
+	}
+
+	return profile.UsedBy(env.Profile.Name, ownSession(), mustGetwd())
+}
+
 // signIn is `parley login` for the profile. Tests replace it.
 var signIn = func(ctx context.Context, env plugin.Env, p *prompt, out io.Writer) error {
 	return login(ctx, env, []oidcauth.Option{oidcauth.WithPrompt(os.Stderr)}, "", p, out)
@@ -650,17 +671,25 @@ func agentRemove(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 		}
 	}
 
-	stays, err := plugin.EndAgent(ctx, env, agent)
+	ended, err := plugin.EndAgent(ctx, env, agent)
 	if err != nil {
 		return fmt.Errorf("agent remove: %w", err)
 	}
 
-	if stays {
-		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", agent, whose)
+	if ended.SeatStays {
+		fmt.Fprintf(out, "the keys of %s (%s) are revoked.\n", plainText(agent), plainText(whose))
 		fmt.Fprintln(out, "Its seat stays, because it owns channels. What it already holds works for some minutes, and an agent that works against you can use them to add a key to itself and go on.")
 		fmt.Fprintln(out, "Only the end of the seat stops it for sure. For that, an operator of the directory gives its channels another owner; then run this command again.")
 	} else {
 		fmt.Fprintf(out, "agent %s (%s) is removed\n", agent, whose)
+		if n := ended.Namespaces; n > 0 {
+			who := "you"
+			if by := agents[i].Sponsor; by != plugin.MyClaims(ctx, env).Sub {
+				who = plainText(by)
+			}
+
+			fmt.Fprintf(out, "It owned %d of the channels and recordings here. They stay, and %s can still open them.\n", n, who)
+		}
 	}
 
 	if prof := here[agent]; prof != "" {

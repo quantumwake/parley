@@ -31,11 +31,23 @@ package main
 // plugin.EnvFromProcess: a pin must never change what `identity use`
 // writes, nor which profile an enrolment lands in.
 
-import "github.com/quantumwake/parley/pkg/plugin"
+import (
+	"fmt"
+	"os"
+
+	"github.com/quantumwake/parley/pkg/plugin"
+)
 
 // actingEnv is the identity a plain command acts as when no --identity
 // flag names one.
-func actingEnv() plugin.Env { return plugin.ActingEnv(plugin.EnvFromProcess()) }
+func actingEnv() plugin.Env {
+	env := plugin.EnvFromProcess()
+	if path := plugin.SessionOrgIgnored(env); path != "" {
+		fmt.Fprintf(os.Stderr, "parley: note: %s does not hold the name of an organization, so this session acts in the organization of profile %s\n", path, env.Profile.Name)
+	}
+
+	return plugin.ActingEnv(env)
+}
 
 // actingEnvAs is actingEnv, unless identity (a command's --identity flag)
 // names one: then it is the profile's env acting as that file, with no pin

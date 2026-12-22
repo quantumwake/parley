@@ -207,6 +207,7 @@ func styleHelp(p *termui.Printer, text string) string {
 
 // unknownCommand says which command was not found, and the nearest ones.
 func unknownCommand(w io.Writer, name string) {
+	name = withoutLinks(name, []string{name}) // a link that was pasted without its command
 	fmt.Fprintf(w, "parley: there is no command %q%s\n", name, didYouMean(name))
 }
 

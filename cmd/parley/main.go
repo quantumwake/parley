@@ -27,7 +27,9 @@ import (
 	"github.com/quantumwake/parley/pkg/kindrun"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/tui"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
 //go:embed VERSION
@@ -90,12 +92,7 @@ func main() {
 			out = os.Stdout
 		}
 
-		if err := cmdHelp(asked, out); err != nil {
-			termui.Error(os.Stderr, err)
-			os.Exit(2)
-		}
-
-		os.Exit(0)
+		os.Exit(runHelp(asked, out, os.Stderr))
 	}
 
 	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
@@ -158,6 +155,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "participant":
 		err = cmdParticipant(os.Args[2:])
+	case "roster":
+		err = cmdRoster(os.Args[2:])
 	case "features":
 		err = cmdFeatures(os.Args[2:])
 	case "enable":
@@ -232,7 +231,7 @@ func main() {
 	}
 
 	if err != nil {
-		termui.Error(os.Stderr, err)
+		termui.Error(os.Stderr, readable(err))
 		if plugin.NoSeat(err) {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
@@ -248,6 +247,30 @@ func main() {
 
 		os.Exit(4)
 	}
+}
+
+// runHelp is help that was asked for, and its exit code. An error says no link.
+func runHelp(asked []string, out, errs io.Writer) int {
+	if err := cmdHelp(asked, out); err != nil {
+		termui.Error(errs, errors.New(withoutLinks(err.Error(), asked)))
+		return 2
+	}
+
+	return 0
+}
+
+// readable is err for a person: no error shows an enrollment token, or a link
+// of this command that is written in another way.
+func readable(err error) error { return errors.New(withoutLinks(err.Error(), os.Args[1:])) }
+
+func withoutLinks(s string, args []string) string {
+	for _, a := range args {
+		if i := strings.Index(a, "http"); i >= 0 && strings.Contains(a, "/enroll") {
+			s = strings.ReplaceAll(s, a[i:], "<link>")
+		}
+	}
+
+	return enroll.Hide(s)
 }
 
 // usageText is the whole help text.
@@ -304,7 +327,7 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
 ORGANIZATIONS (an oidc profile at a directory with accounts: a sign-in is an account, acting in one
 organization, which the profile's tenant remembers)
   parley org list               the account's organizations; * is the one this profile uses
-  parley org use <slug>         act in another of them
+  parley org use <slug>         act in another of them (--session: this session only)
   parley org create "<name>"    a new organization, with you as its admin   [--slug S]
   parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
   parley org invite             (an admin) invite a person into this organization; prints the link
@@ -319,9 +342,11 @@ organization, which the profile's tenant remembers)
                                 It signs you in first when that is necessary
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
+                                 with its enrollment link, no sign-in is necessary: attach '<link>', or
+                                 --link, which takes PARLEY_ENROLL_URL or asks for it
                                  [--project | --session [ID] | --default]
   parley agent list             your agents, where each was made, and its profile here   [--all]
-  parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
+  parley agent remove <agent>   end an agent: its seat, or its keys when the directory keeps the seat   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs client (refreshing it when
                                 due); never signs in: with no usable sign-in it exits 3
@@ -378,7 +403,12 @@ SETUP
                                   --channels  the per-conversation counts it used to show
   parley participant [name]     the handle this session speaks under — what others see instead of
                                 this machine's identity; setting it updates every conversation
-                                already followed, and later joins inherit it
+                                already followed, and later joins inherit it. With a roster, the name
+                                must be in it, and the session acts as the name's identity
+  parley roster                 the names of the participants on this machine, their identities, and
+                                which live session uses each one. The user changes it:
+                                  parley roster add <name> --identity <profile>[/<identity>] (can repeat)
+                                  parley roster remove <name> [--identity <profile>[/<identity>]]
   parley whoami                 prove the identity can log in, and say what type it is: its kind
                                 (person, agent, service or application), tenant or organization,
                                 profile, and auth
@@ -640,6 +670,7 @@ func enrollWith(ctx context.Context, args []string, next bool) error {
 		return fmt.Errorf("profile %s: %w (%s)", env.Profile.Name, plugin.ErrOIDCEnroll, plugin.LoginHint(env))
 	}
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // main says the error, without the link
 	directory := fs.String("directory", env.Directory, "directory base URL when the token is bare (default: the config from enroll)")
 	label := fs.String("label", "", "label for the registered key (default statefs-ai@hostname)")
 	out := fs.String("out", enrollOutDefault(env), "identity file path (default ~/.statefs/identity, or the profile's identity)")
@@ -675,6 +706,7 @@ func enrollWith(ctx context.Context, args []string, next bool) error {
 		*out = plugin.IdentityArg(*name)
 	}
 
+	cur := plugin.LoadConfig()
 	opts := enroll.Options{Label: *label, Path: *out, Reset: *reset, Caps: splitCaps(*caps), HTTP: env.HTTPClient(30 * time.Second)}
 	// A file is read up front; a prompt only when the link or the directory
 	// says the token is protected.
@@ -684,6 +716,10 @@ func enrollWith(ctx context.Context, args []string, next bool) error {
 		}
 	}
 	opts.Prompt = func() (string, error) { return readPassphrase("") }
+
+	if err := enrollForPerson(env, cur, *out, *makeDefault); err != nil {
+		return err
+	}
 
 	res, err := enroll.Enroll(ctx, req, opts)
 	if err != nil {
@@ -712,7 +748,6 @@ func enrollWith(ctx context.Context, args []string, next bool) error {
 	// pin applies (acting.go). An enrollment into another path (a swarm
 	// agent, a manage key) must not hijack it: only the default path, a
 	// missing default, or --default writes the config.
-	cur := plugin.LoadConfig()
 	isDefaultPath := res.Path == plugin.DefaultIdentityPath(env)
 	if *makeDefault || isDefaultPath || cur.Identity == "" {
 		// A link from an installation's portal may name a statefs.ai. It
@@ -849,6 +884,53 @@ func enrollOutDefault(env plugin.Env) string {
 	return os.Getenv("STATEFS_KEY_FILE")
 }
 
+// enrollForPerson refuses an agent session that would say who the machine acts
+// as. It can still make the first key of a profile that the command names.
+func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault bool) error {
+	if out == "" {
+		out = identityfile.DefaultPath()
+	}
+
+	err := notForAgent("the identity that this machine acts as")
+	if err == nil {
+		return nil
+	}
+
+	// An agent writes only a new key, and only into the profile it acts in.
+	if !plugin.InIdentityFolder(env, out) {
+		return notForAgent("a key outside the keys of profile " + env.Profile.Label())
+	}
+
+	if _, serr := os.Stat(out); serr == nil {
+		return notForAgent("a key that is there already (" + out + ")")
+	}
+
+	// The first enrollment also says the directory of a profile with none.
+	// A disk that ignores capitals (macOS, Windows) takes identities/Default as
+	// identities/default. A refusal too many is safe.
+	isDefault := makeDefault || strings.EqualFold(absFile(out), absFile(plugin.DefaultIdentityPath(env))) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
+	if !isDefault {
+		return nil
+	}
+
+	// The first key of a profile that nothing uses yet.
+	named := env.Profile.Named() && (env.Profile.Source == profile.SourceFlag || env.Profile.Source == profile.SourceEnv)
+	if _, serr := os.Stat(env.IdentityPath); named && os.IsNotExist(serr) && agentProfileUsers(env) == "" {
+		return nil
+	}
+
+	return fmt.Errorf("%w. For a key that nothing uses yet: parley profile create <name> --auth keypair --directory <URL>, then parley --profile <name> enroll", err)
+}
+
+// absFile is path as an absolute, clean path; path itself when that fails.
+func absFile(path string) string {
+	if a, err := filepath.Abs(path); err == nil {
+		return a
+	}
+
+	return path
+}
+
 func enrollTenantDefault(env plugin.Env) string {
 	if env.Profile.Named() {
 		return env.Tenant
@@ -931,7 +1013,7 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		fs := flag.NewFlagSet("identity use", flag.ContinueOnError)
 		tenant := fs.String("tenant", "", "acting tenant for this identity (default: none)")
 		session := fs.Bool("session", false, "this session only (not the machine default)")
-		sessionID := fs.String("session-id", plugin.SessionFromEnv(), "session id for --session")
+		sessionID := fs.String("session-id", "", "session id for --session (default: this session)")
 		project := fs.Bool("project", false, "this working directory (.parley-identity); works in Claude, Grok, Codex, Antigravity, Cursor")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -945,6 +1027,15 @@ func cmdIdentity(ctx context.Context, args []string) error {
 			return errors.New("identity use needs one name or path (parley identity list)")
 		}
 
+		// An agent chooses for its own session only, as in `profile use`. A
+		// script can still choose the rest.
+		host := ownSession()
+		if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
+			if err := notForAgent("the identity of a project, another session or this machine"); err != nil {
+				return err
+			}
+		}
+
 		id, err := plugin.ResolveIdentity(positional[0])
 		if err != nil {
 			return err
@@ -952,6 +1043,10 @@ func cmdIdentity(ctx context.Context, args []string) error {
 
 		if *session {
 			sid := *sessionID
+			if sid == "" {
+				sid = host
+			}
+
 			if sid == "" {
 				sid = plugin.SessionFromEnv()
 			}
@@ -962,6 +1057,7 @@ func cmdIdentity(ctx context.Context, args []string) error {
 				return err
 			}
 			fmt.Printf("this session acts as %s (%s)\n", id.Username, id.Name)
+			noteOtherSession(sid)
 		}
 		if *project {
 			cwd, err := os.Getwd()
@@ -1005,6 +1101,12 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if used := plugin.KeyUse(env, id, ownSession(), mustGetwd()); used != "" {
+			if err := notForAgent(used); err != nil {
+				return err
+			}
+		}
+
 		if err := plugin.ConfirmIdentityRemoval(id, *force, *yes, os.Stdin, os.Stderr); err != nil {
 			return err
 		}
@@ -1547,16 +1649,28 @@ func cmdConfig(args []string) error {
 	}
 
 	cfg := plugin.LoadConfig()
-	set := false
+	set, moved := false, ""
 	fs.Visit(func(f *flag.Flag) {
 		set = true
+		what := "the delivery gates of this machine or profile" // they judge the posts of each session
 		switch f.Name {
 		case "directory":
-			cfg.Directory = strings.TrimRight(*dir, "/")
+			cfg.Directory, what = strings.TrimRight(*dir, "/"), "the directory of this machine or profile"
 		case "statefs-ai":
-			cfg.StatefsAI = strings.TrimRight(*ai, "/")
+			cfg.StatefsAI, what = strings.TrimRight(*ai, "/"), "the statefs.ai address of this machine or profile"
+		}
+
+		if moved == "" {
+			moved = what
 		}
 	})
+
+	// Nothing is saved yet, so a gate on the same line is not saved either.
+	if moved != "" {
+		if err := notForAgent(moved); err != nil {
+			return err
+		}
+	}
 
 	// Clearing comes first whatever the order on the command line, so
 	// `--no-gates --gate x=y` means what it looks like: replace them.
@@ -1711,7 +1825,10 @@ func statusFacts(ctx context.Context, env plugin.Env, w io.Writer) {
 	fmt.Fprintf(w, "directory:  %s\n", orNone(acting.Directory))
 	fmt.Fprintf(w, "statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
 	statusIdentity(ctx, acting, w)
-	if pinnedBy != "" {
+	switch {
+	case pinnedBy == plugin.PinnedBySessionOrg:
+		fmt.Fprintf(w, "pinned:     %s, %s (the profile's own is %s)\n", pinnedBy, acting.Tenant, orNone(env.Tenant))
+	case pinnedBy != "":
 		fmt.Fprintf(w, "pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
 	}
 
