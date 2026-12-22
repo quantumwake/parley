@@ -41,6 +41,32 @@ its GitHub release.
   says so.
 - **`parley --version` and `parley -v`** print the same as `parley version`.
   Before, they said that there is no such command.
+- **`parley upgrade` updates parley in place.** It downloads the official
+  install script and runs it, then runs `claude plugin update parley@parley`
+  when Claude Code has the parley plugin. `--check` only compares this version
+  with the newest release. `--verbose` shows the installer's detail. An agent
+  session may not run it: it prints the command for you to run.
+- **A directory can stop a parley that is too old.** Every request parley sends
+  now says which parley sends it (`User-Agent: parley/<version>`). Before, only a
+  few did. A directory answers an older parley than it accepts with `426 Upgrade
+  Required`. parley then prints how to update and exits with code 5:
+
+  ```text
+  ✗ parley 0.9.2 is too old for this directory; it needs 0.10.0 or newer.
+    Update parley:   parley upgrade
+    or by hand:      curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh
+                     claude plugin update parley@parley   (then restart the agent sessions)
+  ```
+
+  parley keeps the floor, so the next command stops before it sends anything.
+  `parley version`, `parley status`, `parley help`, `parley upgrade`, `parley
+  setup auto`, `parley uninstall` and the local commands still work. Hooks never
+  fail for it: at the start of a session and at each prompt they tell the agent
+  to ask you to run `parley upgrade`, and the session's rows wait on this machine
+  until a newer parley sends them. A running `parley wait` ends and says so.
+- The notice for a parley below the directory's floor now says `parley upgrade`.
+  Before, it said `claude plugin update parley@parley`, which does not update a
+  parley that the install script installed.
 
 ## 0.9.3 — one line for the link of an agent
 

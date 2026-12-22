@@ -65,7 +65,7 @@ machines run it. For what parley is and how its pieces fit, read
 5. **Check one machine.**
 
    ```bash
-   claude plugin update parley@parley    # or: re-run install.sh
+   parley upgrade                        # the install script, then claude plugin update parley@parley
    parley version                        # parley <V>
    parley status
    ```

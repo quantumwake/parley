@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/kindrun"
@@ -36,6 +37,10 @@ import (
 var version string
 
 func main() {
+	// Every request says which parley sends it (pkg/clientver), the gate's
+	// and help's included, so the version is known before anything runs.
+	plugin.ClientVersion = strings.TrimSpace(version)
+
 	// The approval gate reads a command line that can hold flags of its own
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
@@ -80,7 +85,7 @@ func main() {
 	// The fence goes up before anything can dial, and the default transport
 	// is the fenced one, so a client nobody listed is fenced too.
 	netfence.Set(plugin.CurrentProfile().Policy())
-	http.DefaultTransport = netfence.Transport()
+	http.DefaultTransport = clientver.Wrap(netfence.Transport())
 
 	// Help for `approve check`, wherever the words stand, is a usage line and
 	// exit 2, never 0 (approveHelp).
@@ -110,7 +115,6 @@ func main() {
 		os.Exit(0)
 	}
 
-	plugin.ClientVersion = strings.TrimSpace(version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var exit int // the exit code of a command that answers by it (parley approve check)
@@ -227,6 +231,8 @@ func main() {
 		err = cmdVersion(ctx, os.Args[2:])
 	case "upgrade-check":
 		err = cmdUpgradeCheck(ctx)
+	case "upgrade":
+		err = cmdUpgrade(ctx, os.Args[2:])
 	default:
 		unknownCommand(os.Stderr, os.Args[1])
 		_ = cmdHelp(nil, os.Stderr)
@@ -235,6 +241,22 @@ func main() {
 
 	if err == nil && exit != 0 {
 		os.Exit(exit)
+	}
+
+	// This parley is too old for its directory: the directory said so, or
+	// the floor it is known to have stopped the command before it sent
+	// anything. A failure in a process that met a 426 is that too, however
+	// the caller wrapped it.
+	if err != nil {
+		if e, ok := clientver.AsTooOld(err); ok {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
+
+		if e := clientver.Tripped(); e != nil {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
 	}
 
 	if err != nil && plugin.SessionSeatEnded(plugin.EnvFromProcess(), err) {
@@ -411,6 +433,12 @@ SETUP
                                 it would remove. Nothing is deleted.
                                   --yes  remove them. Identities and the recorded
                                   sessions in ~/.statefs-ai stay either way
+  parley upgrade                update parley in place: run the official install script, then
+                                claude plugin update parley@parley when Claude Code has the plugin.
+                                Restart the agent sessions after it. A person runs it, not an agent
+                                session (that prints the command for the person)
+                                  --check  only compare this version with the newest release
+                                  --verbose  the installer's detail too
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
@@ -614,6 +642,8 @@ Session:   PARLEY_SESSION, else the host's (CLAUDE_CODE_SESSION_ID, GROK_SESSION
            its wait and read show every post but its own and take nothing from agent sessions.
            A recurring job keeps one session and cursor by setting PARLEY_SESSION to a fixed UUID.
            parley whoami and parley status print it; guide: docs/guides/01_sessions.md
+Exit:      0 done, 2 usage, 3 sign in or enroll first, 4 any other error, 5 this parley is too
+           old for the directory (parley upgrade)
 `
 }
 
@@ -2206,6 +2236,13 @@ func reenrolled(cur plugin.Config, directory, identity, tenant, statefsAI string
 // command, so a stale cache is refreshed inline under a short timeout; a
 // failure says nothing.
 func statusUpgrade(ctx context.Context, env plugin.Env, w io.Writer) {
+	// Too old for the directory says the one thing to do; status itself
+	// still reports, and exits 0.
+	if stop := plugin.FloorStop(env); stop != nil {
+		fmt.Fprintf(w, "upgrade:    %s: run `%s`\n", stop.Error(), clientver.UpgradeCommand)
+		return
+	}
+
 	plugin.RefreshUpgrade(ctx, env)
 	cur := strings.TrimSpace(version)
 	if n := plugin.UpdateNotice(env, cur); n != "" {

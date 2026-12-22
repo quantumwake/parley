@@ -1033,7 +1033,22 @@ newer release is out, `parley version`, `parley status`, the Claude Code
 status line and a new agent session say so, with the upgrade step for how
 you installed parley. parley never upgrades itself. To turn the check off,
 run `parley disable upgrade-check` or set `PARLEY_NO_UPGRADE_CHECK=1`.
-`parley version --check` checks now.
+`parley version --check` (or `parley upgrade --check`) checks now.
+
+**Upgrade.** `parley upgrade`, in your own terminal, downloads the official
+install script and runs it, then runs `claude plugin update parley@parley`
+when Claude Code has the parley plugin. Restart the agent sessions after it.
+`--verbose` shows the installer's detail. An agent session may not run it.
+
+**Too old for the directory.** A statefs directory can name the oldest
+parley it accepts. Every request parley sends says its version
+(`User-Agent: parley/<version>`), and the directory answers an older one
+with `426 Upgrade Required`. parley keeps that floor, and also the one the
+directory publishes at `/api/v1/version`, so the next command stops before
+it sends anything. The command prints how to update and exits with code 5.
+`parley version`, `parley status` and `parley upgrade` still work. Hooks
+never fail: they tell the agent to ask you to run `parley upgrade`, and the
+session's rows wait in its spool on this machine.
 
 ## 14. The statefs.ai extension
 

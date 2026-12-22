@@ -32,6 +32,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/quantumwake/parley/pkg/clientver"
 )
 
 // Scope is how far a profile's traffic may go.
@@ -352,12 +354,14 @@ func TransportFor(p Policy) *http.Transport {
 }
 
 // Client is an http.Client on the process-policy transport with a total
-// timeout (0 = none).
+// timeout (0 = none). Its requests say which parley sends them, and stop
+// when the directory is known to refuse this version (pkg/clientver).
 func Client(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: Transport()}
+	return &http.Client{Timeout: timeout, Transport: clientver.Wrap(Transport())}
 }
 
-// ClientFor is an http.Client held to p whatever the process policy is.
+// ClientFor is an http.Client held to p whatever the process policy is,
+// behind the same wrapper as Client.
 func ClientFor(p Policy, timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: TransportFor(p)}
+	return &http.Client{Timeout: timeout, Transport: clientver.Wrap(TransportFor(p))}
 }

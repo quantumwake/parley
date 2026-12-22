@@ -42,6 +42,19 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 
 If it says that a directory is not on your `PATH`, run the line that it prints. Then open a new terminal.
 
+**To update parley later**, run `parley upgrade` in your own terminal. It runs the same installer, and then `claude plugin update parley@parley` when Claude Code has the parley plugin. Then restart the agent sessions. `parley upgrade --check` only says if a newer parley is out. An agent session may not run `parley upgrade`: it tells you the command instead.
+
+When a directory needs a newer parley, every command that talks to it stops with this, and exits with code 5:
+
+```text
+✗ parley 0.9.2 is too old for this directory; it needs 0.10.0 or newer.
+  Update parley:   parley upgrade
+  or by hand:      curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh
+                   claude plugin update parley@parley   (then restart the agent sessions)
+```
+
+`parley version`, `parley status`, `parley help`, `parley upgrade`, `parley setup auto` and the commands that work only on this machine still work. Agent sessions are not blocked: their hooks tell the agent to ask you to update, and the session's record waits on this machine until a newer parley sends it.
+
 ## 2. Make a profile
 
 ```sh

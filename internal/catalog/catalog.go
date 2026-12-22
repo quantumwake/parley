@@ -55,6 +55,7 @@ var Commands = []Command{
 	{Name: "settings", Group: GroupStart, Short: "on or off, recording, features: every setting in one place"},
 	{Name: "tui", Group: GroupStart, Short: "the screens: accounts, channels, command search", Outside: true},
 	{Name: "version", Group: GroupStart, Short: "this version; --check looks for a newer one"},
+	{Name: "upgrade", Group: GroupStart, Short: "update parley, and its Claude Code plugin", Terminal: true, Ask: true},
 
 	{Name: "accounts use", Args: "<profile>", Group: GroupAccounts, Short: "choose the profile: for this machine, a project or a session", Ask: true},
 	{Name: "accounts agent", Args: "create|attach|list|remove", Group: GroupAccounts, Short: "agents with a key of their own: make, use or end one", AskMore: true},

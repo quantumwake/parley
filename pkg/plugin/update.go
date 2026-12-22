@@ -524,6 +524,13 @@ func within(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// ClaudePluginInstalled reports whether Claude Code's plugin registry in
+// this user's home lists parley@parley (`parley upgrade` updates it then).
+func ClaudePluginInstalled() bool {
+	home, _ := os.UserHomeDir()
+	return claudePluginInstalled(home)
+}
+
 // claudePluginInstalled reports whether Claude Code's plugin registry lists
 // parley@parley.
 func claudePluginInstalled(home string) bool {
