@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 )
 
 // Every line of a box is as wide as the box: a long line is cut, a short one
@@ -152,5 +155,43 @@ func TestTheCursorComesBackFromTheOrganizations(t *testing.T) {
 	next, _ := m.accountUpdate(accountDoneMsg{what: "organization x", out: "using x"})
 	if got := next.(model); got.cursor != 0 || got.as.orgsOpen {
 		t.Errorf("cursor %d, open %v", got.cursor, got.as.orgsOpen)
+	}
+}
+
+// A folder whose .parley-profile names a profile that this machine does not
+// have: the tab names the profile and the file, says what to do, and shows
+// no "refused:" label.
+func TestAFolderThatAsksForAMissingProfile(t *testing.T) {
+	identitiesWorld(t)
+	t.Setenv("PARLEY_PROFILE", "") // the world chooses kind; here the folder chooses
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, profile.ProjectFile), []byte("statefs-engineer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(dir)
+	env := plugin.EnvFromProcess()
+	if env.Profile.Err == nil {
+		t.Fatalf("the missing profile was not refused: %+v %q", env.Profile, env.Profile.Label())
+	}
+
+	m := model{env: env, view: viewIdentities, width: 120, height: 60}.readAccounts()
+	view := xansi.Strip(m.View())
+	for _, want := range []string{"asked for here, and not on this machine", "╭─ Sign-in · statefs-engineer",
+		"This folder (.parley-profile) asks for the profile statefs-engineer, and this machine has no", "n make a profile named statefs-engineer",
+		"or remove .parley-profile: then the machine default is used",
+		"p on another profile: use it in this project instead", "kind", "sso"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the tab does not say %q:\n%s", want, view)
+		}
+	}
+
+	if strings.Contains(view, "refused:") {
+		t.Errorf("the tab shows a refused: label:\n%s", view)
+	}
+
+	first := model{env: env, view: viewList}.opening()
+	if first.view != viewIdentities || !strings.Contains(first.flash, "the profile statefs-engineer cannot be used here") {
+		t.Errorf("the first screen: view %d, %q", first.view, first.flash)
 	}
 }

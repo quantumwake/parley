@@ -599,6 +599,9 @@ func (m model) opening() model {
 	switch {
 	case firstRun(m.env):
 		return m.newProfile(true)
+	case m.env.Profile.Err != nil:
+		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
+		m.flash = "the profile " + profileName(m.env.Profile) + " cannot be used here: the Sign-in box says why and what to do"
 	case !HasProfile(m.env):
 		m.view, m.ids = viewIdentities, identityRows(m.env, m.env)
 		m.flash = "no profile is chosen here: enter opens one, u uses it for this machine"

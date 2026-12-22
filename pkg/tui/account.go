@@ -25,8 +25,11 @@ package tui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,6 +37,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/tui/widget"
 )
 
@@ -336,6 +340,10 @@ func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // accountPanel is the body of the Sign-in box.
 func (m model) accountPanel(width int) string {
 	env := m.env
+	if env.Profile.Err != nil {
+		return refusedProfile(env.Profile, width)
+	}
+
 	var b strings.Builder
 	row := func(k, v string) { b.WriteString("  " + cellPlain(k, 14) + v + "\n") }
 	row("profile", amber.Render(env.Profile.Label())+dim.Render(" ("+plugin.AuthKind(env)+")"))
@@ -362,6 +370,82 @@ func (m model) accountPanel(width int) string {
 	}
 
 	return b.String()
+}
+
+// profileName is the name of a profile for a person: its own name even when
+// it cannot be used (Label says "refused:<name>").
+func profileName(p plugin.Profile) string {
+	if p.Err != nil && p.Name != "" {
+		return p.Name
+	}
+
+	return p.Label()
+}
+
+// refusedProfile says why the profile in use cannot be used, and what to do.
+// The usual case: a project file (.parley-profile) names a profile that this
+// machine does not have.
+func refusedProfile(p plugin.Profile, width int) string {
+	name := profileName(p)
+	where := "This session"
+	switch p.Source {
+	case profile.SourceProject:
+		where = "This folder"
+	case profile.SourceDefault:
+		where = "This machine"
+	case profile.SourceEnv, profile.SourceFlag:
+		where = "This command"
+	}
+
+	pin := shortPath(p.Pin)
+	if pin != "" {
+		where += " (" + pin + ")"
+	}
+
+	say := where + " asks for the profile " + name + ", and it cannot be used: " + firstLine(p.Err.Error()) + "."
+	if errors.Is(p.Err, profile.ErrNotFound) {
+		say = where + " asks for the profile " + name + ", and this machine has no profile with that name."
+	}
+
+	var b strings.Builder
+	for _, l := range wrapWords(say, boxInner(width)-4) {
+		b.WriteString("  " + amber.Render(l) + "\n")
+	}
+
+	b.WriteString("\n" + dim.Render("  What you can do:") + "\n")
+	b.WriteString("  " + keyLine([2]string{"n", "make a profile named " + name}) + "\n")
+	b.WriteString("  " + keyLine([2]string{"p", "on another profile: use it in this project instead"}) + "\n")
+	if p.Pin != "" && p.Source == profile.SourceProject {
+		b.WriteString("  " + dim.Render("or remove "+pin+": then the machine default is used") + "\n")
+	}
+
+	return b.String()
+}
+
+// shortPath is path for a person: the file name alone when it is in this
+// folder, else with ~ for the home folder.
+func shortPath(path string) string {
+	if path == "" {
+		return ""
+	}
+
+	if dir, err := os.Getwd(); err == nil && samePath(filepath.Dir(path), dir) {
+		return filepath.Base(path)
+	}
+
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(path, home)
+	}
+
+	return path
+}
+
+// samePath says that a and b name one folder, through links (/var is
+// /private/var on macOS).
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
 
 // keypairRows is an enrolled-key profile: its identity, and how to enrol.

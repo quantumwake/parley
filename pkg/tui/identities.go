@@ -28,6 +28,7 @@ package tui
 // center: opening the screen never waits on the network.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -57,6 +58,7 @@ type idRow struct {
 	Default   bool   // the profile this machine uses when nothing else chooses
 	Acting    bool   // the identity this session acts as
 	Viewing   bool   // the identity the CHANNELS screen shows now
+	Missing   string // the profile in use cannot be used here: why, in a few words
 
 	id *plugin.LocalIdentity // an identity of this profile: enter browses as it
 }
@@ -119,8 +121,23 @@ func otherProfileRow(name string) idRow {
 	return idRow{Profile: name, Auth: auth, Directory: f.Directory}
 }
 
-// hereRows is this TUI's profile and what it can act as.
+// hereRows is this TUI's profile and what it can act as. A profile that
+// cannot be used (a project file names one that this machine does not have)
+// is one row that says so, under its own name.
 func hereRows(base, viewer plugin.Env) []idRow {
+	if p := base.Profile; p.Err != nil {
+		name, why := p.Name, "cannot be used here: the Sign-in box says why"
+		if name == "" {
+			name = string(p.Source)
+		}
+
+		if errors.Is(p.Err, profile.ErrNotFound) {
+			why = "asked for here, and not on this machine"
+		}
+
+		return []idRow{{Profile: name, Auth: "", Here: true, Missing: why}}
+	}
+
 	rows := []idRow{{Profile: base.Profile.Label(), Auth: plugin.AuthKind(base), Directory: base.Directory, Here: true}}
 	if plugin.UsesOIDC(base) {
 		return append(rows, signInRow(base))
@@ -232,7 +249,7 @@ func (m model) accountsScreen(width int) string {
 	profTitle, profHint := "Profiles on this machine", "each signs in to one directory"
 	profBody := identitiesPanel(m.ids, cursor, width, m.mach, me)
 	prof := box(profTitle, profHint, profBody, width)
-	sign := box("Sign-in · "+m.env.Profile.Label(), "the profile in use here", m.accountPanel(width), width)
+	sign := box("Sign-in · "+profileName(m.env.Profile), "the profile in use here", m.accountPanel(width), width)
 	nameBox := box("Names", hint, strings.Join(names, "\n"), width)
 	keys := box("What you can press", "", accountsKeys(), width)
 
@@ -464,6 +481,10 @@ func authWord(auth string) string {
 // identityCells is a row's columns after the marks: a profile row names
 // the profile, a key's row is indented under it.
 func identityCells(r idRow) string {
+	if r.Missing != "" {
+		return cell(amber, r.Profile, 26) + cell(dim, "", 9) + amber.Render(r.Missing)
+	}
+
 	if r.Name == "" {
 		style, tag := dim, ""
 		if r.Here {
