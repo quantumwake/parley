@@ -221,7 +221,7 @@ func TestTheGuideOfThisMachine(t *testing.T) {
 	h := hub{a: newAccounts(load, "", withQuit, ""), cfg: AccountsConfig{Do: func(id string) error { ran = append(ran, id); return nil }}}
 	h.a.width, h.a.height = 120, 60
 	view := xansi.Strip(h.View())
-	for _, want := range []string{"This machine  profiles, keys and names live here", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
+	for _, want := range []string{"This machine · profiles, keys and names live here; only the directories are not", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
 		"Who your agents act as  a new agent, an agent you have, your own account, or an enrollment link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the guide does not show %q:\n%s", want, view)
@@ -303,40 +303,6 @@ func TestATallTreeKeepsTheActions(t *testing.T) {
 	}
 }
 
-// Tab 6 of parley tui: the same screen; enter runs `parley accounts guide
-// <action>` with the terminal, and the tree is read again after it.
-func TestTheAccountsTab(t *testing.T) {
-	var asked []string
-	var terminal bool
-	m := model{width: 120, height: 50, run: func(id string, args, env []string, term bool) tea.Cmd {
-		asked, terminal = args, term
-		return func() tea.Msg { return ranMsg{id: id, args: args} }
-	}}
-	m.acc = newAccounts(machineView, "", tabActions, "")
-	m = press(t, m, "6")
-	view := xansi.Strip(m.View())
-	for _, want := range []string{"6 ACCOUNTS", "krasaee-statefs-io", "Names  [local]", "▸ Sign in", "Who your agents act as", "enter does it, with the terminal"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("tab 6 does not show %q:\n%s", want, view)
-		}
-	}
-
-	if strings.Contains(view, "Quit") || strings.Contains(view, "Set up parley here") {
-		t.Errorf("tab 6 lists the hub's own actions:\n%s", view)
-	}
-
-	next, _ := m.Update(down)
-	next, cmd := next.(model).Update(enter)
-	if cmd == nil || !terminal || strings.Join(asked, " ") != "accounts guide who" {
-		t.Fatalf("enter ran %v (terminal %v)", asked, terminal)
-	}
-
-	next, _ = next.(model).Update(cmd())
-	if view := xansi.Strip(next.(model).View()); !strings.Contains(view, "✓ Who your agents act as: done") {
-		t.Errorf("after the guide:\n%s", view)
-	}
-}
-
 // PARLEY_TUI_CAPTURE=<file> writes each screen as text, for a person to read.
 func TestCaptureTheScreens(t *testing.T) {
 	path := os.Getenv("PARLEY_TUI_CAPTURE")
@@ -346,9 +312,6 @@ func TestCaptureTheScreens(t *testing.T) {
 
 	h := hub{a: newAccounts(machineView, "4f1c9a2e-77", withQuit, "")}
 	h.a.width, h.a.height = 120, 60
-	m := model{width: 120, height: 50}
-	m.acc = newAccounts(machineView, "4f1c9a2e-77", tabActions, "")
-	m = press(t, m, "6")
 	q := newChooser(whoActs())
 	where := newChooser(Question{Header: "This machine › krasaee-statefs-io › where", Title: "Where is this agent used?", Default: 1, Choices: []Choice{
 		{Label: "This project: ~/dev/shop", Hint: "It is used again next time"},
@@ -360,7 +323,7 @@ func TestCaptureTheScreens(t *testing.T) {
 		"\n\n== a question: who acts ==\n" + xansi.Strip(q.View()) +
 		"\n== the same question, answered ==\n" + xansi.Strip(done.View()) +
 		"\n== a question: where ==\n" + xansi.Strip(where.View()) +
-		"\n== parley tui, tab 6 ==\n" + xansi.Strip(m.View()) + "\n"
+		"\n"
 	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 		t.Fatal(err)
 	}

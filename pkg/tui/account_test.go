@@ -16,7 +16,7 @@ import (
 	"github.com/quantumwake/parley/pkg/plugin"
 )
 
-// ssoModel is a model on the ACCOUNT screen of the oidc profile "sso"
+// ssoModel is a model on the ACCOUNTS tab of the oidc profile "sso"
 // (never signed in), with acct as its actions.
 func ssoModel(t *testing.T, acct Account) model {
 	t.Helper()
@@ -28,7 +28,15 @@ func ssoModel(t *testing.T, acct Account) model {
 	}
 
 	acct.Reload = plugin.EnvFromProcess
-	return model{env: env, view: viewAccount, width: 100, height: 30, acct: acct}
+	m := model{env: env, view: viewIdentities, width: 100, height: 30, acct: acct}.readAccounts()
+	for i, r := range m.ids {
+		if r.Here {
+			m.cursor = i
+			break
+		}
+	}
+
+	return m
 }
 
 func key(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
@@ -119,7 +127,7 @@ func TestSignOutAsksFirst(t *testing.T) {
 		return nil
 	}})
 
-	next, _ := m.Update(key("x"))
+	next, _ := m.Update(key("s"))
 	m = next.(model)
 	if !strings.Contains(xansi.Strip(m.View()), "y signs out") {
 		t.Fatalf("x did not ask:\n%s", xansi.Strip(m.View()))
@@ -130,7 +138,7 @@ func TestSignOutAsksFirst(t *testing.T) {
 		t.Fatal("n signed out")
 	}
 
-	next, _ = m.Update(key("x"))
+	next, _ = m.Update(key("s"))
 	next, cmd := next.(model).Update(key("y"))
 	next, _ = next.(model).Update(cmd())
 	if calls != 1 || next.(model).flash != "Signed out." {
@@ -174,7 +182,7 @@ func TestOrganizationsAreListedAndSwitched(t *testing.T) {
 // keys do nothing there.
 func TestAKeypairProfileSaysHowToEnrol(t *testing.T) {
 	env := identitiesWorld(t)
-	m := model{env: env, view: viewAccount, width: 100, height: 30}
+	m := model{env: env, view: viewIdentities, width: 100, height: 30}.readAccounts()
 	view := xansi.Strip(m.View())
 	for _, want := range []string{"kind (keypair)", "alice", "parley enroll <url>"} {
 		if !strings.Contains(view, want) {

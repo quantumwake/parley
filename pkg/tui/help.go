@@ -18,7 +18,7 @@ type helpSection struct {
 
 var (
 	helpGlobal = helpSection{"everywhere", [][2]string{
-		{"tab · 1-6", "next screen · go to a screen"},
+		{"tab · 1-4", "next tab · go to a tab"},
 		{":", "search and run any parley command; tab completes it"},
 		{"ctrl+g", "Galactic mode: every command and every detail, or back"},
 		{"j/k · ↓/↑", "move"},
@@ -26,29 +26,23 @@ var (
 		{"?", "this help (any key closes it)"},
 		{"q · ctrl+c", "back from a conversation · quit"},
 	}}
-	helpSeats    = helpSection{"1 SEATS", [][2]string{{"", "who is on this machine and what each is doing; nothing to change here"}}}
-	helpControls = helpSection{"2 CONTROLS", [][2]string{{"e", "edit the handle (enter sets, esc cancels)"}, {"space", "turn the feature under the cursor on or off for this machine"}, {"p", "turn it on or off for this project (.parley-features); not for a machine-only feature"}}}
-	helpChannels = helpSection{"3 CHANNELS", [][2]string{
+	helpSeats    = helpSection{"3 SESSIONS", [][2]string{{"", "who is on this machine and what each is doing; nothing to change here"}}}
+	helpControls = helpSection{"4 SETTINGS", [][2]string{{"e", "edit this session's name (enter sets, esc cancels)"}, {"space", "turn the feature under the cursor on or off for this machine"}, {"p", "turn it on or off for this project (.parley-features); not for a machine-only feature"}}}
+	helpChannels = helpSection{"1 CHANNELS", [][2]string{
 		{"enter", "open the conversation"},
 		{"/", "filter by name or description (enter or esc ends)"},
 		{"+ · -", "join · leave the conversation under the cursor"},
 	}}
-	helpIdentities = helpSection{"4 PROFILES", [][2]string{
-		{"n", "make a new profile, step by step"},
+	helpIdentities = helpSection{"2 ACCOUNTS", [][2]string{
+		{"", "the profiles on this machine, their keys and live sessions, the sign-in, the names"},
 		{"enter", "open a profile, or see the channels a key sees (in this TUI only)"},
-		{"l", "sign in to the profile: a browser, or an enrollment URL"},
-		{"u · p", "use it for this machine · for this project"},
-		{"x", "put it aside (asks first; its files are kept)"},
-	}}
-	helpAccount = helpSection{"5 ACCOUNT", [][2]string{
-		{"l", "sign in (oidc): the address and code to approve; esc cancels"},
-		{"x", "sign out (asks first)"},
+		{"l", "sign in to the profile: the address and code here, or its own steps; esc cancels"},
+		{"s", "sign out of the profile in use (asks first)"},
 		{"o", "organizations; enter uses one, esc closes"},
-	}}
-	helpMachine = helpSection{"6 ACCOUNTS", [][2]string{
-		{"", "this machine as one tree: profiles, their keys, the live sessions, the roster"},
-		{"↑/↓ · enter", "choose an action; its guide asks with the terminal, then the tree comes back"},
-		{"r", "read the tree again"},
+		{"w", "who your agents act as: a new agent, one you have, your own account, a link"},
+		{"u · p", "use it for this machine · for this project"},
+		{"n", "make a new profile, step by step"},
+		{"x", "put it aside (asks first; its files are kept)"},
 	}}
 	helpStream = helpSection{"a conversation", [][2]string{
 		{"j/k", "previous · next post"},
@@ -77,14 +71,12 @@ func (m model) helpSections() []helpSection {
 		viewControls:   {helpControls},
 		viewList:       {helpChannels},
 		viewIdentities: {helpIdentities},
-		viewAccount:    {helpAccount},
-		viewMachine:    {helpMachine},
 		viewStream:     {helpStream, helpComposer},
 	}[m.view]
 
 	all := append([]helpSection(nil), first...)
 	all = append(all, helpGlobal)
-	for _, s := range []helpSection{helpChannels, helpStream, helpComposer, helpAccount, helpMachine, helpControls, helpIdentities} {
+	for _, s := range []helpSection{helpChannels, helpStream, helpComposer, helpIdentities, helpSeats, helpControls} {
 		if !containsSection(all, s.title) {
 			all = append(all, s)
 		}

@@ -63,7 +63,12 @@ its GitHub release.
   `--default`, `--no-guide`) skips the guide and keeps its old path for scripts.
 - **`parley accounts guide [action]`** opens the same guide, or one step of it:
   `setup`, `sign-in`, `who`, `use`, `agent-new`, `agent-have`, `link`, `roster`, `sign-out`.
-- **`parley tui` has an ACCOUNTS screen (tab 6)** with the same tree and actions.
+- **`parley tui` has four tabs, and each part of a screen is in a box.** The tabs are
+  1 CHANNELS, 2 ACCOUNTS, 3 SESSIONS (before: SEATS) and 4 SETTINGS (before:
+  CONTROLS). The TUI opens on CHANNELS. ACCOUNTS has what PROFILES and ACCOUNT had
+  before, in boxes: the profiles with their keys and live sessions, the sign-in of the
+  profile in use, the names, and the keys. `s` signs out (before: `x` on ACCOUNT; `x`
+  still puts a profile aside), and `w` opens "Who your agents act as".
   Enter runs the step with the terminal, and the tree is read again after it.
 - **`parley upgrade` updates parley in place.** It downloads the official
   install script and runs it, then runs `claude plugin update parley@parley`

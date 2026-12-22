@@ -87,13 +87,13 @@ func TestHelpShowsTheKeysAndAnyKeyClosesIt(t *testing.T) {
 	m = run(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	view := xansi.Strip(m.View())
 	first := strings.Index(view, "a conversation")
-	for _, want := range []string{"KEYS", "R", "reply to the post under the cursor", "ctrl+s", "writing a post", "3 CHANNELS", "+ · -", "5 ACCOUNT"} {
+	for _, want := range []string{"KEYS", "R", "reply to the post under the cursor", "ctrl+s", "writing a post", "1 CHANNELS", "+ · -", "2 ACCOUNTS"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("the help does not say %q:\n%s", want, view)
 		}
 	}
 
-	if first < 0 || first > strings.Index(view, "\n  3 CHANNELS\n") {
+	if first < 0 || first > strings.Index(view, "\n  1 CHANNELS\n") {
 		t.Fatalf("the stream's keys are not first:\n%s", view)
 	}
 

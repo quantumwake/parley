@@ -2,7 +2,7 @@ package tui
 
 // newprofile.go makes a profile by asking: which statefs, how to sign in,
 // and a name. It opens by itself when this machine has no profile yet, and
-// with n on the PROFILES screen.
+// with n on the ACCOUNTS tab.
 //
 // Every question comes before the first change, and the last screen says
 // what will happen and the commands that do the same. Then the TUI runs
@@ -154,7 +154,7 @@ func (w wizard) places() []option {
 
 	out := []option{project, terminal, {label: "All agents on this machine", note: "it becomes the default"}}
 	if !w.first {
-		out = append(out, option{label: "Nowhere yet", note: "choose it later, on the PROFILES screen"})
+		out = append(out, option{label: "Nowhere yet", note: "choose it later, on the ACCOUNTS tab"})
 	}
 
 	return out
@@ -548,7 +548,7 @@ func (m model) wizardBack(w wizard) model {
 	}
 
 	m.wiz = nil
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	if w.step == stepFailed {
 		m.flash = "profile " + w.name + " is not signed in; l on it tries again"
 		if w.person != "" {
@@ -659,7 +659,7 @@ func (m model) wizardRan(msg ranMsg) (tea.Model, tea.Cmd) {
 
 	w.step, w.enrollURL, w.plan = stepDone, "", nil
 	m.wiz = &w
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	return m, nil
 }
 
@@ -668,7 +668,7 @@ func (m model) wizardFinish(w wizard) (tea.Model, tea.Cmd) {
 	m.wiz, m.leaving = nil, w.first
 	if w.name == m.env.Profile.Label() {
 		m = m.reloaded()
-		m.ids = identityRows(m.env, m.channelEnv())
+		m = m.readAccounts()
 		return m, loadList(m.channelEnv())
 	}
 
@@ -745,7 +745,7 @@ func (m model) wizardView(width int) string {
 	case stepDone:
 		line(green.Render("✓ " + w.name + " is ready."))
 		if w.signIn == signLater {
-			line("To sign in later, choose it on the PROFILES screen and press l.")
+			line("To sign in later, choose it on the ACCOUNTS tab and press l.")
 		} else {
 			m.saidLines(w, width, line)
 		}

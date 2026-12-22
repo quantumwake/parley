@@ -1,14 +1,14 @@
 package tui
 
-// account.go — the ACCOUNT screen: how this profile signs in, as whom,
-// in which organization, and the keys that change it.
+// account.go — the Sign-in box of the ACCOUNTS tab: how the profile in use
+// signs in, as whom, in which organization, and the keys that change it.
 //
 // For a profile that signs in at an identity provider (auth oidc):
 //
 //	l  sign in: the profile's flow (device code, or the browser), the
 //	   address and code drawn in a panel, polled until approved; then the
 //	   organization is settled, as `parley login` does
-//	x  sign out, as `parley logout` does (asks first)
+//	s  sign out, as `parley logout` does (asks first)
 //	o  the account's organizations; enter uses one, as `parley org use`
 //
 // The work is not done here. cmd/parley hands in Account: the functions
@@ -37,7 +37,7 @@ import (
 	"github.com/quantumwake/parley/pkg/tui/widget"
 )
 
-// Account is what the ACCOUNT screen runs. A nil func is an action this
+// Account is what the Sign-in box of the ACCOUNTS tab runs. A nil func is an action this
 // build does not offer.
 type Account struct {
 	// Login is `parley login`: the profile's flow, then the organization.
@@ -64,7 +64,7 @@ type signIn struct {
 	before time.Time // the stored sign-in's expiry when it started: a new sign-in changes it
 }
 
-// accountState is the ACCOUNT screen's own state.
+// accountState is the Sign-in box's own state.
 type accountState struct {
 	signIn   *signIn      // the panel, while a sign-in runs or just ended
 	orgs     []plugin.Org // the organization list, once o loaded it
@@ -290,7 +290,7 @@ func (m model) accountUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// accountKey is a key on the ACCOUNT screen; ok is false for a key the
+// accountKey is a key in the Sign-in box; ok is false for a key the
 // screen leaves to the global ones.
 func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	key := msg.String()
@@ -337,12 +337,10 @@ func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// accountPanel draws the ACCOUNT screen.
+// accountPanel is the body of the Sign-in box.
 func (m model) accountPanel(width int) string {
 	env := m.env
 	var b strings.Builder
-	b.WriteString(bright.Render("ACCOUNT") + dim.Render("  how this profile signs in, as whom, and where") + "\n")
-	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 110)))) + "\n")
 	row := func(k, v string) { b.WriteString("  " + cellPlain(k, 14) + v + "\n") }
 	row("profile", amber.Render(env.Profile.Label())+dim.Render(" ("+plugin.AuthKind(env)+")"))
 	row("directory", orNone(env.Directory))
@@ -360,7 +358,7 @@ func (m model) accountPanel(width int) string {
 	b.WriteString("\n")
 	switch {
 	case m.as.signIn != nil:
-		b.WriteString(indentBlock(m.as.signIn.panel.View(min(width, 110)-2, time.Now(), m.theme), "  ") + "\n")
+		b.WriteString(indentBlock(m.as.signIn.panel.View(boxInner(width)-2, time.Now(), m.theme), "  ") + "\n")
 	case m.as.confirm:
 		b.WriteString(amber.Render("  sign out of "+env.Profile.Label()+"? y signs out, any other key keeps the sign-in") + "\n")
 	case m.as.orgsOpen:
@@ -380,7 +378,7 @@ func (m model) keypairRows(width int) string {
 	b.WriteString("  " + cellPlain("tenant", 14) + orNone(env.Tenant) + "\n\n")
 	b.WriteString(dim.Render("  This profile signs in with an enrolled key, not a sign-in. To enrol an identity:") + "\n")
 	b.WriteString("    parley enroll <url>" + dim.Render("   (the link an admin or the console gives you)") + "\n")
-	b.WriteString(dim.Render("  The identities enrolled here are on screen 4.") + "\n")
+	b.WriteString(dim.Render("  The identities enrolled here are in the Profiles box.") + "\n")
 	return b.String()
 }
 

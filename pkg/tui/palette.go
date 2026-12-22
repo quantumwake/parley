@@ -193,7 +193,7 @@ func (m model) paletteEnter(p palette, shown []suggestion) (tea.Model, tea.Cmd) 
 	case !ok:
 		p.note = "there is no such command"
 	case slices.ContainsFunc(rest, namesProfile):
-		p.note = "commands here act as " + m.env.Profile.Label() + "; for another profile, open it on the PROFILES screen"
+		p.note = "commands here act as " + m.env.Profile.Label() + "; for another profile, open it on the ACCOUNTS tab"
 	case c.Name == "enroll":
 		return m.enrollHere(p, rest)
 	case c.Outside:
@@ -217,7 +217,7 @@ func (m model) enrollHere(p palette, rest []string) (tea.Model, tea.Cmd) {
 	case slices.ContainsFunc(rest, func(w string) bool { return strings.HasPrefix(w, "-") }):
 		p.note = "with flags, run this one in a terminal: parley enroll"
 	case !HasProfile(m.env) && !m.env.Profile.Named():
-		p.note = "make a profile first: n on the PROFILES screen"
+		p.note = "make a profile first: n on the ACCOUNTS tab"
 	case plugin.UsesOIDC(m.env):
 		p.note = "this profile signs in with a login, not with a key: run login"
 	default:
@@ -278,7 +278,7 @@ func asTyped(words []string) string {
 // channel) is read again.
 func (m model) paletteRan(msg ranMsg) (tea.Model, tea.Cmd) {
 	m = m.reloaded()
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	if m.pal != nil {
 		p := *m.pal
 		p.running, p.said, p.top = "", &msg, 0

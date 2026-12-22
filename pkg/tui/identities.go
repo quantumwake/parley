@@ -1,7 +1,8 @@
 package tui
 
-// identities.go — the PROFILES screen: the profiles on this machine, the
-// keys in the one in use, and the channels each key sees.
+// identities.go — the ACCOUNTS tab: the profiles on this machine, the keys
+// in the one in use, the live sessions of each, the sign-in of the one in use
+// (account.go), the names, and the channels each key sees.
 //
 // Decision, 2026-12-04: the TUI shows this machine's identities and
 // browses each identity's channels.
@@ -15,7 +16,7 @@ package tui
 // profile shows the CHANNELS screen as that identity, in this TUI only:
 // no pin or default is written (reading may fill the route cache, keyed
 // by identity, as any read does), so the session's and the machine's identity stay
-// what `parley identity use` last made them, and the SEATS and CONTROLS
+// what `parley identity use` last made them, and the SESSIONS and SETTINGS
 // screens keep acting as this session. Enter on another profile runs
 // `parley --profile <name> tui` in this terminal and comes back here when
 // it quits, so that profile is resolved by its own process (its fence,
@@ -38,9 +39,10 @@ import (
 
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
+	"github.com/quantumwake/parley/pkg/tui/widget"
 )
 
-// idRow is one line of the PROFILES screen: a profile, or one identity
+// idRow is one line of the ACCOUNTS tab: a profile, or one identity
 // (or the sign-in) inside the profile this TUI runs in.
 type idRow struct {
 	Profile   string // the profile's label
@@ -163,13 +165,12 @@ func defaultProfile() string {
 	return strings.TrimSpace(string(b))
 }
 
-// identitiesPanel draws the PROFILES screen.
-func identitiesPanel(rows []idRow, cursor int, width int) string {
+// identitiesPanel is the body of the Profiles box: each profile, the keys of
+// the one in use, and under each profile the live sessions that act as it
+// (from mach). cursor -1 marks no row.
+func identitiesPanel(rows []idRow, cursor int, width int, mach plugin.MachineView, me string) string {
 	var b strings.Builder
-	b.WriteString(bright.Render("PROFILES ON THIS MACHINE") + dim.Render("  a profile is one statefs, and how you sign in to it") + "\n")
-	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 110)))) + "\n")
 	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE", 26)+cellPlain("SIGN-IN", 9)+cellPlain("WHO", 26)+"DIRECTORY") + "\n")
-
 	for i, r := range rows {
 		marker := "  "
 		if i == cursor {
@@ -177,13 +178,126 @@ func identitiesPanel(rows []idRow, cursor int, width int) string {
 		}
 
 		b.WriteString(marker + "  " + cell(amber, marks(r), 3) + identityCells(r) + "\n")
+		if i+1 < len(rows) && rows[i+1].Profile == r.Profile {
+			continue
+		}
+
+		for _, ls := range liveOf(mach, r.Profile) {
+			b.WriteString("         " + liveLine(ls, me) + "\n")
+		}
 	}
 
-	b.WriteString("\n" + amber.Render("  n") + "  make a new profile" + dim.Render("   ·   ") + amber.Render("enter") + "  open the one under the cursor\n")
-	b.WriteString(amber.Render("  l") + "  sign in to it" + dim.Render("        ·   ") + amber.Render("u") + "  use it for everything on this machine\n")
-	b.WriteString(amber.Render("  p") + "  use it in this project" + dim.Render(" · ") + amber.Render("x") + "  put it aside\n")
-	b.WriteString("\n" + dim.Render("  * this session acts as it · › the channels screen shows it · a key opens in this TUI only") + "\n")
+	b.WriteString(dim.Render("  * this session acts as it · › the channels tab shows it · ● a live session") + "\n")
 	return b.String()
+}
+
+// liveOf are the live sessions that act as a key of the profile name.
+func liveOf(mach plugin.MachineView, name string) []plugin.LiveSession {
+	var out []plugin.LiveSession
+	for _, pv := range mach.Profiles {
+		if pv.Name != name {
+			continue
+		}
+
+		for _, iv := range pv.Identities {
+			out = append(out, iv.Sessions...)
+		}
+	}
+
+	return out
+}
+
+// accountsScreen is the ACCOUNTS tab: the profiles, the sign-in of the one in
+// use here, the names, and the keys, each in its own box.
+func (m model) accountsScreen(width int) string {
+	me := plugin.AgentSessionFromEnv()
+	cursor := m.cursor
+	if m.as.orgsOpen {
+		cursor = -1 // the cursor is on the organizations
+	}
+
+	hint, names := namesParts(m.mach, me)
+	if len(names) == 0 {
+		names = []string{dim.Render("  " + hint)}
+		hint = ""
+	}
+
+	return strings.Join([]string{
+		box("Profiles on this machine", "each signs in to one directory · all of it is on this machine", identitiesPanel(m.ids, cursor, width, m.mach, me), width),
+		box("Sign-in · "+m.env.Profile.Label(), "the profile in use here", m.accountPanel(width), width),
+		box("Names", hint, strings.Join(names, "\n"), width),
+		box("Keys", "on the profile under ▶", accountsKeys(), width),
+	}, "\n")
+}
+
+// accountsKeys are the keys of the ACCOUNTS tab.
+func accountsKeys() string {
+	return strings.Join([]string{
+		keyLine([2]string{"enter", "open the profile, or see the channels of a key"}, [2]string{"n", "new profile"}, [2]string{"x", "put aside"}),
+		keyLine([2]string{"l", "sign in"}, [2]string{"s", "sign out"}, [2]string{"o", "organizations"}, [2]string{"w", "who your agents act as"}),
+		keyLine([2]string{"u", "use for this machine"}, [2]string{"p", "use in this project"}),
+	}, "\n")
+}
+
+// accountsKey is a key of the ACCOUNTS tab; ok is false for a key that the
+// tab leaves to the global ones. A sign-in that runs, a question and the
+// organizations take their keys first.
+func (m model) accountsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	running := m.as.signIn != nil && m.as.signIn.panel.State <= widget.SignInWaiting
+	closing := (m.as.orgsOpen || m.as.signIn != nil) && msg.Type == tea.KeyEsc
+	if running || m.as.confirm || closing || (m.as.orgsOpen && msg.Type == tea.KeyEnter) {
+		next, cmd, ok := m.accountKey(msg)
+		if nm, isModel := next.(model); isModel && closing {
+			nm.cursor = 0
+			next = nm
+		}
+
+		return next, cmd, ok
+	}
+
+	key := msg.String()
+	switch key {
+	case "s":
+		m.flash, m.err = "", ""
+		if !plugin.UsesOIDC(m.env) {
+			m.flash = m.env.Profile.Label() + " signs in with a key: there is no sign-in to forget"
+			return m, nil, true
+		}
+
+		m.as.confirm, m.as.signIn, m.as.orgsOpen = true, nil, false
+		return m, nil, true
+	case "o":
+		if !plugin.UsesOIDC(m.env) {
+			m.flash = "organizations come with a sign-in, and " + m.env.Profile.Label() + " has keys"
+			return m, nil, true
+		}
+
+		next, cmd := m.loadOrgs()
+		return next, cmd, true
+	case "w":
+		m.flash, m.err = "", ""
+		return m, m.runner()(profilesID, []string{"accounts", "guide", "who"}, nil, true), true
+	case "l":
+		// The profile in use signs in here, with the address and code in
+		// the Sign-in box; another profile signs in with its own steps.
+		if m.cursor < len(m.ids) && m.ids[m.cursor].Here && plugin.UsesOIDC(m.env) && m.acct.Login != nil {
+			next, cmd := m.startSignIn()
+			return next, cmd, true
+		}
+	}
+
+	if m.as.orgsOpen {
+		return m, nil, false // j and k move on the organizations
+	}
+
+	return m.profileKey(key)
+}
+
+// readAccounts reads the ACCOUNTS tab again: the profiles and the machine.
+func (m model) readAccounts() model {
+	m.ids = identityRows(m.env, m.channelEnv())
+	m.mach = plugin.Machine()
+	return m
 }
 
 // authWord is a profile's way to sign in, in a person's words.
@@ -224,7 +338,7 @@ func identityCells(r idRow) string {
 
 const profilesID = "profiles"
 
-// profileKey is a key of the PROFILES screen; ok is false for a key that the
+// profileKey is a key of the ACCOUNTS tab; ok is false for a key that the
 // screen leaves to the global ones.
 func (m model) profileKey(key string) (tea.Model, tea.Cmd, bool) {
 	if key == "n" {
@@ -273,7 +387,7 @@ func (m model) asideKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // profileRan says what a command of this screen answered.
 func (m model) profileRan(msg ranMsg) (tea.Model, tea.Cmd) {
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	m.cursor = max(min(m.cursor, len(m.ids)-1), 0)
 	if msg.err != nil {
 		m.err = oneLine(msg.out)
@@ -286,7 +400,7 @@ func (m model) profileRan(msg ranMsg) (tea.Model, tea.Cmd) {
 
 	if !HasProfile(m.env) {
 		m = m.reloaded() // the one just chosen
-		m.ids = identityRows(m.env, m.channelEnv())
+		m = m.readAccounts()
 	}
 
 	m.flash = firstLine(msg.out)
@@ -320,7 +434,7 @@ func profileTUI(self, name string) *exec.Cmd {
 	return exec.Command(self, "--profile", name, "tui")
 }
 
-// identityEnter acts on the row under the cursor on the PROFILES screen.
+// identityEnter acts on the row under the cursor on the ACCOUNTS tab.
 func (m model) identityEnter() (tea.Model, tea.Cmd) {
 	if m.cursor < 0 || m.cursor >= len(m.ids) {
 		return m, nil
@@ -376,7 +490,7 @@ func (m model) openProfile(name string) (tea.Model, tea.Cmd) {
 }
 
 // channelEnv is the env the CHANNELS and stream screens read as: the
-// identity chosen on the PROFILES screen, else the session's own.
+// identity chosen on the ACCOUNTS tab, else the session's own.
 func (m model) channelEnv() plugin.Env {
 	if m.viewer != nil {
 		return *m.viewer

@@ -9,7 +9,7 @@ change it.
 
 **Decision.** Each optional path is a named feature with its own default.
 You turn one on or off for the machine, and some of them for one project.
-`parley features` and screen 2 of `parley tui` show each feature, its
+`parley features` and the SETTINGS tab (4) of `parley tui` show each feature, its
 answer here, and the switch that decided it. The TUI also shows the text
 and the diagram of this page for the feature under the cursor.
 
@@ -74,7 +74,7 @@ for the project, as before.
 
 ## The TUI
 
-Run `parley tui` and press `2`.
+Run `parley tui` and press `4`.
 
 | Key | Action |
 |---|---|

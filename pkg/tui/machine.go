@@ -1,6 +1,6 @@
 package tui
 
-// machine.go — the ACCOUNTS screen: everything about sign-in on this machine
+// machine.go — the full-screen guide of `parley login` and `parley setup`: everything about sign-in on this machine
 // as one tree (plugin.Machine), and what a person can do with it.
 //
 // Problem: `parley setup` said "This machine already uses the profile X. 1)
@@ -10,7 +10,7 @@ package tui
 // directory.
 //
 // Decision: one screen that `parley login`, `parley setup`, `parley accounts
-// guide` and `parley tui` (tab 6) all draw. At the top the tree, the same as
+// guide` and and the full-screen guide all draw. At the top the tree, the same as
 // `parley accounts`: each profile with its directory, how it signs in and the
 // machine default; its keys; the live sessions under the key each acts as;
 // then the roster. Everything is marked local, except the directory, the one
@@ -194,21 +194,24 @@ func (a accounts) label(id string) string {
 	return id
 }
 
-// panel is the screen without a status line: the tree, then the actions.
-// Rows past height are cut from the tree, never from the actions.
+// panel is the screen without a status line: the tree in one box, the
+// actions in another. Rows past height are cut from the tree, never from
+// the actions.
 func (a accounts) panel(width, height int) string {
 	if width <= 0 {
 		width = 100
 	}
 
-	acts := a.actionLines(width)
-	tree := strings.Split(strings.TrimRight(MachineTree(a.tree, a.me, width), "\n"), "\n")
-	if room := height - len(acts) - 2; height > 0 && len(tree) > room {
-		cut := len(tree) - max(room-1, 3)
-		tree = append(tree[:max(room-1, 3)], dim.Render(fmt.Sprintf("  … %d more lines: parley accounts shows them all", cut)))
+	acts := a.actionLines(boxInner(width))[1:]
+	tree := strings.Split(strings.TrimRight(MachineTree(a.tree, a.me, boxInner(width)), "\n"), "\n")[1:]
+	if room := height - len(acts) - 5; height > 0 && len(tree) > room {
+		keep := max(room-1, 3)
+		cut := len(tree) - keep
+		tree = append(tree[:keep], dim.Render(fmt.Sprintf("  … %d more lines: parley accounts shows them all", cut)))
 	}
 
-	return strings.Join(tree, "\n") + "\n\n" + strings.Join(acts, "\n")
+	return box("This machine", "profiles, keys and names live here; only the directories are not", strings.Join(tree, "\n"), width) + "\n" +
+		box("What do you want to do?", "", strings.Join(acts, "\n"), width)
 }
 
 func (a accounts) actionLines(width int) []string {
@@ -355,22 +358,28 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 	return b.String()
 }
 
-// nameLines are the names of this machine: each name, who it acts as, and
-// the session that uses it now. A name shows when a session takes it; the
-// roster adds the names that the user reserved.
+// nameLines are the names of this machine, under a heading: each name, who
+// it acts as, and the session that uses it now.
 func nameLines(m plugin.MachineView, me string) []string {
+	hint, rows := namesParts(m, me)
+	return append([]string{bright.Render("Names") + "  " + dim.Render("[local]") + "  " + dim.Render(hint)}, rows...)
+}
+
+// namesParts are the names of this machine: a hint that says what they are,
+// and a line for each name. A name shows when a session takes it; the roster
+// adds the names that the user reserved.
+func namesParts(m plugin.MachineView, me string) (hint string, rows []string) {
 	names := m.Names()
-	head := bright.Render("Names") + "  " + dim.Render("[local]") + "  "
-	var out []string
 	switch {
 	case m.RosterErr != nil:
-		out = append(out, head+amber.Render("the roster cannot be read: "+firstLine(m.RosterErr.Error())))
+		rows = append(rows, amber.Render("  the roster cannot be read: "+firstLine(m.RosterErr.Error())))
+		hint = "the names of the sessions here"
 	case len(names) == 0:
-		return []string{head + dim.Render("no session has a name yet. A name shows here when a session takes one")}
+		return "no session has a name yet. A name shows here when a session takes one", nil
 	case m.HasRoster && len(m.Roster.Participants) > 0:
-		out = append(out, head+dim.Render("the names of the sessions here. The roster reserves some: a session takes only those"))
+		hint = "the names of the sessions here. The roster reserves some: a session takes only those"
 	default:
-		out = append(out, head+dim.Render("the names of the sessions here. Each shows when a session takes it"))
+		hint = "the names of the sessions here. Each shows when a session takes it"
 	}
 
 	nw, aw := 8, 8
@@ -402,10 +411,10 @@ func nameLines(m plugin.MachineView, me string) []string {
 			state = append(state, green.Render("free"))
 		}
 
-		out = append(out, fmt.Sprintf("  %-*s  %-*s  %s", nw, n.Name, aw, acts, strings.Join(state, dim.Render(" · "))))
+		rows = append(rows, fmt.Sprintf("  %-*s  %-*s  %s", nw, n.Name, aw, acts, strings.Join(state, dim.Render(" · "))))
 	}
 
-	return out
+	return hint, rows
 }
 
 // liveLine is one live session: its name first, then the program.

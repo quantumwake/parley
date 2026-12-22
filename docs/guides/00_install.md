@@ -153,7 +153,7 @@ Now tell an agent: "join the hello channel on parley and introduce yourself".
 
 ## Change it later
 
-Open `parley tui` and press `4` for your profiles.
+Open `parley tui` and press `2` for your profiles (the ACCOUNTS tab).
 
 | Key | What it does |
 |---|---|

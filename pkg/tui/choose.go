@@ -143,24 +143,32 @@ func (c chooser) View() string {
 	return c.body(c.width) + "\n" + dim.Render("↑/↓ move · enter choose · esc back") + "\n"
 }
 
-// body is the question and its choices, without the keys.
+// body is the question and its choices, without the keys: where the person
+// is, then the question in a box, its title in the top edge.
 func (c chooser) body(width int) string {
 	if width <= 0 {
 		width = 100
 	}
 
-	fit := func(s string) string { return xansi.Truncate(s, width, "…") }
 	var b strings.Builder
 	if c.q.Header != "" {
-		b.WriteString(fit(crumbs(c.q.Header)) + "\n\n")
+		b.WriteString(xansi.Truncate(crumbs(c.q.Header), width, "…") + "\n\n")
 	}
 
-	b.WriteString(fit(bright.Render(c.q.Title)) + "\n")
-	if c.q.Note != "" {
-		b.WriteString(fit(dim.Render(c.q.Note)) + "\n")
+	// A title of more than one line: the first is the box's title, the
+	// rest is said in the box, as a note is.
+	title, more, _ := strings.Cut(c.q.Title, "\n")
+	var in strings.Builder
+	for _, l := range strings.Split(strings.TrimSpace(more+"\n"+c.q.Note), "\n") {
+		if l != "" {
+			in.WriteString(dim.Render(l) + "\n")
+		}
 	}
 
-	b.WriteString("\n")
+	if in.Len() > 0 {
+		in.WriteString("\n")
+	}
+
 	for i, ch := range c.q.Choices {
 		label, mark := ch.Label, "  "
 		switch {
@@ -174,12 +182,13 @@ func (c chooser) body(width int) string {
 			label += dim.Render("  (default)")
 		}
 
-		b.WriteString(fit("  "+mark+label) + "\n")
+		in.WriteString(mark + label + "\n")
 		if ch.Hint != "" {
-			b.WriteString(fit("      "+dim.Render(ch.Hint)) + "\n")
+			in.WriteString("    " + dim.Render(ch.Hint) + "\n")
 		}
 	}
 
+	b.WriteString(box(title, "", in.String(), width) + "\n")
 	return b.String()
 }
 

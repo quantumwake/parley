@@ -34,7 +34,7 @@ func TestTheSeatsPanelSaysWhoIsHereAndWhatTheyAreDoing(t *testing.T) {
 	}
 
 	out := seatsPanel(seats, 0, 100)
-	for _, want := range []string{"triager", "reviewer", "working", "armed", "(unnamed)", "SEATS ON THIS MACHINE"} {
+	for _, want := range []string{"triager", "reviewer", "working", "armed", "(unnamed)", "NAME"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the seats panel does not say %q:\n%s", want, out)
 		}
@@ -74,8 +74,8 @@ func TestAListenerThatDiedIsNotShownAsArmed(t *testing.T) {
 func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
 	env := plugin.Env{}
 	out := controlsPanel(env, "", 0, 100)
-	if !strings.Contains(out, "handle") {
-		t.Fatalf("the controls do not offer the handle:\n%s", out)
+	if !strings.Contains(out, "name") || !strings.Contains(out, "what this session posts under") {
+		t.Fatalf("the settings do not offer the name:\n%s", out)
 	}
 
 	for _, f := range plugin.Features {
@@ -114,7 +114,7 @@ func TestSeatsThatWentQuietLongAgoBecomeACountNotRows(t *testing.T) {
 		t.Fatalf("a seat quiet for 30h still takes a row:\n%s", out)
 	}
 
-	if !strings.Contains(out, "2 idle") {
+	if !strings.Contains(seatsHint(seats), "2 idle") {
 		t.Fatalf("the seats left out are not counted:\n%s", out)
 	}
 }
@@ -147,12 +147,12 @@ func TestColumnsLineUpWhenTheCellsAreColoured(t *testing.T) {
 	}
 
 	rows := strings.Split(strings.TrimRight(seatsPanel(seats, 0, 100), "\n"), "\n")
-	if len(rows) != 6 {
-		t.Fatalf("expected a title, a rule, a header and three seats, got %d rows:\n%s", len(rows), visible(strings.Join(rows, "\n")))
+	if len(rows) != 4 {
+		t.Fatalf("expected a header and three seats, got %d rows:\n%s", len(rows), visible(strings.Join(rows, "\n")))
 	}
 
-	want := column(visible(rows[2]), "SESSION")
-	for _, row := range rows[3:] {
+	want := column(visible(rows[0]), "SESSION")
+	for _, row := range rows[1:] {
 		plain := visible(row)
 		at := -1
 		for _, id := range []string{"aaaaaaaa", "bbbbbbbb", "cccccccc"} {
@@ -195,7 +195,7 @@ func TestASeatWhoseTerminalWasClosedIsNotShownAsHere(t *testing.T) {
 		t.Fatalf("a closed session still takes a row:\n%s", out)
 	}
 
-	if !strings.Contains(out, "1 idle") {
+	if !strings.Contains(seatsHint(seats), "1 idle") {
 		t.Fatalf("the closed session is not counted:\n%s", out)
 	}
 }

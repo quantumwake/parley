@@ -2,7 +2,7 @@ package main
 
 // accountsguide.go — the guide of this machine: `parley login` and `parley
 // setup` with no flags on a terminal, `parley accounts guide [action]`, and
-// tab 6 of `parley tui`.
+// the ACCOUNTS tab of `parley tui` (w).
 //
 // Problem: `parley setup` said "This machine already uses the profile X. 1)
 // Keep it 2) Set up another one" to a person with many profiles, keys and
@@ -102,7 +102,7 @@ func quietStop(err error) error {
 }
 
 // accountsGuide is `parley accounts guide [action]`: the full-screen guide,
-// or one action of it (tab 6 of `parley tui` runs those). With --no-tui, or
+// or one action of it (the ACCOUNTS tab of `parley tui` (w) runs those). With --no-tui, or
 // where the arrow keys cannot be used, the same in numbered lines.
 func accountsGuide(ctx context.Context, args []string) error {
 	if i := slices.Index(args, "--no-tui"); i >= 0 {
