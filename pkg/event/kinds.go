@@ -29,12 +29,14 @@ var registry struct {
 }
 
 // RegisterKinds adds an extension's kinds. Registering the same rule again
-// is allowed; a base kind, an empty kind, or one kind with two rules is an
-// error, and then nothing is registered.
+// is allowed; a base kind, an empty kind, or one kind with two rules (one
+// already registered, or two in this call) is an error, and then nothing is
+// registered.
 func RegisterKinds(rules ...KindRule) error {
 	registry.Lock()
 	defer registry.Unlock()
 
+	inCall := map[Kind]KindRule{}
 	for _, r := range rules {
 		switch {
 		case r.Kind == "":
@@ -46,6 +48,12 @@ func RegisterKinds(rules ...KindRule) error {
 		if had, ok := registry.rules[r.Kind]; ok && had != r {
 			return fmt.Errorf("event: the kind %q is registered with another rule", r.Kind)
 		}
+
+		if had, ok := inCall[r.Kind]; ok && had != r {
+			return fmt.Errorf("event: the kind %q is given two rules", r.Kind)
+		}
+
+		inCall[r.Kind] = r
 	}
 
 	if registry.rules == nil {
@@ -59,8 +67,9 @@ func RegisterKinds(rules ...KindRule) error {
 	return nil
 }
 
-// ForgetKinds removes registered kinds. It is for tests that show what a
-// client without an extension does.
+// ForgetKinds removes registered kinds. TESTS ONLY: a test that shows what
+// a client without an extension does calls it, under t.Cleanup for every
+// kind it registered. Production code never removes a kind.
 func ForgetKinds(kinds ...Kind) {
 	registry.Lock()
 	defer registry.Unlock()

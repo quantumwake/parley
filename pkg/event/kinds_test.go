@@ -12,7 +12,9 @@ func claimRow() Event {
 // A client without the work extension refuses to write a work post: the
 // kind is unknown to it, so nothing is written unchecked.
 func TestAWriteOfAKindNobodyRegisteredIsRefused(t *testing.T) {
-	ForgetKinds(KindPostClaim)
+	if Known(KindPostClaim) {
+		t.Fatal("post.claim is registered before the test registers it")
+	}
 	if err := claimRow().Validate(); !errors.Is(err, ErrUnknownKind) {
 		t.Fatalf("an unregistered work kind: %v, want ErrUnknownKind", err)
 	}
@@ -30,7 +32,9 @@ func TestAWriteOfAKindNobodyRegisteredIsRefused(t *testing.T) {
 // The same client reads such a row: it decodes, it is a post, and its kind
 // is kept as written, to be shown as a kind the reader does not know.
 func TestAReadTakesAnyKind(t *testing.T) {
-	ForgetKinds(KindPostClaim)
+	if Known(KindPostClaim) {
+		t.Fatal("post.claim is registered before the test")
+	}
 	for _, kind := range []string{"post.claim", "post.vote"} {
 		e, err := FromRecord(map[string]any{"event_id": NewID(), "kind": kind, "source": "claude-code", "ts_ms": 1, "content": `{"text":"x"}`})
 		if err != nil {
@@ -46,6 +50,7 @@ func TestAReadTakesAnyKind(t *testing.T) {
 // An extension cannot change a core kind, and one kind cannot have two
 // rules; a refused registration registers nothing.
 func TestARegistrationThatConflictsRegistersNothing(t *testing.T) {
+	t.Cleanup(func() { ForgetKinds("post.vote") })
 	if err := RegisterKinds(KindRule{Kind: "post.vote"}, KindRule{Kind: KindPostAnswer}); !errors.Is(err, ErrBaseKind) {
 		t.Fatalf("a base kind: %v, want ErrBaseKind", err)
 	}
@@ -85,5 +90,23 @@ func TestARegisteredKindNeedsItsParent(t *testing.T) {
 	e.ParentID = NewID()
 	if err := e.Validate(); err != nil {
 		t.Fatalf("a move with its parent: %v", err)
+	}
+}
+
+// Two rules for one kind in the same call are refused as well, and the call
+// registers none of its kinds.
+func TestTwoRulesForOneKindInOneCallAreRefused(t *testing.T) {
+	err := RegisterKinds(KindRule{Kind: "post.poll"}, KindRule{Kind: "post.vote"}, KindRule{Kind: "post.poll", RequiresParent: true})
+	if err == nil {
+		t.Fatal("two rules for post.poll in one call were accepted")
+	}
+	t.Cleanup(func() { ForgetKinds("post.poll", "post.vote") })
+
+	if Known("post.poll") || Known("post.vote") {
+		t.Fatal("a refused call registered some of its kinds")
+	}
+
+	if err := RegisterKinds(KindRule{Kind: "post.poll"}, KindRule{Kind: "post.poll"}); err != nil {
+		t.Fatalf("the same rule twice in one call: %v", err)
 	}
 }
