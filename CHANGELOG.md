@@ -3,6 +3,14 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.10.1 — who a row on the work board counts as
+
+- **A row that an agent session writes through another identity counts as
+  `via:<stamp>:<agent>` on the work board**, where the stamp is the member's
+  `_by`. Its claims, closes and passes are that name. The same agent through
+  the same identity keeps the claims it made that way. A row with no stamp
+  counts as before. The board's cache is folded again once.
+
 ## 0.10.0 — one place to sign in, and an install that you can read
 
 - **`parley accounts` shows what signs in on this machine, as a tree.** Each

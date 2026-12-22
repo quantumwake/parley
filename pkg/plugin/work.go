@@ -140,7 +140,7 @@ type WorkPass struct {
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 14
+const workFoldVersion = 15
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -416,7 +416,7 @@ func (l *workLog) pass(e event.Event, pos int64) {
 		return
 	}
 
-	p := WorkPass{ClaimID: item.ClaimID, Identity: e.Identity, By: strings.TrimSpace(e.By), Via: viaAuthor(e.Via), Session: e.SessionID, Participant: e.Participant, Pos: pos}
+	p := WorkPass{ClaimID: item.ClaimID, Identity: e.Identity, By: strings.TrimSpace(e.By), Via: viaAuthor(e.Via, e.By), Session: e.SessionID, Participant: e.Participant, Pos: pos}
 	item.Passes = append(item.Passes, p)
 	switch passTier(item, p) {
 	case passVerified:
@@ -457,22 +457,26 @@ var memberStamp func(Env) string
 // decides. The member's _by stamp wins. A row without one is the identity
 // the client wrote, as before. (security review)
 //
-// A row an agent session wrote as another identity (Via) counts as the
-// agent's, never as that identity's: a person's approval needs the person,
-// and the member's _by only proves whose credential was used (design 11).
+// A row an agent session wrote as another identity (Via) never counts as
+// that identity's: a person's approval needs the person, and the member's
+// _by only proves whose credential was used (design 11). On a stamped row
+// it counts as "via:<_by>:<agent>" (viaAuthor), a name no holder check and
+// no approver list matches unless that same pair wrote it.
 func postedBy(e event.Event) string {
-	if via := viaAuthor(e.Via); via != "" {
+	by := strings.TrimSpace(e.By)
+	if via := viaAuthor(e.Via, by); via != "" {
 		return via
 	}
 
-	if by := strings.TrimSpace(e.By); by != "" {
+	if by != "" {
 		return by
 	}
 
 	return e.Identity
 }
 
-// passAuthor is who a gate says passed: the same rule as postedBy.
+// passAuthor is who a gate says passed: the same rule as postedBy. The fold
+// keeps a pass's via name as viaAuthor gave it, with the row's stamp.
 func passAuthor(p WorkPass) string {
 	if p.Via != "" {
 		return p.Via
@@ -481,18 +485,42 @@ func passAuthor(p WorkPass) string {
 	return postedBy(event.Event{By: p.By, Identity: p.Identity})
 }
 
-// viaAuthor is who a row written through an agent session counts as: the
-// session's own identity, or, when it has none that is not a person, a
-// name no approver list holds. "" for a row with no via.
-func viaAuthor(v *event.Via) string {
-	switch {
-	case v == nil || strings.TrimSpace(v.Host) == "":
+// viaAuthor is who a row written through an agent session counts as, ""
+// for a row with no via. The agent is the session's own identity, or, when
+// it has none that is not a person, its host and session.
+//
+// by is the row's _by stamp. The client writes via, so on a stamped row
+// the name holds the stamp too: "via:<_by>:<agent>". A row with no stamp
+// counts as the agent, as the identity it names is the client's word too.
+func viaAuthor(v *event.Via, by string) string {
+	if v == nil || strings.TrimSpace(v.Host) == "" {
 		return ""
-	case strings.TrimSpace(v.Agent) != "":
-		return strings.TrimSpace(v.Agent)
 	}
 
-	return "via:" + strings.TrimSpace(v.Host) + ":" + strings.TrimSpace(v.Session)
+	agent := strings.TrimSpace(v.Agent)
+	if agent == "" {
+		agent = "via:" + strings.TrimSpace(v.Host) + ":" + strings.TrimSpace(v.Session)
+	}
+
+	if by = strings.TrimSpace(by); by == "" {
+		return agent
+	}
+
+	return "via:" + by + ":" + agent
+}
+
+// writtenAs is the author of a post about to be written, as the fold will
+// read it back, so the check before the write names the author the fold
+// will. The member stamps _by with the username of the credential the row
+// is written with, which is the row's identity. A client never writes the
+// stamp, so a stamp already on the post is not read.
+func writtenAs(e event.Event) event.Event {
+	w := event.Event{Identity: e.Identity, Via: e.Via}
+	if e.Via != nil {
+		w.By = e.Identity
+	}
+
+	return w
 }
 
 // passTier is the one rule statefs.ai's Board fold applies too. A pass on
