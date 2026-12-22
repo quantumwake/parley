@@ -599,7 +599,7 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 			}
 		}
 
-		if err := checkWork(work, k, postedBy(writtenAs(e)), e.SessionID, e.Participant, replyTo, o.outcome, subject, stage, project, gate); err != nil {
+		if err := checkWorkAs(work, k, e, replyTo, o.outcome, subject, stage, project, gate); err != nil {
 			return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 		}
 	}

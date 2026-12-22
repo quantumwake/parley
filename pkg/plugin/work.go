@@ -94,10 +94,14 @@ type WorkItem struct {
 	State     WorkState `json:"state"`
 	Holder    string    `json:"holder,omitempty"`
 	HoldID    string    `json:"holder_id,omitempty"`
-	HoldSn    string    `json:"holder_session,omitempty"`
-	ClaimID   string    `json:"claim_id,omitempty"` // the holding claim
-	ClaimAt   int64     `json:"claim_pos,omitempty"`
-	Outcome   string    `json:"outcome,omitempty"` // the last effective close's outcome
+	// HoldBy is the member's stamp (_by) on the holding claim, "" for a
+	// claim with none: one credential is one participant, whatever name its
+	// rows count as (passTier).
+	HoldBy  string `json:"holder_by,omitempty"`
+	HoldSn  string `json:"holder_session,omitempty"`
+	ClaimID string `json:"claim_id,omitempty"` // the holding claim
+	ClaimAt int64  `json:"claim_pos,omitempty"`
+	Outcome string `json:"outcome,omitempty"` // the last effective close's outcome
 	// Stage is where the work stands on the project's board: named on the
 	// request or the claim, and advanced by a move. Empty is the project's
 	// first stage.
@@ -509,6 +513,26 @@ func viaAuthor(v *event.Via, by string) string {
 	return "via:" + by + ":" + agent
 }
 
+// checkWorkAs is checkWork for post e, under the author the fold will name.
+// A member that stamps names a via row via:<_by>:<agent> (writtenAs); a
+// store that does not stamp (the file store, a member with tickets off or
+// older than the stamp) names it by its via alone. The writer cannot tell
+// which it writes to, so the post is let through when either name passes,
+// and the fold decides.
+func checkWorkAs(l *workLog, kind event.Kind, e event.Event, replyTo, outcome, subject, stage, project string, gate moveGate) error {
+	stamped := postedBy(writtenAs(e))
+	err := checkWork(l, kind, stamped, e.SessionID, e.Participant, replyTo, outcome, subject, stage, project, gate)
+	if err == nil || e.Via == nil {
+		return err
+	}
+
+	if plain := postedBy(event.Event{Identity: e.Identity, Via: e.Via}); plain != stamped && checkWork(l, kind, plain, e.SessionID, e.Participant, replyTo, outcome, subject, stage, project, gate) == nil {
+		return nil
+	}
+
+	return err
+}
+
 // writtenAs is the author of a post about to be written, as the fold will
 // read it back, so the check before the write names the author the fold
 // will. The member stamps _by with the username of the credential the row
@@ -526,17 +550,29 @@ func writtenAs(e event.Event) event.Event {
 // passTier is the one rule statefs.ai's Board fold applies too. A pass on
 // an earlier claim is none. Attested counts, so seats sharing one machine's
 // identity are not blocked, and is shown as not proven.
+//
+// A pass is from another identity only when it counts as another name and,
+// where both rows have the member's stamp, the stamps differ too: one
+// credential writes as X and as via:X:<agent>, and those are one
+// participant. Under one identity or one stamp, a pass from another session
+// under another handle is attested; the same session is the holder's own.
 func passTier(item *WorkItem, p WorkPass) string {
 	switch {
 	case p.ClaimID != item.ClaimID:
 		return passNone
-	case passAuthor(p) != item.HoldID:
+	case passAuthor(p) != item.HoldID && !sameStamp(p.By, item.HoldBy):
 		return passVerified
 	case differs(p.Session, item.HoldSn) && differs(p.Participant, item.HoldPt):
 		return passAttested
 	}
 
 	return passNone
+}
+
+// sameStamp says two rows carry the member's stamp of one credential.
+func sameStamp(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
 }
 
 // differs says two client-written values are both present and not the same
@@ -839,7 +875,7 @@ func (l *workLog) add(item *WorkItem) {
 
 func (l *workLog) hold(item *WorkItem, e event.Event, pos int64) {
 	item.State, item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = WorkClaimed, speakerOf(e), postedBy(e), e.SessionID, e.ID, pos
-	item.HoldPt = e.Participant
+	item.HoldPt, item.HoldBy = e.Participant, strings.TrimSpace(e.By)
 	l.Claims[e.ID] = item.ID
 	l.Effects[e.ID] = "holds"
 }
@@ -879,6 +915,7 @@ func (l *workLog) close(e event.Event, outcome string) string {
 
 		item.State, item.Outcome = WorkOpen, outcome
 		item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = "", "", "", "", 0
+		item.HoldBy = ""
 		return "reopened: " + outcome
 	}
 

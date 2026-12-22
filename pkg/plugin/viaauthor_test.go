@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -210,5 +212,133 @@ func TestViaAuthorNames(t *testing.T) {
 	}
 	if !strings.HasPrefix(postedBy(writtenAs(event.Event{Identity: mxHolder, Via: mxVia(mxAgent)})), "via:"+mxHolder+":") {
 		t.Errorf("a via row before the write does not name its credential")
+	}
+}
+
+// An agent session that claims through a person closes and moves its own
+// claim on a store that stamps and on one that does not. The writer cannot
+// tell which it writes to; the check before the write lets it through when
+// either name the fold may give passes. (review of #43, finding 1)
+func TestAnAgentThroughAPersonClosesAndMovesItsOwnClaimOnEitherStore(t *testing.T) {
+	for _, stamps := range []bool{false, true} {
+		for _, kind := range []string{"close", "move"} {
+			name := map[bool]string{false: "a store that does not stamp", true: "a store that stamps"}[stamps] + ", " + kind
+			t.Run(name, func(t *testing.T) {
+				r := newGateRig(t)
+				env := r.switched(t, rigPerson)
+				if _, err := SetParticipant(env, "mac-agent"); err != nil {
+					t.Fatal(err)
+				}
+
+				if stamps {
+					memberStamp = func(env Env) string { return authorOf(env) }
+					t.Cleanup(func() { memberStamp = nil })
+				}
+
+				SetActAs(ActAs{AsPerson: true})
+				t.Cleanup(func() { SetActAs(ActAs{}) })
+				var out bytes.Buffer
+				if err := Post(context.Background(), env, "general", "claim", "mine", "", "", nil, &out, WithSubject("pkg/"+kind)); err != nil {
+					t.Fatalf("claim: %v", err)
+				}
+
+				rows := r.rows(t)
+				claim := rows[len(rows)-1]
+				if claim.Via == nil || (claim.By != "") != stamps {
+					t.Fatalf("want a via row, stamped %v: via=%+v by=%q", stamps, claim.Via, claim.By)
+				}
+
+				opt := WithOutcome(OutcomeResolved)
+				if kind == "move" {
+					opt = WithStage("build", "")
+				}
+				if err := Post(context.Background(), env, "general", kind, "next", "", claim.ID, nil, &out, opt); err != nil {
+					t.Fatalf("the same agent through the same person could not %s its own claim: %v", kind, err)
+				}
+			})
+		}
+	}
+}
+
+// One credential is one participant, whatever name its rows count as: a
+// row stamped X and a row stamped X with a via are not two identities. A
+// pass between them is never "verified, another identity"; from another
+// session under another handle it is attested. (review of #43, finding 2)
+func TestOneCredentialIsOneParticipantWhateverItsVia(t *testing.T) {
+
+	fold := func(claimBy string, claimVia, passVia, reqVia *event.Via, passBy, session, handle string) (*workLog, *WorkItem) {
+		l := newWorkLog()
+		req := event.Event{ID: "01JREQ0000000000000000000Z", Kind: event.KindPostRequest, Identity: claimBy, By: claimBy, Via: reqVia, Content: mxContent(map[string]any{"text": "ship it", "stage": "review"})}
+		claim := event.Event{ID: "01JCLM0000000000000000000Z", Kind: event.KindPostClaim, Identity: claimBy, By: claimBy, Via: claimVia, SessionID: "s1", Participant: "p1", ParentID: req.ID, ReplyTo: req.ID, Content: mxContent(map[string]any{"text": "mine"})}
+		pass := event.Event{ID: "01JPAS0000000000000000000Z", Kind: event.KindPostAssessment, Identity: passBy, By: passBy, Via: passVia, SessionID: session, Participant: handle, ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"mark": "verified"})}
+		for i, e := range []event.Event{req, claim, pass} {
+			l.apply(e, int64(i+1))
+		}
+		return l, l.Items[req.ID]
+	}
+	const passID = "01JPAS0000000000000000000Z"
+
+	cases := []struct {
+		name                           string
+		claimVia, passVia, reqVia      *event.Via
+		passBy, session, handle        string
+		effect                         string
+		passGate, approvalGate, poster bool // whether each gate opens
+	}{
+		{"claim plain, pass with a via, same session", nil, mxVia("x"), nil, mxHolder, "s1", "p1", "does not pass", false, false, false},
+		{"claim with a via, pass plain, same session", mxVia("x"), nil, nil, mxHolder, "s1", "p1", "does not pass", false, false, false},
+		{"request and pass with a via, claim plain", nil, mxVia("x"), mxVia("x"), mxHolder, "s1", "p1", "does not pass", false, false, false},
+		{"one credential, another session and handle", nil, mxVia("x"), nil, mxHolder, "s2", "p2", "passes: attested", true, false, false},
+		{"another credential, with a via", nil, mxVia("x"), nil, mxOther, "s1", "p1", "passes: verified", true, false, false},
+		{"another credential, plain", nil, nil, nil, mxOther, "s1", "p1", "passes: verified", true, false, false},
+		{"no via anywhere, same session", nil, nil, nil, mxHolder, "s1", "p1", "does not pass", false, false, false},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l, item := fold(mxHolder, c.claimVia, c.passVia, c.reqVia, c.passBy, c.session, c.handle)
+			if eff := l.Effects[passID]; !strings.HasPrefix(eff, c.effect) {
+				t.Fatalf("effect %q, want %q", eff, c.effect)
+			}
+
+			if opened := gateRefusal(item, moveGate{Gate: gatePass}) == ""; opened != c.passGate {
+				t.Errorf("pass gate opened %v, want %v", opened, c.passGate)
+			}
+
+			// The approver list holds the holder's own credential.
+			if opened := gateRefusal(item, moveGate{Gate: gateApproval, Approvers: []string{mxHolder, "via:" + mxHolder + ":x"}}) == ""; opened != c.approvalGate {
+				t.Errorf("approval gate opened %v, want %v", opened, c.approvalGate)
+			}
+
+			if opened := gateRefusal(item, moveGate{Gate: gateApproval, Poster: true}) == ""; opened != c.poster {
+				t.Errorf("poster gate opened %v, want %v", opened, c.poster)
+			}
+		})
+	}
+
+	// Another credential approves: the approval gate opens.
+	_, item := fold(mxHolder, nil, nil, nil, mxApprover, "s9", "p9")
+	if why := gateRefusal(item, moveGate{Gate: gateApproval, Approvers: []string{mxApprover}}); why != "" {
+		t.Fatalf("another credential's approval: %s", why)
+	}
+
+	if sameStamp("", "") || sameStamp(mxHolder, "") || !sameStamp(" "+mxHolder, strings.ToUpper(mxHolder)) {
+		t.Fatal("sameStamp")
+	}
+}
+
+// A board folded under other rules is folded again: a cache from 0.10.0
+// (fold version 14) is not used. (review of #43, mutation M12)
+func TestABoardFoldedBeforeTheViaRuleIsFoldedAgain(t *testing.T) {
+	env := Env{DataDir: t.TempDir()}
+	old := newWorkLog()
+	old.Version, old.Next = 14, 7
+	saveWorkCache(env, "chan", old)
+	if l, why := loadWorkCacheWhy(env, "chan"); why != reindexOldRules || l.Next != 0 {
+		t.Fatalf("a 0.10.0 cache was used: %q, next %d", why, l.Next)
+	}
+
+	if workFoldVersion <= 14 {
+		t.Fatalf("the fold version did not go up: %d", workFoldVersion)
 	}
 }

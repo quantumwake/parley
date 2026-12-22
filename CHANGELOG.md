@@ -10,6 +10,14 @@ its GitHub release.
   `_by`. Its claims, closes and passes are that name. The same agent through
   the same identity keeps the claims it made that way. A row with no stamp
   counts as before. The board's cache is folded again once.
+- **An agent that claimed through a person closes and moves that claim only
+  through the same person.** It cannot close it as itself. After the
+  delegation ends, the claim stays held until the person allows the session
+  again.
+- **Rows with one member stamp are one participant**, whatever their `via`
+  says. A pass between them is not from another identity: it is attested
+  from another session under another handle, and the holder's own seat
+  otherwise.
 
 ## 0.10.0 — one place to sign in, and an install that you can read
 
