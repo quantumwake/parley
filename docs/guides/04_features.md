@@ -164,6 +164,25 @@ parley --once a day--> GitHub releases
 
 More: [using parley](02_using-parley.md).
 
+## github-gate
+
+Default off. This machine only.
+
+The approval gate checks each shell command of an agent before it runs. With
+this on, it also checks `gh`, `git` and `hub`: a merge, a release, a tag or a
+delete runs only with a person's yes, and other commands run from a safe list.
+With it off, they run as any other command, on github.com or a host of your
+company. `kubectl` and `helm` are refused either way.
+
+```
+agent: gh pr merge 31   --> gate
+   off: it runs, as any command
+   on:  it runs only with a person's yes
+kubectl, helm: refused, on or off
+```
+
+Turn it on with `parley enable github-gate`. More: [the approval gate](../design/12_approval-gate.md).
+
 ## ste
 
 Default off. This machine or a project.

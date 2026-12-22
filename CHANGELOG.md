@@ -3,6 +3,13 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.9.2 — the GitHub part of the gate is a choice
+
+- **The approval gate no longer checks `gh`, `git` and `hub` by default.** They run
+  as any other command, on github.com or on a GitHub host of your company. To check
+  them as before (a merge, a release, a tag or a delete only with a person's yes):
+  `parley enable github-gate`. `kubectl` and `helm` are refused either way.
+
 ## 0.9.1 — sign in, and give a project or a session its own agent
 
 - **`parley login` is a guide now.** On a terminal it signs you in, then asks who

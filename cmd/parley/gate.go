@@ -23,6 +23,7 @@ func realGateIO() gatecli.IO {
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Deps: realGateDeps, Now: time.Now, Getwd: os.Getwd,
 		Session: plugin.HostSessionFromEnv, Derived: plugin.SessionFromEnv, Run: gatecli.RunProgram,
+		GitHubGate: func() bool { return plugin.FeatureAt(plugin.EnvFromProcess(), "", plugin.GitHubGateFeature).On },
 	}
 }
 
