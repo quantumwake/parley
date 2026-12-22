@@ -160,12 +160,7 @@ const rosterSID = "b88576ad-0000-4000-8000-0000000000bb"
 func TestTheIdentityOfASessionIsFixedAtItsStart(t *testing.T) {
 	_, _, project := rosterWorld(t)
 	hook := func(event string) Output {
-		// Self is a program that does nothing: with the test binary, the
-		// hook's capture daemon would be the test binary, which runs this
-		// test again, and so on.
-		env := EnvFromProcess()
-		env.Self = "/usr/bin/true"
-		return run(t, env, map[string]any{"hook_event_name": event, "session_id": rosterSID, "cwd": project, "prompt": "go"})
+		return run(t, EnvFromProcess(), map[string]any{"hook_event_name": event, "session_id": rosterSID, "cwd": project, "prompt": "go"})
 	}
 
 	hook("SessionStart")
