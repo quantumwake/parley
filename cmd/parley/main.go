@@ -2134,12 +2134,14 @@ func cmdLabels(ctx context.Context, args []string) error {
 	return plugin.Labels(ctx, actingEnv(), *limit, os.Stdout)
 }
 
+// anyVersion is a directory's floor as parley reads it: a floor that is
+// not a version is no floor, as at the server, and is not printed.
 func anyVersion(v string) string {
-	if v == "" {
+	if !clientver.Valid(v) {
 		return "any version"
 	}
 
-	return v
+	return strings.TrimSpace(v)
 }
 
 // cmdVersion prints the build version and, from the directory, the statefs
@@ -2168,7 +2170,7 @@ func cmdVersion(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "statefs: version not published (a server older than the version route)")
 		default:
 			fmt.Fprintf(os.Stderr, "statefs %s (parley needs %s or newer; this statefs accepts parley %s or newer)\n",
-				strings.TrimPrefix(s.Version, "v"), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
+				clientver.Clean(strings.TrimPrefix(s.Version, "v"), 40), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
 		}
 		for _, n := range plugin.FloorNotices(s, cur) {
 			fmt.Fprintln(os.Stderr, n)

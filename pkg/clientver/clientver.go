@@ -41,6 +41,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+	"unicode"
 )
 
 // Name is parley's key in a directory's min_clients map, and the product in
@@ -92,11 +94,10 @@ func UserAgent() string {
 // ErrClientTooOld is a directory refusing this parley, or parley stopping
 // itself before it sends a request that directory would refuse.
 type ErrClientTooOld struct {
-	Version string   // this parley
-	Min     string   // the oldest the directory accepts; "" when it did not say
-	Upgrade []string // the directory's upgrade commands, if it sent any
-	Message string   // the directory's own words, if any
-	Local   bool     // stopped here, from the known floor: nothing was sent
+	Version string // this parley
+	Min     string // the oldest the directory accepts; "" when it did not say
+	Message string // the directory's own words, cleaned (Clean); "" if none
+	Local   bool   // stopped here, from the known floor: nothing was sent
 }
 
 func (e *ErrClientTooOld) Error() string {
@@ -107,22 +108,12 @@ func (e *ErrClientTooOld) Error() string {
 	return "parley " + orUnknown(e.Version) + marker + e.Min + " or newer"
 }
 
-// Steps are the commands that update parley by hand: the directory's when
-// it sent some, else the install script and the Claude Code plugin.
-// UpgradeCommand is not one: the message gives it on its own line.
+// Steps are the commands that update parley by hand: the install script
+// and the Claude Code plugin. They are parley's own: a command that a
+// directory sends is never shown as one to type. UpgradeCommand is not
+// one: the message gives it on its own line.
 func (e *ErrClientTooOld) Steps() []string {
-	var steps []string
-	for _, s := range e.Upgrade {
-		if s = strings.TrimSpace(s); s != "" && s != UpgradeCommand {
-			steps = append(steps, s)
-		}
-	}
-
-	if len(steps) == 0 {
-		return []string{InstallCommand, PluginUpdate}
-	}
-
-	return steps
+	return []string{InstallCommand, PluginUpdate}
 }
 
 // Short is the one sentence a hook gives an agent.
@@ -186,10 +177,19 @@ func Tripped() *ErrClientTooOld { return tripped.Load() }
 
 // floor is what this process knows of one directory's floor.
 type floor struct {
-	cached  string           // from the cache on disk, when it is fresh
-	learned string           // from a 426 in this process
-	save    func(min string) // keeps a learned floor for the next process
+	cached    string           // from the cache on disk, when it is fresh
+	learned   string           // from a 426 in this process
+	learnedAt time.Time        // when; a learned floor is kept for LearnedTTL
+	save      func(min string) // keeps a learned floor for the next process
 }
+
+// LearnedTTL is how long a process keeps a floor that a 426 taught it: the
+// age of the cache on disk. A long-lived process (the daemon) then tries
+// the directory again after an operator lowers the floor.
+var LearnedTTL = time.Hour
+
+// now is the clock. Tests replace it.
+var now = time.Now
 
 var (
 	floorsMu sync.Mutex
@@ -232,6 +232,10 @@ func Floor(directory string) string {
 	floorsMu.Lock()
 	defer floorsMu.Unlock()
 	f := floors[Origin(directory)]
+	if f.learned != "" && now().Sub(f.learnedAt) >= LearnedTTL {
+		f.learned = ""
+	}
+
 	if Newer(f.cached, f.learned) {
 		return f.learned
 	}
@@ -265,7 +269,7 @@ func learn(directory string, e *ErrClientTooOld) {
 
 	floorsMu.Lock()
 	f := floors[key]
-	f.learned = e.Min
+	f.learned, f.learnedAt = e.Min, now()
 	floors[key] = f
 	save := f.save
 	floorsMu.Unlock()
@@ -366,12 +370,11 @@ func openRoute(path string) bool {
 
 // tooOldBody is the directory's too-old answer.
 type tooOldBody struct {
-	Error   string   `json:"error"`
-	Client  string   `json:"client"`
-	Version string   `json:"version"`
-	Min     string   `json:"min"`
-	Message string   `json:"message"`
-	Upgrade []string `json:"upgrade"`
+	Error   string `json:"error"`
+	Client  string `json:"client"`
+	Version string `json:"version"`
+	Min     string `json:"min"`
+	Message string `json:"message"`
 }
 
 // bodyPeek is how much of an error body is read to look for client_too_old.
@@ -402,12 +405,19 @@ func tooOld(res *http.Response) (*ErrClientTooOld, *http.Response) {
 		return nil, res
 	}
 
-	v := strings.TrimSpace(b.Version)
-	if v == "" {
-		v = Version()
+	// Only what parses as a version is kept from the directory's numbers:
+	// they reach a terminal and an agent's context.
+	v := Version()
+	if v == "" && Valid(b.Version) {
+		v = strings.TrimSpace(b.Version)
 	}
 
-	return &ErrClientTooOld{Version: v, Min: strings.TrimSpace(b.Min), Upgrade: b.Upgrade, Message: strings.TrimSpace(b.Message)}, res
+	min := ""
+	if Valid(b.Min) {
+		min = strings.TrimSpace(b.Min)
+	}
+
+	return &ErrClientTooOld{Version: v, Min: min, Message: Clean(b.Message, maxMessage)}, res
 }
 
 func jsonBody(res *http.Response) bool {
@@ -421,9 +431,11 @@ type restored struct {
 	io.Closer
 }
 
-// Newer answers whether b is a higher version than a. Both are dotted
-// numbers with an optional "v"; anything that does not parse compares as
-// not newer, so a malformed answer never stops anything.
+// Newer answers whether b is a higher version than a, by x.y.z. Each is a
+// semantic version 2.0.0, the server's rule (statefs clientfloor.go): an
+// optional "v", three numbers with no leading zero, an optional
+// "-pre.release" and "+build". Anything else compares as not newer, so a
+// typo in a floor stops nothing, as it refuses nobody at the server.
 func Newer(a, b string) bool {
 	pa, pb := parse(a), parse(b)
 	if pa == nil || pb == nil {
@@ -439,23 +451,34 @@ func Newer(a, b string) bool {
 	return false
 }
 
-func parse(v string) []int {
-	parts := strings.SplitN(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".", 4)
-	if len(parts) < 3 {
+// Valid says v is a version by that rule.
+func Valid(v string) bool { return parse(v) != nil }
+
+func parse(v string) []uint64 {
+	text := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	text, build, hasBuild := strings.Cut(text, "+")
+	if hasBuild && !identifiers(build, false) {
 		return nil
 	}
 
-	out := make([]int, 3)
-	for i := range 3 {
-		p := parts[i]
-		if i == 2 {
-			// "3-rc.1" and "3+build" are patch 3.
-			if j := strings.IndexAny(p, "-+"); j >= 0 {
-				p = p[:j]
-			}
+	core, pre, hasPre := strings.Cut(text, "-")
+	if hasPre && !identifiers(pre, true) {
+		return nil
+	}
+
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return nil
+	}
+
+	out := make([]uint64, 3)
+	for i, p := range parts {
+		if leadingZero(p) {
+			return nil
 		}
 
-		n, err := strconv.Atoi(strings.TrimSpace(p))
+		// Base 10 digits only: no sign, no "_".
+		n, err := strconv.ParseUint(p, 10, 64)
 		if err != nil {
 			return nil
 		}
@@ -464,4 +487,60 @@ func parse(v string) []int {
 	}
 
 	return out
+}
+
+// identifiers says s is identifiers joined by ".": letters, digits and "-",
+// at least one each. In a pre-release a number has no leading zero.
+func identifiers(s string, numeric bool) bool {
+	for _, id := range strings.Split(s, ".") {
+		if id == "" || strings.ContainsFunc(id, func(r rune) bool {
+			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
+		}) {
+			return false
+		}
+
+		if numeric && leadingZero(id) && !strings.ContainsFunc(id, func(r rune) bool { return r < '0' || r > '9' }) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func leadingZero(p string) bool { return len(p) > 1 && p[0] == '0' }
+
+// maxMessage is the most of a directory's message parley shows.
+const maxMessage = 300
+
+// Clean is text a directory wrote, fit for a terminal: control characters
+// and other non-printing runes become spaces, runs of space become one,
+// and it is cut to max runes with "…".
+func Clean(text string, max int) string {
+	var b strings.Builder
+	space := false
+	n := 0
+	for _, r := range text {
+		if !unicode.IsPrint(r) {
+			r = ' '
+		}
+
+		if r == ' ' {
+			if space || b.Len() == 0 {
+				continue
+			}
+
+			space = true
+		} else {
+			space = false
+		}
+
+		if n == max {
+			return strings.TrimSpace(b.String()) + "…"
+		}
+
+		b.WriteRune(r)
+		n++
+	}
+
+	return strings.TrimSpace(b.String())
 }

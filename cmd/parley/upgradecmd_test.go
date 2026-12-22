@@ -151,6 +151,27 @@ func TestUpgradeStopsWhenTheInstallerFails(t *testing.T) {
 	}
 }
 
+// A page that is not the installer (a 404, a 500, a portal's 302 target)
+// is never given to sh, nor an empty file.
+func TestUpgradeRunsNoPageButTheInstaller(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+	}{{http.StatusNotFound, "#!/bin/sh\necho not found page\n"}, {http.StatusInternalServerError, "oops"}, {http.StatusOK, ""}} {
+		d, calls, _ := fakeUpgrade(t, true, true, "")
+		d.client = func() *http.Client {
+			return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: c.status, Status: http.StatusText(c.status), Body: io.NopCloser(strings.NewReader(c.body)), Header: http.Header{}}, nil
+			})}
+		}
+
+		var out, errs bytes.Buffer
+		if err := runUpgrade(context.Background(), nil, d, &out, &errs); err == nil || len(*calls) != 0 || !strings.Contains(errs.String(), "could not download the installer") {
+			t.Errorf("HTTP %d with %q: err %v, calls %+v\n%s", c.status, c.body, err, *calls, errs.String())
+		}
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

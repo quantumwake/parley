@@ -95,6 +95,12 @@ its GitHub release.
   fail for it: at the start of a session and at each prompt they tell the agent
   to ask you to run `parley upgrade`, and the session's rows wait on this machine
   until a newer parley sends them. A running `parley wait` ends and says so.
+  parley keeps a floor for one hour, then asks the directory again: when the
+  directory lowers its floor, parley works again within the hour, or at once
+  after `parley version --check`. parley reads a floor as the directory does: a
+  floor that is not a version (`0.010.0`, `1.0.0.0`) stops nothing. Of the
+  directory's answer, parley shows only the version numbers and a cleaned, short
+  message, and the commands it prints are its own.
 - The notice for a parley below the directory's floor now says `parley upgrade`.
   Before, it said `claude plugin update parley@parley`, which does not update a
   parley that the install script installed.

@@ -213,12 +213,13 @@ func FloorNotices(s ServerInfo, current string) []string {
 	}
 
 	var out []string
-	if floor := s.MinClients[ClientName]; NewerVersion(current, floor) {
+	// The server's rule: a floor it ignores is no floor here either.
+	if floor := s.MinClients[ClientName]; clientver.Newer(current, floor) {
 		out = append(out, "parley "+strings.TrimSpace(current)+" is older than the "+floor+" this statefs requires; update it with `"+clientver.UpgradeCommand+"`, then restart the agent sessions")
 	}
 
-	if NewerVersion(s.Version, MinServer) {
-		out = append(out, "statefs "+strings.TrimPrefix(s.Version, "v")+" is older than the "+MinServer+" parley needs ("+MinServerNeed+"); capture keeps working")
+	if clientver.Newer(s.Version, MinServer) {
+		out = append(out, "statefs "+strings.TrimPrefix(strings.TrimSpace(s.Version), "v")+" is older than the "+MinServer+" parley needs ("+MinServerNeed+"); capture keeps working")
 	}
 
 	return out

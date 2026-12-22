@@ -512,6 +512,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		endRewakeWaiter(env, started)
 	}
 
+	// This hook's own calls can learn the floor: the version route at a
+	// start, or a 426 to a read. Then it is the answer above, and no
+	// daemon starts. What this turn took stays held for the next turn.
+	if stop := hookFloorStop(env); stop != nil {
+		return tooOldHook(env, in, host, stop, started, stdout)
+	}
+
 	// A daemon stops when its session leaves the profile, so a session that
 	// comes back in the middle of a turn needs one before its next prompt.
 	if capturing && in.SessionID != "" && (move.Moved || wantDaemon(tailTranscript, in.HookEventName)) {
@@ -539,6 +546,17 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	forgetHeld(held)
 	return nil
+}
+
+// hookFloorStop is the floor that this hook process learned after its
+// first check: from the version route, or from a 426, which may not name
+// a floor.
+func hookFloorStop(env Env) *clientver.ErrClientTooOld {
+	if stop := FloorStop(env); stop != nil {
+		return stop
+	}
+
+	return clientver.Tripped()
 }
 
 // tooOldHook is Handle's answer while parley is too old for its
