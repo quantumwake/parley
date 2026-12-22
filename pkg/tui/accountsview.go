@@ -21,7 +21,7 @@ const accountsID = "accounts"
 func (m model) openMachine() model {
 	m.view, m.cursor, m.flash, m.err = viewMachine, 0, "", ""
 	if m.acc.load == nil {
-		m.acc = newAccounts(plugin.Machine, plugin.AgentSessionFromEnv(), AccountActions(false, false), ActSignIn)
+		m.acc = newAccounts(plugin.Machine, plugin.AgentSessionFromEnv(), tabActions, "")
 		return m
 	}
 
@@ -63,3 +63,6 @@ func (m model) accountsRan(msg ranMsg) (tea.Model, tea.Cmd) {
 	m.flash, m.err = m.acc.flash, m.acc.err
 	return m, nil
 }
+
+// tabActions are the actions of tab 6: the menu, without Quit (q leaves).
+func tabActions(m plugin.MachineView) []Action { return AccountActions(m, false) }

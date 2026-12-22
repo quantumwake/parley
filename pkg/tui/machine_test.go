@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,9 +139,9 @@ func TestTheTreeOfThisMachine(t *testing.T) {
 		"│   └─ ci       shop-ci  key [local]",
 		"└─ home-lab            [local]  your sign-in · signed out",
 		"directory directory.lab.localhost:8494 (remote)",
-		"Roster  [local]",
-		"builder  → shop-agent, shop-agent/ci  free",
-		"reviewer → krasaee-statefs-io  used by claude-code 4f1c9a2e ← this session",
+		"Names  [local]  the names of the sessions here. The roster reserves some",
+		"  builder   shop-agent, shop-agent/ci  reserved · free",
+		"  reviewer  krasaee-statefs-io         reserved · ● claude-code 4f1c9a2e ← this session",
 		"Other live sessions",
 		"no name  codex 9ab0c3d1",
 	} {
@@ -150,39 +151,99 @@ func TestTheTreeOfThisMachine(t *testing.T) {
 	}
 
 	empty := xansi.Strip(MachineTree(plugin.MachineView{}, "", 100))
-	if !strings.Contains(empty, "no profile yet: choose Sign in below") || !strings.Contains(empty, "no names yet") {
+	if !strings.Contains(empty, "no profile yet: choose Set up parley here below") || !strings.Contains(empty, "no session has a name yet") {
 		t.Errorf("an empty machine:\n%s", empty)
 	}
 }
 
-// The full-screen guide: setup's own question first and chosen; enter runs the
+// withQuit is the menu of the hub (cmd/parley's hubMenu).
+func withQuit(m plugin.MachineView) []Action { return AccountActions(m, true) }
+
+// The menu has one line for each question a person has: the first step, who
+// acts, sign out. A machine with no profile starts with "Set up parley here";
+// once it has one, the same line is "Sign in". The roster and the four ways
+// of who acts are not lines of their own.
+func TestTheMenuIsShortAndFollowsTheMachine(t *testing.T) {
+	ids := func(acts []Action) (out []string) {
+		for _, a := range acts {
+			out = append(out, a.ID+"="+a.Label)
+		}
+
+		return out
+	}
+
+	if got := strings.Join(ids(AccountActions(plugin.MachineView{}, true)), "|"); got != "setup=Set up parley here|who=Who your agents act as|sign-out=Sign out|quit=Quit" {
+		t.Errorf("an empty machine: %s", got)
+	}
+
+	if got := strings.Join(ids(AccountActions(machineView(), false)), "|"); got != "sign-in=Sign in|who=Who your agents act as|sign-out=Sign out" {
+		t.Errorf("a machine with profiles: %s", got)
+	}
+
+	for _, id := range []string{ActSetup, ActSignIn, ActWho, ActUse, ActAgentNew, ActAgentHave, ActLink, ActRoster, ActSignOut} {
+		if !slices.Contains(ActionIDs(), id) {
+			t.Errorf("parley accounts guide does not run %s", id)
+		}
+	}
+
+	// The first action sets the machine up: the tree read again has a
+	// profile, so the line is Sign in, and the cursor stays where it was.
+	loads := 0
+	load := func() plugin.MachineView {
+		loads++
+		if loads == 1 {
+			return plugin.MachineView{}
+		}
+
+		return machineView()
+	}
+
+	h := hub{a: newAccounts(load, "", withQuit, ""), cfg: AccountsConfig{Do: func(string) error { return nil }}}
+	h.a.width, h.a.height = 120, 60
+	if view := xansi.Strip(h.View()); !strings.Contains(view, "▸ Set up parley here") || strings.Contains(view, "Sign in ") {
+		t.Fatalf("an empty machine:\n%s", view)
+	}
+
+	next, _ := h.Update(down)
+	next, _ = next.(hub).Update(actedMsg{id: ActWho})
+	view := xansi.Strip(next.(hub).View())
+	if !strings.Contains(view, "Sign in ") || strings.Contains(view, "Set up parley here") || !strings.Contains(view, "▸ Who your agents act as") {
+		t.Errorf("after the first step:\n%s", view)
+	}
+}
+
+// The full-screen guide: the menu, the first line chosen; enter runs the
 // action with the terminal; q leaves; an action's end reads the tree again.
 func TestTheGuideOfThisMachine(t *testing.T) {
 	loads := 0
 	load := func() plugin.MachineView { loads++; return machineView() }
 	var ran []string
-	h := hub{a: newAccounts(load, "", AccountActions(true, true), ActSetup), cfg: AccountsConfig{Do: func(id string) error { ran = append(ran, id); return nil }}}
+	h := hub{a: newAccounts(load, "", withQuit, ""), cfg: AccountsConfig{Do: func(id string) error { ran = append(ran, id); return nil }}}
 	h.a.width, h.a.height = 120, 60
 	view := xansi.Strip(h.View())
-	for _, want := range []string{"This machine  profiles, keys and names live here", "What do you want to do?", "▸ Set up this machine", "Sign in                       sign in again to a profile here",
-		"Use a profile                 for this machine, this project, or this terminal session", "Make an agent", "Use an agent you have", "Use an enrollment link",
-		"Roster: add or remove a name", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab"} {
+	for _, want := range []string{"This machine  profiles, keys and names live here", "What do you want to do?", "▸ Sign in                 again, or to another directory or account",
+		"Who your agents act as  a new agent, an agent you have, your own account, or an enrollment link", "Sign out", "Quit", "↑/↓ move · enter do it · q quit", "home-lab", "Names  [local]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the guide does not show %q:\n%s", want, view)
 		}
 	}
 
+	for _, gone := range []string{"Set up this machine", "Roster: add", "Make an agent", "Use a profile", "Use an enrollment link"} {
+		if strings.Contains(view, gone) {
+			t.Errorf("the menu still has %q:\n%s", gone, view)
+		}
+	}
+
 	next, _ := h.Update(down)
-	next, _ = next.(hub).Update(down)
 	next, cmd := next.(hub).Update(enter)
 	h = next.(hub)
-	if cmd == nil || h.a.actions[h.a.cursor].ID != ActUse {
+	if cmd == nil || h.a.actions[h.a.cursor].ID != ActWho {
 		t.Fatalf("enter on %q gave no command", h.a.actions[h.a.cursor].ID)
 	}
 
-	next, _ = h.Update(actedMsg{id: ActUse})
+	next, _ = h.Update(actedMsg{id: ActWho})
 	h = next.(hub)
-	if loads != 2 || !strings.Contains(xansi.Strip(h.View()), "✓ Use a profile: done") {
+	if loads != 2 || !strings.Contains(xansi.Strip(h.View()), "✓ Who your agents act as: done") {
 		t.Errorf("after the action: %d loads\n%s", loads, xansi.Strip(h.View()))
 	}
 
@@ -198,18 +259,44 @@ func TestTheGuideOfThisMachine(t *testing.T) {
 	}
 
 	// The action itself runs in this process, with the header, then enter.
-	step := &inPlace{header: "This machine › Use a profile", run: func() error { return h.cfg.Do(ActUse) }, in: strings.NewReader("\n")}
+	step := &inPlace{header: "This machine › Who your agents act as", run: func() error { return h.cfg.Do(ActWho) }, in: strings.NewReader("\n")}
 	var out strings.Builder
 	step.SetStdout(&out)
-	if err := step.Run(); err != nil || len(ran) != 1 || !strings.Contains(xansi.Strip(out.String()), "This machine › Use a profile") ||
+	if err := step.Run(); err != nil || len(ran) != 1 || !strings.Contains(xansi.Strip(out.String()), "This machine › Who your agents act as") ||
 		!strings.Contains(out.String(), "Press enter to go back to This machine.") {
 		t.Errorf("the step: %v %v %q", err, ran, out.String())
 	}
 }
 
+// The names show by themselves: a live session's name with what it acts as,
+// with no roster; a roster name and a session's name in other case are one.
+func TestNamesShowByThemselves(t *testing.T) {
+	fair := plugin.LiveSession{RunningSession: plugin.RunningSession{ID: "aa11bb22-1", Program: "claude-code", Handle: "fairlead"}, Ref: "krasaee-statefs-io"}
+	anon := plugin.LiveSession{RunningSession: plugin.RunningSession{ID: "cc33dd44-2", Program: "codex"}}
+	m := plugin.MachineView{Sessions: []plugin.LiveSession{fair, anon}}
+	tree := xansi.Strip(MachineTree(m, "", 140))
+	for _, want := range []string{"Names  [local]  the names of the sessions here. Each shows when a session takes it", "  fairlead  krasaee-statefs-io  ● claude-code aa11bb22"} {
+		if !strings.Contains(tree, want) {
+			t.Errorf("no roster: the tree does not show %q:\n%s", want, tree)
+		}
+	}
+
+	if strings.Contains(tree, "reserved") {
+		t.Errorf("no roster, and a name is reserved:\n%s", tree)
+	}
+
+	fair.Handle = "Reviewer"
+	m = machineView()
+	m.Sessions = append(m.Sessions, fair)
+	got := m.Names()
+	if len(got) != 2 || got[1].Name != "reviewer" || len(got[1].Live) != 2 || !got[1].Reserved || strings.Join(got[1].ActsAs, ",") != "krasaee-statefs-io" {
+		t.Errorf("the names: %+v", got)
+	}
+}
+
 // A tall tree is cut, never the actions.
 func TestATallTreeKeepsTheActions(t *testing.T) {
-	a := newAccounts(machineView, "", AccountActions(false, true), ActSignIn)
+	a := newAccounts(machineView, "", withQuit, ActSignIn)
 	panel := xansi.Strip(a.panel(100, 20))
 	if lines := strings.Count(panel, "\n") + 1; lines > 20 || !strings.Contains(panel, "more lines: parley accounts shows them all") || !strings.Contains(panel, "Quit") {
 		t.Errorf("%d lines:\n%s", lines, panel)
@@ -225,27 +312,27 @@ func TestTheAccountsTab(t *testing.T) {
 		asked, terminal = args, term
 		return func() tea.Msg { return ranMsg{id: id, args: args} }
 	}}
-	m.acc = newAccounts(machineView, "", AccountActions(false, false), ActSignIn)
+	m.acc = newAccounts(machineView, "", tabActions, "")
 	m = press(t, m, "6")
 	view := xansi.Strip(m.View())
-	for _, want := range []string{"6 ACCOUNTS", "krasaee-statefs-io", "Roster  [local]", "▸ Sign in", "enter does it, with the terminal"} {
+	for _, want := range []string{"6 ACCOUNTS", "krasaee-statefs-io", "Names  [local]", "▸ Sign in", "Who your agents act as", "enter does it, with the terminal"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("tab 6 does not show %q:\n%s", want, view)
 		}
 	}
 
-	if strings.Contains(view, "Quit") || strings.Contains(view, "Set up this machine") {
+	if strings.Contains(view, "Quit") || strings.Contains(view, "Set up parley here") {
 		t.Errorf("tab 6 lists the hub's own actions:\n%s", view)
 	}
 
 	next, _ := m.Update(down)
 	next, cmd := next.(model).Update(enter)
-	if cmd == nil || !terminal || strings.Join(asked, " ") != "accounts guide use" {
+	if cmd == nil || !terminal || strings.Join(asked, " ") != "accounts guide who" {
 		t.Fatalf("enter ran %v (terminal %v)", asked, terminal)
 	}
 
 	next, _ = next.(model).Update(cmd())
-	if view := xansi.Strip(next.(model).View()); !strings.Contains(view, "✓ Use a profile: done") {
+	if view := xansi.Strip(next.(model).View()); !strings.Contains(view, "✓ Who your agents act as: done") {
 		t.Errorf("after the guide:\n%s", view)
 	}
 }
@@ -257,10 +344,10 @@ func TestCaptureTheScreens(t *testing.T) {
 		t.Skip("PARLEY_TUI_CAPTURE is not set")
 	}
 
-	h := hub{a: newAccounts(machineView, "4f1c9a2e-77", AccountActions(false, true), ActSignIn)}
+	h := hub{a: newAccounts(machineView, "4f1c9a2e-77", withQuit, "")}
 	h.a.width, h.a.height = 120, 60
 	m := model{width: 120, height: 50}
-	m.acc = newAccounts(machineView, "4f1c9a2e-77", AccountActions(false, false), ActSignIn)
+	m.acc = newAccounts(machineView, "4f1c9a2e-77", tabActions, "")
 	m = press(t, m, "6")
 	q := newChooser(whoActs())
 	where := newChooser(Question{Header: "This machine › krasaee-statefs-io › where", Title: "Where is this agent used?", Default: 1, Choices: []Choice{

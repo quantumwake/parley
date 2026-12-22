@@ -69,7 +69,7 @@ func cmdLogin(ctx context.Context, args []string) error {
 	// answers a question, so it keeps the path below.
 	tuiOff = tuiOff || *noTUI
 	if fs.NFlag() == 0 && hubHere() {
-		return accountsHub(ctx, hubLogin)
+		return accountsHub(ctx)
 	}
 
 	if err := given.check("login"); err != nil {

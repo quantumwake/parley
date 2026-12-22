@@ -323,18 +323,19 @@ HELP
 
 START HERE
   parley login                  a guide on a terminal: this machine as one tree, then what to do with the
-                                  arrow keys: sign in, use a profile, make or use an agent, the roster,
+                                  arrow keys: sign in (or set up parley here), who your agents act as,
                                   sign out. Any flag below answers it for a script   --no-tui  numbered lines
   parley accounts               what signs in on this machine, as a tree: each profile (its directory, and
                                   your sign-in or agent keys), its keys and the live agent sessions that act
-                                  as each, then the roster of names. All of it is on this machine   --verbose
+                                  as each, then the names the sessions here use. All of it is on this
+                                  machine   --verbose
   parley install [host]         add parley to the agent CLIs on this machine: the same as parley setup auto
                                   (with a host: parley setup <host>)   --verbose
   parley settings               where parley is on, recording, the features and the gates, in one place
 
 ACCOUNTS (the words under parley accounts are the commands below them, with the same flags)
   parley accounts guide [action]   the guide of parley login; with an action, only that one:
-                                  sign-in, use, agent-new, agent-have, link, roster, sign-out, setup
+                                  setup, sign-in, who, use, agent-new, agent-have, link, roster, sign-out
   parley accounts use <profile> parley profile use
   parley accounts agent create|attach|list|remove   parley agent ...
   parley accounts name <name>   parley participant: the name this session posts under
@@ -433,8 +434,9 @@ organization, which the profile's tenant remembers)
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
                                   person's login or a key), which sessions parley is on for, and who
-                                  acts in them, and where. On a terminal it opens the guide of parley
-                                  login first, with "Set up this machine" chosen   --no-tui  numbered lines
+                                  acts in them, and where. On a terminal it opens the same guide as
+                                  parley login; on a machine with no profile, "Set up parley here" is
+                                  first   --no-tui  numbered lines
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
                                   auto detects whichever of those is present, one line for each

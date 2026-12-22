@@ -121,6 +121,44 @@ func TestTheGuideUsesAProfile(t *testing.T) {
 	}
 }
 
+// Who your agents act as: one question with the four ways, then the step of
+// the way chosen, which does not ask who again.
+func TestTheGuideAsksWhoOnce(t *testing.T) {
+	world, d, shop := inShop(t)
+	d.keys = nil
+	said, err := action(t, world, tui.ActWho, "1\n\n1\n\n")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+
+	has(t, said, "Who acts in your agent sessions?", "1) A new agent", "2) An agent that you have", "3) Your own account", "4) An agent from an enrollment link",
+		"Enter for shop-agent", "Where is this agent used?", "make the agent shop-agent in acme")
+	if strings.Count(said, "Who acts in your agent sessions?") != 1 {
+		t.Errorf("it asked who acts twice:\n%s", said)
+	}
+
+	if chosenIn(t, "any", shop) != "shop-agent" {
+		t.Errorf("the project acts as %s", chosenIn(t, "any", shop))
+	}
+
+	world, _, shop = inShop(t)
+	said, err = action(t, world, tui.ActWho, "3\n1\n1\n\n")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+
+	has(t, said, "Which profile?", "use the profile sso in "+shop)
+}
+
+// With no profile, who acts sends the person to the first step.
+func TestWhoActsNeedsAProfile(t *testing.T) {
+	isolatedProfiles(t)
+	said, err := action(t, plugin.Env{Self: "/usr/bin/false"}, tui.ActWho, "")
+	if err != nil || !strings.Contains(said, "Choose Set up parley here first") {
+		t.Errorf("%v\n%s", err, said)
+	}
+}
+
 // The roster: a name is added for a key of this machine, then taken away.
 func TestTheGuideChangesTheRoster(t *testing.T) {
 	world, _, _ := inShop(t)
@@ -146,7 +184,7 @@ func TestTheGuideKnowsItsActions(t *testing.T) {
 		t.Error("an unknown action ran")
 	}
 
-	for _, id := range []string{tui.ActSetup, tui.ActSignIn, tui.ActUse, tui.ActAgentNew, tui.ActAgentHave, tui.ActLink, tui.ActRoster, tui.ActSignOut} {
+	for _, id := range []string{tui.ActSetup, tui.ActSignIn, tui.ActWho, tui.ActUse, tui.ActAgentNew, tui.ActAgentHave, tui.ActLink, tui.ActRoster, tui.ActSignOut} {
 		if !strings.Contains(strings.Join(actionIDs(), " "), id) {
 			t.Errorf("%s is not an action", id)
 		}
@@ -155,9 +193,12 @@ func TestTheGuideKnowsItsActions(t *testing.T) {
 	isolatedProfiles(t)
 	var out bytes.Buffer
 	said := captureStdout(t, func() {
-		if err := textHub(context.Background(), &prompt{in: answers("9\n").in, out: &out}, &out); err != nil {
+		if err := textHub(context.Background(), &prompt{in: answers("4\n").in, out: &out}, &out); err != nil {
 			t.Error(err)
 		}
 	})
-	has(t, out.String()+said, "This machine", "What do you want to do?", "1) Set up this machine", "9) Quit")
+	has(t, out.String()+said, "This machine", "What do you want to do?", "1) Set up parley here", "2) Who your agents act as", "3) Sign out", "4) Quit")
+	if strings.Contains(out.String()+said, "Roster") || strings.Contains(out.String()+said, "5)") {
+		t.Errorf("the menu is longer than four lines:\n%s", out.String()+said)
+	}
 }

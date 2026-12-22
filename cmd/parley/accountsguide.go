@@ -12,9 +12,12 @@ package main
 // directory.
 //
 // Decision: a person at a terminal first sees this machine as one tree
-// (pkg/tui/machine.go, the same as `parley accounts`) and a short list of
-// actions: sign in, use a profile, make an agent or use one, an enrollment
-// link, the roster, sign out. Each action is the guide that was there
+// (pkg/tui/machine.go, the same as `parley accounts`) and three actions: set
+// up parley here (on a machine with no profile) or sign in; who your agents
+// act as (a new agent, one you have, your own account, an enrollment link);
+// sign out. `parley login` and `parley setup` show the same menu. The names
+// of the sessions show in the tree by themselves; the roster is a command
+// for the few who reserve a name. Each action is the guide that was there
 // already, asked with the arrow keys (pkg/tui/choose.go): the same functions
 // as `parley login`, `parley setup`, `parley agent attach --link` and
 // `parley roster`, never a second copy of their rules. Then the tree comes
@@ -40,12 +43,6 @@ import (
 	"github.com/quantumwake/parley/pkg/tui"
 )
 
-// Where the full-screen guide was opened from: setup adds its own questions.
-const (
-	hubLogin = "login"
-	hubSetup = "setup"
-)
-
 // hubHere says that the full-screen guide can open: a person at a terminal
 // (arrowsHere), and no profile named by --profile or PARLEY_PROFILE, which
 // asks for that profile alone.
@@ -58,21 +55,19 @@ func hubHere() bool {
 	return src != profile.SourceFlag && src != profile.SourceEnv
 }
 
-// accountsHub opens the full-screen guide. It ends when the person quits.
-func accountsHub(ctx context.Context, from string) error {
-	def := tui.ActSignIn
-	if from == hubSetup {
-		def = tui.ActSetup
-	}
-
+// accountsHub opens the full-screen guide of `parley login` and `parley
+// setup`: the same menu for both. It ends when the person quits.
+func accountsHub(ctx context.Context) error {
 	return tui.RunAccounts(tui.AccountsConfig{
-		Load:    plugin.Machine,
-		Me:      currentSession(),
-		Actions: tui.AccountActions(from == hubSetup, true),
-		Default: def,
-		Do:      func(id string) error { return accountStep(ctx, id) },
+		Load: plugin.Machine,
+		Me:   currentSession(),
+		Menu: hubMenu,
+		Do:   func(id string) error { return accountStep(ctx, id) },
 	})
 }
+
+// hubMenu is the menu of the guide, with Quit.
+func hubMenu(m plugin.MachineView) []tui.Action { return tui.AccountActions(m, true) }
 
 // accountStep is one action of the full-screen guide, with the terminal.
 //
@@ -134,32 +129,26 @@ func accountsGuide(ctx context.Context, args []string) error {
 
 		return quietStop(accountAction(ctx, args[0], p, os.Stdout))
 	case hubHere():
-		return accountsHub(ctx, hubLogin)
+		return accountsHub(ctx)
 	}
 
 	return textHub(ctx, p, os.Stdout)
 }
 
-func actionIDs() []string {
-	var out []string
-	for _, a := range tui.AccountActions(true, false) {
-		out = append(out, a.ID)
-	}
-
-	return out
-}
+func actionIDs() []string { return tui.ActionIDs() }
 
 // textHub is the full-screen guide in numbered lines: the tree, the actions,
 // again until Quit.
 func textHub(ctx context.Context, p *prompt, out io.Writer) error {
-	acts := tui.AccountActions(true, true)
-	choices := make([]choice, len(acts))
-	for i, a := range acts {
-		choices[i] = choice{Label: a.Label, Hint: a.Hint}
-	}
-
 	for {
-		drawMachine(newPrinter(out), out, plugin.Machine(), currentSession(), false)
+		m := plugin.Machine()
+		acts := hubMenu(m)
+		choices := make([]choice, len(acts))
+		for i, a := range acts {
+			choices[i] = choice{Label: a.Label, Hint: a.Hint}
+		}
+
+		drawMachine(newPrinter(out), out, m, currentSession(), false)
 		i, err := p.choose("What do you want to do?", choices)
 		if err != nil || acts[i].ID == tui.ActQuit {
 			return nil
@@ -181,6 +170,8 @@ func accountAction(ctx context.Context, id string, p *prompt, out io.Writer) err
 		return guidedSetupWith(ctx, p, realSetupActions(), out, false)
 	case tui.ActSignIn:
 		return guideSignIn(ctx, p, out, seatAnswers{})
+	case tui.ActWho:
+		return guideWho(ctx, p, out)
 	case tui.ActUse:
 		return guideUse(ctx, p, out)
 	case tui.ActAgentNew:
@@ -307,13 +298,35 @@ func guideNewProfile(ctx context.Context, p *prompt, out io.Writer, given seatAn
 	return seatGuide{env: envFor(name), p: p, out: out, given: given}.run(ctx)
 }
 
+// guideWho is "Who your agents act as": the four ways in one question, then
+// the step of each. The seat guide does not ask who again.
+func guideWho(ctx context.Context, p *prompt, out io.Writer) error {
+	if len(plugin.Machine().Profiles) == 0 {
+		fmt.Fprintln(out, "This machine has no profile yet. Choose Set up parley here first.")
+		return nil
+	}
+
+	i, err := p.choose("Who acts in your agent sessions?", []choice{
+		{Label: "A new agent", Hint: "its own key and name, tied to you. You can end it alone"},
+		{Label: "An agent that you have", Hint: "one of your agents acts here"},
+		{Label: "Your own account", Hint: "a profile of this machine, for this machine, this project or this session"},
+		{Label: "An agent from an enrollment link", Hint: "you paste a link from your directory's admin"},
+	})
+	if err != nil {
+		return err
+	}
+
+	p.path = append(p.path, []string{"A new agent", "An agent you have", "Your own account", "Enrollment link"}[i])
+	return accountAction(ctx, []string{tui.ActAgentNew, tui.ActAgentHave, tui.ActUse, tui.ActLink}[i], p, out)
+}
+
 // guideUse is Use a profile: any profile of this machine, for this machine,
 // this project or this terminal session. The seat guide asks where, with the
 // profile itself as who acts.
 func guideUse(ctx context.Context, p *prompt, out io.Writer) error {
 	m := plugin.Machine()
 	if len(m.Profiles) == 0 {
-		fmt.Fprintln(out, "This machine has no profile yet. Choose Sign in first.")
+		fmt.Fprintln(out, "This machine has no profile yet. Choose Set up parley here first.")
 		return nil
 	}
 
@@ -414,7 +427,7 @@ func guideRoster(p *prompt, out io.Writer) error {
 	}
 
 	if len(refs) == 0 {
-		fmt.Fprintln(out, "No profile here has a key or a sign-in yet. Choose Sign in first.")
+		fmt.Fprintln(out, "No profile here has a key or a sign-in yet. Choose Set up parley here first.")
 		return nil
 	}
 

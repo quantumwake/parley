@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -197,4 +198,58 @@ func sessionEnv(s RunningSession) (Env, bool) {
 	env := envFromProfile(profileOf(sel, nil))
 	env, _ = env.ActingPin(s.ID, s.Dir)
 	return env, env.Refused == nil
+}
+
+// NameView is one name on this machine: a name that a live session uses, a
+// name in the roster, or both.
+type NameView struct {
+	Name     string
+	ActsAs   []string      // the roster's identities, else what its sessions act as
+	Reserved bool          // in the roster: only the identities it names may take it
+	Live     []LiveSession // the live sessions that use it now
+}
+
+// Names are the names of this machine, by name. They need no step of the
+// user: a name shows when a session takes it. The roster adds the names that
+// the user reserved, free or not.
+func (m MachineView) Names() []NameView {
+	byKey := map[string]*NameView{}
+	var order []string
+	get := func(name string) *NameView {
+		k := strings.ToLower(name)
+		if v, ok := byKey[k]; ok {
+			return v
+		}
+
+		byKey[k] = &NameView{Name: name}
+		order = append(order, k)
+		return byKey[k]
+	}
+
+	if m.RosterErr == nil {
+		for _, n := range m.Roster.Names() {
+			v := get(n)
+			v.Reserved, v.ActsAs = true, slices.Clone(m.Roster.Participants[n].Identities)
+		}
+	}
+
+	for _, s := range m.Sessions {
+		if s.Handle == "" {
+			continue
+		}
+
+		v := get(s.Handle)
+		v.Live = append(v.Live, s)
+		if !v.Reserved && s.Ref != "" && !slices.Contains(v.ActsAs, s.Ref) {
+			v.ActsAs = append(v.ActsAs, s.Ref)
+		}
+	}
+
+	sort.Strings(order)
+	out := make([]NameView, 0, len(order))
+	for _, k := range order {
+		out = append(out, *byKey[k])
+	}
+
+	return out
 }

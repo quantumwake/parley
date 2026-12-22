@@ -23,7 +23,7 @@ func cmdSetup(ctx context.Context, args []string) error {
 			return fmt.Errorf("setup: --no-tui goes with no other words (parley setup --no-tui)")
 		}
 	} else if len(args) == 0 && hubHere() {
-		return accountsHub(ctx, hubSetup) // this machine as one tree, and the guides (accountsguide.go)
+		return accountsHub(ctx) // this machine as one tree, and the guides (accountsguide.go)
 	}
 
 	if len(args) == 0 {

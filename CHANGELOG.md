@@ -8,7 +8,7 @@ its GitHub release.
 - **`parley accounts` shows what signs in on this machine, as a tree.** Each
   profile with its directory, and whether it is your sign-in or agent keys. Under
   each profile, its keys; under each key, the live agent sessions that act as it,
-  by name. Then the roster of names. All of it is on this machine, except the
+  by name. Then the names that the sessions use. All of it is on this machine, except the
   directory. `--verbose` adds the organization and the folder of each session.
 - **The commands are in groups.** `parley help` shows a short list. The full
   list (`parley help --advanced`) has seven groups: Start here, Accounts,
@@ -45,10 +45,15 @@ its GitHub release.
   machine as one tree: every profile with its directory, your sign-in or agent keys,
   and the machine default; the keys of each; the live sessions under the key that each
   acts as; and the roster. Profiles, keys and the roster are marked `[local]`. The
-  directory is the only part that is not on this machine. Under the tree you choose
-  what to do with the arrow keys: sign in, use a profile, make an agent, use an agent
-  you have, use an enrollment link, add or remove a name in the roster, or sign out.
-  `parley setup` has "Set up this machine" first. After each step the tree comes back.
+  directory is the only part that is not on this machine. Under the tree are three
+  steps, chosen with the arrow keys: "Set up parley here" (on a machine with no
+  profile; after that, "Sign in"), "Who your agents act as" (a new agent, an agent
+  you have, your own account, or an enrollment link), and "Sign out". `parley login`
+  and `parley setup` show the same menu. After each step the tree comes back.
+- **The names show by themselves.** Under the profiles, the tree lists the name of
+  each live session and what it acts as. The roster is not a step of the guide: it
+  only reserves a name for an identity (`parley roster add`), and the tree marks
+  such a name `reserved`.
 - **The questions of the guides use the arrow keys.** ↑/↓ or j/k move, Enter chooses,
   Esc or q goes back. The default is chosen when the question opens, and a short line
   under each answer says what it does. A header says where you are, for example
@@ -57,7 +62,7 @@ its GitHub release.
   Any flag of `parley login` (`--agent`, `--own-account`, `--project`, `--session`,
   `--default`, `--no-guide`) skips the guide and keeps its old path for scripts.
 - **`parley accounts guide [action]`** opens the same guide, or one step of it:
-  `sign-in`, `use`, `agent-new`, `agent-have`, `link`, `roster`, `sign-out`, `setup`.
+  `setup`, `sign-in`, `who`, `use`, `agent-new`, `agent-have`, `link`, `roster`, `sign-out`.
 - **`parley tui` has an ACCOUNTS screen (tab 6)** with the same tree and actions.
   Enter runs the step with the terminal, and the tree is read again after it.
 - **`parley upgrade` updates parley in place.** It downloads the official

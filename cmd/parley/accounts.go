@@ -117,32 +117,8 @@ func drawMachine(p *termui.Printer, w io.Writer, m plugin.MachineView, me string
 		}
 	}
 
-	fmt.Println()
-	switch {
-	case m.RosterErr != nil:
-		p.Heading("Roster " + p.Faint("(local)"))
-		fmt.Fprintln(w, "  "+p.Bad("cannot be read: "+m.RosterErr.Error()))
-	case !m.HasRoster || len(m.Roster.Participants) == 0:
-		p.Heading("Roster " + p.Faint("(local, none yet: any name works)"))
-		fmt.Fprintln(w, "  "+p.Faint("add a name: parley roster add <name> --identity <profile>[/<identity>]"))
-	default:
-		p.Heading("Roster " + p.Faint("(local: the names sessions here may take)"))
-		used := map[string]plugin.LiveSession{}
-		for _, s := range m.Sessions {
-			if s.Handle != "" {
-				used[s.Handle] = s
-			}
-		}
-
-		for _, n := range m.Roster.Names() {
-			state := p.Good("free")
-			if s, ok := used[n]; ok {
-				state = "used by " + sessionText(s, me)
-			}
-
-			fmt.Fprintf(w, "  %-14s → %-40s %s\n", n, strings.Join(m.Roster.Participants[n].Identities, ", "), state)
-		}
-	}
+	fmt.Fprintln(w)
+	drawNames(p, w, m, me)
 
 	var other []plugin.LiveSession
 	for _, ls := range m.Sessions {
@@ -152,15 +128,66 @@ func drawMachine(p *termui.Printer, w io.Writer, m plugin.MachineView, me string
 	}
 
 	if len(other) > 0 {
-		fmt.Println()
+		fmt.Fprintln(w)
 		p.Heading("Other live sessions " + p.Faint("(what they act as is not known here)"))
 		for _, ls := range other {
 			fmt.Fprintf(w, "  %s\n", sessionLine(p, ls, me))
 		}
 	}
 
-	fmt.Println()
-	fmt.Fprintln(w, p.Faint("change it: parley accounts guide (arrow keys) · parley accounts use|agent|identity|roster|name|logout"))
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, p.Faint("change it: parley login (arrow keys) · parley accounts use|agent|identity|name|logout"))
+}
+
+// drawNames is the names of this machine (plugin.MachineView.Names): each
+// name, who it acts as, and the session that uses it now. A name shows when a
+// session takes it; the roster adds the names that the user reserved.
+func drawNames(p *termui.Printer, w io.Writer, m plugin.MachineView, me string) {
+	names := m.Names()
+	reserved := m.HasRoster && len(m.Roster.Participants) > 0
+	switch {
+	case m.RosterErr != nil:
+		p.Heading("Names " + p.Faint("(local)"))
+		fmt.Fprintln(w, "  "+p.Bad("the roster cannot be read: "+m.RosterErr.Error()))
+	case len(names) == 0:
+		p.Heading("Names " + p.Faint("(local: no session has a name yet. A name shows here when a session takes one)"))
+		return
+	case reserved:
+		p.Heading("Names " + p.Faint("(local: the names of the sessions here. The roster reserves some: a session takes only those)"))
+	default:
+		p.Heading("Names " + p.Faint("(local: the names of the sessions here. Each shows when a session takes it)"))
+	}
+
+	nw, aw := 8, 8
+	for _, n := range names {
+		nw, aw = max(nw, len(n.Name)), max(aw, len(strings.Join(n.ActsAs, ", ")))
+	}
+
+	for _, n := range names {
+		acts := strings.Join(n.ActsAs, ", ")
+		if acts == "" {
+			acts = "-"
+		}
+
+		var state []string
+		if n.Reserved {
+			state = append(state, "reserved")
+		}
+
+		for _, s := range n.Live {
+			state = append(state, "used by "+sessionText(s, me))
+		}
+
+		if len(n.Live) == 0 {
+			state = append(state, p.Good("free"))
+		}
+
+		fmt.Fprintf(w, "  %-*s  %-*s  %s\n", nw, n.Name, aw, acts, strings.Join(state, " · "))
+	}
+
+	if !reserved {
+		fmt.Fprintln(w, "  "+p.Faint("to keep a name for one identity only: parley roster add <name> --identity <profile>[/<identity>]"))
+	}
 }
 
 // sessionLine is one live session: its name first, then the program.

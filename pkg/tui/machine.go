@@ -40,10 +40,14 @@ type Action struct {
 	Hint  string
 }
 
-// The actions, by ID. cmd/parley runs each (accountsguide.go).
+// The actions, by ID. cmd/parley runs each (accountsguide.go). The menu
+// shows four: the first step, who acts, sign out, quit. The others are the
+// steps inside "Who your agents act as", and `parley accounts guide <id>`
+// still runs each one alone.
 const (
 	ActSetup     = "setup"
 	ActSignIn    = "sign-in"
+	ActWho       = "who"
 	ActUse       = "use"
 	ActAgentNew  = "agent-new"
 	ActAgentHave = "agent-have"
@@ -53,24 +57,33 @@ const (
 	ActQuit      = "quit"
 )
 
-// AccountActions are the actions in order. setup adds the questions of
-// `parley setup` first; quit adds a line to leave (the hub has it, the tab of
-// `parley tui` has q).
-func AccountActions(setup, quit bool) []Action {
-	var out []Action
-	if setup {
-		out = append(out, Action{ActSetup, "Set up this machine", "which sessions parley is on for, and add parley to the agent CLIs"})
+// ActionIDs are every action that `parley accounts guide <id>` runs.
+func ActionIDs() []string {
+	return []string{ActSetup, ActSignIn, ActWho, ActUse, ActAgentNew, ActAgentHave, ActLink, ActRoster, ActSignOut}
+}
+
+// AccountActions are the actions of the menu, for the machine m. A machine
+// with no profile starts with "Set up parley here", which signs in too; a
+// machine with one starts with "Sign in". quit adds a line to leave (the hub
+// has it, the tab of `parley tui` has q).
+//
+// Problem: the menu had nine lines. "Set up this machine" and "Sign in" both
+// signed in; "Use a profile", "Make an agent", "Use an agent you have" and
+// "Use an enrollment link" all answered one question; the roster was a step
+// that most people never need.
+// Decision: one line for each question a person has. The names show in the
+// tree by themselves (plugin.MachineView.Names).
+func AccountActions(m plugin.MachineView, quit bool) []Action {
+	first := Action{ActSignIn, "Sign in", "again, or to another directory or account"}
+	if len(m.Profiles) == 0 {
+		first = Action{ActSetup, "Set up parley here", "sign in, choose which sessions parley records, add it to your agent CLIs"}
 	}
 
-	out = append(out,
-		Action{ActSignIn, "Sign in", "sign in again to a profile here, or make a new one for another directory"},
-		Action{ActUse, "Use a profile", "for this machine, this project, or this terminal session"},
-		Action{ActAgentNew, "Make an agent", "a new agent of yours, with its own key on this machine"},
-		Action{ActAgentHave, "Use an agent you have", "one of your agents acts here"},
-		Action{ActLink, "Use an enrollment link", "a link for one more key of an agent, from your directory"},
-		Action{ActRoster, "Roster: add or remove a name", "the names that sessions on this machine may take"},
-		Action{ActSignOut, "Sign out", "forget a sign-in that is kept on this machine"},
-	)
+	out := []Action{
+		first,
+		{ActWho, "Who your agents act as", "a new agent, an agent you have, your own account, or an enrollment link"},
+		{ActSignOut, "Sign out", "forget a sign-in that is kept on this machine"},
+	}
 
 	if quit {
 		out = append(out, Action{ActQuit, "Quit", ""})
@@ -82,6 +95,7 @@ func AccountActions(setup, quit bool) []Action {
 // accounts is the screen's state.
 type accounts struct {
 	load    func() plugin.MachineView
+	menu    func(plugin.MachineView) []Action // the actions for the tree
 	tree    plugin.MachineView
 	me      string // this process's agent session, "" in a terminal
 	actions []Action
@@ -92,21 +106,40 @@ type accounts struct {
 	height  int
 }
 
-func newAccounts(load func() plugin.MachineView, me string, actions []Action, def string) accounts {
-	a := accounts{load: load, me: me, actions: actions}
-	for i, act := range actions {
+// newAccounts is the screen. menu gives the actions for a tree; the cursor
+// starts on def, else on the first.
+func newAccounts(load func() plugin.MachineView, me string, menu func(plugin.MachineView) []Action, def string) accounts {
+	a := accounts{load: load, menu: menu, me: me}.reload()
+	for i, act := range a.actions {
 		if act.ID == def {
 			a.cursor = i
 		}
 	}
 
-	return a.reload()
+	return a
 }
 
-// reload reads the tree again: an action changed it.
+// reload reads the tree again: an action changed it. The menu follows the
+// tree, and the cursor stays on its action when that is still there.
 func (a accounts) reload() accounts {
 	if a.load != nil {
 		a.tree = a.load()
+	}
+
+	if a.menu == nil {
+		return a
+	}
+
+	at := ""
+	if a.cursor < len(a.actions) {
+		at = a.actions[a.cursor].ID
+	}
+
+	a.actions, a.cursor = a.menu(a.tree), 0
+	for i, act := range a.actions {
+		if act.ID == at {
+			a.cursor = i
+		}
 	}
 
 	return a
@@ -227,7 +260,7 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 	local := dim.Render("[local]")
 	line(bright.Render("This machine") + "  " + dim.Render("profiles, keys and names live here; each profile talks to one directory, the only part that is not here"))
 	if len(m.Profiles) == 0 {
-		line("  " + amber.Render("no profile yet") + dim.Render(": choose Sign in below"))
+		line("  " + amber.Render("no profile yet") + dim.Render(": choose Set up parley here below"))
 	}
 
 	wide := 10
@@ -300,38 +333,8 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 	}
 
 	b.WriteString("\n")
-	switch {
-	case m.RosterErr != nil:
-		line(bright.Render("Roster") + "  " + local)
-		line("  " + amber.Render("cannot be read: "+firstLine(m.RosterErr.Error())))
-	case !m.HasRoster || len(m.Roster.Participants) == 0:
-		line(bright.Render("Roster") + "  " + local + "  " + dim.Render("no names yet: a session may take any name"))
-	default:
-		line(bright.Render("Roster") + "  " + local + "  " + dim.Render("the names sessions here may take, and who each acts as"))
-		used := map[string]plugin.LiveSession{}
-		for _, s := range m.Sessions {
-			if s.Handle != "" {
-				used[s.Handle] = s
-			}
-		}
-
-		names := m.Roster.Names()
-		nw := 8
-		for _, n := range names {
-			nw = max(nw, len(n))
-		}
-
-		for _, n := range names {
-			state := green.Render("free")
-			if s, ok := used[n]; ok {
-				state = "used by " + s.Program + " " + short(s.ID)
-				if s.ID == me {
-					state += green.Render(" ← this session")
-				}
-			}
-
-			line(fmt.Sprintf("  %-*s → %s  %s", nw, n, strings.Join(m.Roster.Participants[n].Identities, ", "), state))
-		}
+	for _, l := range nameLines(m, me) {
+		line(l)
 	}
 
 	var other []plugin.LiveSession
@@ -350,6 +353,59 @@ func MachineTree(m plugin.MachineView, me string, width int) string {
 	}
 
 	return b.String()
+}
+
+// nameLines are the names of this machine: each name, who it acts as, and
+// the session that uses it now. A name shows when a session takes it; the
+// roster adds the names that the user reserved.
+func nameLines(m plugin.MachineView, me string) []string {
+	names := m.Names()
+	head := bright.Render("Names") + "  " + dim.Render("[local]") + "  "
+	var out []string
+	switch {
+	case m.RosterErr != nil:
+		out = append(out, head+amber.Render("the roster cannot be read: "+firstLine(m.RosterErr.Error())))
+	case len(names) == 0:
+		return []string{head + dim.Render("no session has a name yet. A name shows here when a session takes one")}
+	case m.HasRoster && len(m.Roster.Participants) > 0:
+		out = append(out, head+dim.Render("the names of the sessions here. The roster reserves some: a session takes only those"))
+	default:
+		out = append(out, head+dim.Render("the names of the sessions here. Each shows when a session takes it"))
+	}
+
+	nw, aw := 8, 8
+	for _, n := range names {
+		nw, aw = max(nw, len(n.Name)), max(aw, len(strings.Join(n.ActsAs, ", ")))
+	}
+
+	for _, n := range names {
+		acts := strings.Join(n.ActsAs, ", ")
+		if acts == "" {
+			acts = "-"
+		}
+
+		var state []string
+		if n.Reserved {
+			state = append(state, "reserved")
+		}
+
+		for _, s := range n.Live {
+			st := green.Render("● ") + s.Program + " " + short(s.ID)
+			if s.ID == me {
+				st += green.Render(" ← this session")
+			}
+
+			state = append(state, st)
+		}
+
+		if len(n.Live) == 0 {
+			state = append(state, green.Render("free"))
+		}
+
+		out = append(out, fmt.Sprintf("  %-*s  %-*s  %s", nw, n.Name, aw, acts, strings.Join(state, dim.Render(" · "))))
+	}
+
+	return out
 }
 
 // liveLine is one live session: its name first, then the program.
@@ -377,8 +433,8 @@ func hostOf(u string) string {
 type AccountsConfig struct {
 	Load    func() plugin.MachineView
 	Me      string
-	Actions []Action
-	Default string // the action chosen before the first key
+	Menu    func(plugin.MachineView) []Action // the actions for the tree
+	Default string                            // the action chosen before the first key
 	// Do runs one action with the terminal: the screen is put away while it
 	// runs, and its questions are asked in place.
 	Do func(id string) error
@@ -476,7 +532,7 @@ func (s *inPlace) Run() error {
 
 // RunAccounts opens the full-screen guide. It ends when the person quits.
 func RunAccounts(cfg AccountsConfig) error {
-	h := hub{a: newAccounts(cfg.Load, cfg.Me, cfg.Actions, cfg.Default), cfg: cfg}
+	h := hub{a: newAccounts(cfg.Load, cfg.Me, cfg.Menu, cfg.Default), cfg: cfg}
 	_, err := tea.NewProgram(h, tea.WithAltScreen()).Run()
 	return err
 }
