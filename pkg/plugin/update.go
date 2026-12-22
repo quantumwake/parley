@@ -558,13 +558,13 @@ func claudePluginInstalled(home string) bool {
 func UpgradeStep(kind Install, latest string) string {
 	switch kind {
 	case InstallPlugin:
-		return "update the Claude Code plugin with `claude plugin update parley@parley` (or `/plugin update parley@parley` inside Claude Code), then restart Claude Code sessions"
+		return "run `parley upgrade` in a terminal, then restart Claude Code sessions (by hand: `claude plugin update parley@parley`, or `/plugin update parley@parley` inside Claude Code)"
 	case InstallScript:
 		if runtime.GOOS == "windows" {
 			return "re-run the installer: `irm https://raw.githubusercontent.com/" + ReleaseRepo + "/main/install.ps1 | iex`"
 		}
 
-		return "re-run the installer: `curl -fsSL https://raw.githubusercontent.com/" + ReleaseRepo + "/main/install.sh | sh`"
+		return "run `parley upgrade` in a terminal (by hand: re-run the installer: `curl -fsSL https://raw.githubusercontent.com/" + ReleaseRepo + "/main/install.sh | sh`)"
 	}
 
 	return "download it from https://github.com/" + ReleaseRepo + "/releases/tag/v" + latest

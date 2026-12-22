@@ -353,7 +353,7 @@ func TestInstallOfNamesTheUpgradeStep(t *testing.T) {
 		}
 	}
 
-	if s := UpgradeStep(InstallPlugin, "0.3.106"); !strings.Contains(s, "claude plugin update parley@parley") {
+	if s := UpgradeStep(InstallPlugin, "0.3.106"); !strings.Contains(s, "claude plugin update parley@parley") || !strings.Contains(s, "parley upgrade") {
 		t.Fatalf("plugin step: %s", s)
 	}
 
