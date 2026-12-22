@@ -231,6 +231,17 @@ func TestStepsAndShort(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 
+	// The directory's own list (statefs sends parley upgrade first): the
+	// message gives parley upgrade on its own line, so it is not repeated.
+	fromDir := &ErrClientTooOld{Upgrade: []string{UpgradeCommand, InstallCommand, PluginUpdate}}
+	if s := fromDir.Steps(); len(s) != 2 || s[0] != InstallCommand || s[1] != PluginUpdate {
+		t.Fatalf("the directory's steps: %q; want them without %q", s, UpgradeCommand)
+	}
+
+	if s := (&ErrClientTooOld{Upgrade: []string{UpgradeCommand}}).Steps(); len(s) != 2 {
+		t.Fatalf("only parley upgrade from the directory: %q; want the two steps by hand", s)
+	}
+
 	if got := e.Short(); got != "parley 0.9.2 is too old for this directory (needs 0.10.0). Run: parley upgrade" {
 		t.Fatalf("%q", got)
 	}

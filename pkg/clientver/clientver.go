@@ -109,12 +109,20 @@ func (e *ErrClientTooOld) Error() string {
 
 // Steps are the commands that update parley by hand: the directory's when
 // it sent some, else the install script and the Claude Code plugin.
+// UpgradeCommand is not one: the message gives it on its own line.
 func (e *ErrClientTooOld) Steps() []string {
-	if len(e.Upgrade) > 0 {
-		return e.Upgrade
+	var steps []string
+	for _, s := range e.Upgrade {
+		if s = strings.TrimSpace(s); s != "" && s != UpgradeCommand {
+			steps = append(steps, s)
+		}
 	}
 
-	return []string{InstallCommand, PluginUpdate}
+	if len(steps) == 0 {
+		return []string{InstallCommand, PluginUpdate}
+	}
+
+	return steps
 }
 
 // Short is the one sentence a hook gives an agent.
