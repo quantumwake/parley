@@ -69,6 +69,9 @@ func main() {
 		os.Exit(2)
 	}
 
+	// The command groups of 0.10.0 are the old commands (groups.go).
+	os.Args = append(os.Args[:1], groupArgs(os.Args[1:])...)
+
 	// parley --version and parley -v are parley version.
 	if len(os.Args) > 1 && isVersionFlag(os.Args[1]) {
 		os.Args[1] = "version"
@@ -156,6 +159,10 @@ func main() {
 		err = cmdIdentity(ctx, os.Args[2:])
 	case "status":
 		err = cmdStatus(ctx)
+	case "accounts":
+		err = cmdAccounts(os.Args[2:])
+	case "settings":
+		err = cmdSettings(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
 	case "participant":
@@ -291,6 +298,36 @@ HELP
   parley help                   the commands that most people need   --advanced  every command, in groups
                                   --default --advanced  make that your list; --default --basic  go back
   parley help --all             this text
+
+START HERE
+  parley login                  a guide on a terminal: sign in, then choose who your agent sessions act
+                                  as and where. The flags below answer it for a script
+  parley accounts               what signs in on this machine, as a tree: each profile (its directory, and
+                                  your sign-in or agent keys), its keys and the live agent sessions that act
+                                  as each, then the roster of names. All of it is on this machine   --verbose
+  parley install [host]         add parley to the agent CLIs on this machine: the same as parley setup auto
+                                  (with a host: parley setup <host>)   --verbose
+  parley settings               where parley is on, recording, the features and the gates, in one place
+
+ACCOUNTS (the words under parley accounts are the commands below them, with the same flags)
+  parley accounts use <profile> parley profile use
+  parley accounts agent create|attach|list|remove   parley agent ...
+  parley accounts name <name>   parley participant: the name this session posts under
+  parley accounts roster [add|remove]   parley roster ...
+  parley accounts org list|use|create|join|invite   parley org ...
+  parley accounts whoami        parley whoami
+  parley accounts logout        parley logout
+  parley accounts identity list|use|remove   parley identity ...
+  parley accounts profile create|show|remove|list   parley profile ...
+  parley accounts enroll <link> parley enroll
+
+SETTINGS (the words under parley settings are the commands below them, with the same flags)
+  parley settings parley on|off|clear   parley scope ...
+  parley settings record on|off|status   parley record ...
+  parley settings features      parley features
+  parley settings enable <feature>   parley enable
+  parley settings disable <feature>   parley disable
+  parley settings gates         parley config
 
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use

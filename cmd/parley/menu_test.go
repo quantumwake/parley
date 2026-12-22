@@ -65,7 +65,7 @@ func listed(menu string) []string {
 func TestTheTwoLists(t *testing.T) {
 	isolatedProfiles(t)
 	for _, args := range [][]string{nil, {"--help"}, {"--basic"}} {
-		want := []string{"setup", "whoami", "login", "agent attach", "list", "join", "read", "post", "work", "arm", "disarm", "record"}
+		want := []string{"login", "accounts", "status", "install", "list", "join", "read", "post", "work", "arm", "disarm"}
 		if got := help(t, args...); !slices.Equal(listed(got), want) || !strings.Contains(got, "more: parley help --advanced") {
 			t.Errorf("parley help %v:\n%s", args, got)
 		}
@@ -73,7 +73,9 @@ func TestTheTwoLists(t *testing.T) {
 
 	var every []string
 	for _, c := range catalog.Commands {
-		every = append(every, c.Name)
+		if !c.Old {
+			every = append(every, c.Name)
+		}
 	}
 
 	got := listed(help(t, "--advanced"))
@@ -168,12 +170,12 @@ func TestHelpForNoCommand(t *testing.T) {
 func TestTheMenusOnATerminal(t *testing.T) {
 	isolatedProfiles(t)
 	styled(t)
-	if got := xansi.Strip(help(t)); !strings.Contains(got, "agent attach [<agent>]") || strings.Count(got, "\n") > 18 {
+	if got := xansi.Strip(help(t)); !strings.Contains(got, "accounts ") || strings.Count(got, "\n") > 18 {
 		t.Errorf("the short menu:\n%s", got)
 	}
 
 	got := xansi.Strip(help(t, "--advanced"))
-	for _, want := range append([]string{"profile create <name>", "parley help --all", "parley tui"}, catalog.Groups...) {
+	for _, want := range append([]string{"accounts agent create|attach|list|remove", "parley help --all", "parley tui"}, catalog.Groups...) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the menu does not say %q:\n%s", want, got)
 		}

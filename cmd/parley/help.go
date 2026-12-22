@@ -69,6 +69,15 @@ func asksHelp(cmd string, args []string) bool {
 // no entry gets the whole text.
 func helpLines(cmd string) string {
 	if own := ownHelp(cmd); own != "" {
+		// A word of a group is another command: its help follows.
+		if old := groupArgs(strings.Fields(cmd)); strings.Join(old, " ") != cmd {
+			if more := ownHelp(strings.Join(old[:min(2, len(old))], " ")); more != "" {
+				own += "\n" + more
+			} else if more := ownHelp(old[0]); more != "" {
+				own += "\n" + more
+			}
+		}
+
 		return own
 	}
 
