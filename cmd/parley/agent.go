@@ -45,6 +45,7 @@ import (
 )
 
 const agentUsage = `usage: parley agent create <name> [--caps read,write,own] [--project | --session [<id>] | --default]
+       parley agent create <name> --sign-in-once [--directory URL] [--org <slug>] [--no-browser] [--caps ...] [--project | --session [<id>] | --default]
        parley agent attach [<agent>] [--as <profile>] [--caps read,write,own] [--project | --session [<id>] | --default]
        parley agent list [--all]
        parley agent remove <agent> [--yes]`
@@ -268,6 +269,8 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 	capsFlag := fs.String("caps", strings.Join(agentCaps, ","), "what the agent may do: some of read,write,own (own: make channels)")
 	var place agentPlace
 	place.flags(fs)
+	var once onceFlags
+	once.flags(fs)
 	if err := fs.Parse(joinSession(rest)); err != nil {
 		return err
 	}
@@ -280,6 +283,14 @@ func agentCreate(ctx context.Context, env plugin.Env, args []string, p *prompt, 
 
 	if name == "" {
 		return errors.New(agentUsage)
+	}
+
+	if err := once.check(fs, "agent create"); err != nil {
+		return err
+	}
+
+	if once.on {
+		return agentCreateOnce(ctx, once.request(env, name, splitCaps(*capsFlag), place), p, out)
 	}
 
 	caps, err := checkAgent(env, name, *capsFlag)
@@ -366,7 +377,7 @@ func makeAgent(ctx context.Context, env plugin.Env, name string, caps []string, 
 // same directory over the same network rules. statefs.ai and the environment
 // override are the person's own choices, so they are not copied.
 func agentProfile(env plugin.Env, name string) error {
-	person, _, err := profile.Load(env.Profile.Name)
+	person, err := personFile(env)
 	if err != nil {
 		return err
 	}
@@ -376,6 +387,17 @@ func agentProfile(env plugin.Env, name string) error {
 		Directory: env.Directory, Tenant: env.Tenant, Network: person.Network,
 		Auth: profile.Auth{Kind: profile.AuthKeypair},
 	})
+}
+
+// personFile is the profile of the person who makes the agent. A sign-in in
+// memory has no file: its profile is only in env (agentonce.go).
+func personFile(env plugin.Env) (profile.File, error) {
+	if plugin.SignedInOnce(env) {
+		return env.Profile.File, nil
+	}
+
+	f, _, err := profile.Load(env.Profile.Name)
+	return f, err
 }
 
 // enrollKey redeems token: it makes a key in the profile and checks it with
@@ -512,7 +534,9 @@ func undoAgent(ctx context.Context, env plugin.Env, name string, inv plugin.Agen
 // asideProfile puts the profile of an agent that is undone aside, and says so.
 // This process acts with the person's profile again.
 func asideProfile(env plugin.Env, name string) string {
-	plugin.SetProfileFlag(env.Profile.Name)
+	if !plugin.SignedInOnce(env) { // CreateAgentOnce puts its own back
+		plugin.SetProfileFlag(env.Profile.Name)
+	}
 	if _, err := profile.Remove(name, time.Now()); err != nil {
 		return fmt.Sprintf("The new profile %s stays: %v.", name, err)
 	}

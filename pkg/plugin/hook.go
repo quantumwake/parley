@@ -28,6 +28,7 @@ import (
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/netfence"
+	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/scope"
 	"github.com/quantumwake/parley/pkg/spool"
@@ -92,6 +93,9 @@ type Env struct {
 	Via *event.Via
 	// guarded: GuardWrite already passed this env.
 	guarded bool
+	// once is a person's sign-in in memory (SignInOnce): it answers the
+	// id_token, and nothing of it is on disk.
+	once *oidcauth.Client
 }
 
 // SessionFromEnv is the session this process belongs to. Every process

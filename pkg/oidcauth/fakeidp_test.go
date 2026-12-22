@@ -313,9 +313,10 @@ func (f *fakeIdP) revoke(w http.ResponseWriter, r *http.Request) {
 // family when "").
 func (f *fakeIdP) issueTokens(w http.ResponseWriter, nonce, family string) {
 	id := f.idToken(map[string]any{"nonce": nonce})
-	body := map[string]any{"id_token": id, "access_token": "at-" + f.random(), "token_type": "Bearer", "expires_in": int(f.idTTL.Seconds())}
+	at := "at-" + f.random()
+	body := map[string]any{"id_token": id, "access_token": at, "token_type": "Bearer", "expires_in": int(f.idTTL.Seconds())}
 	f.mu.Lock()
-	f.issued = append(f.issued, id)
+	f.issued = append(f.issued, id, at)
 	if f.issueRefresh {
 		if family == "" {
 			family = f.random()

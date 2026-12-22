@@ -32,9 +32,11 @@ type tokens struct {
 	TokenEndpoint string `json:"token_endpoint,omitempty"`
 }
 
-// store is the token file and its lock inside one profile directory.
+// store is the token file and its lock inside one profile directory, or,
+// for a sign-in that is never kept (NewInMemory), a place in memory.
 type store struct {
-	dir string // <profile>/tokens
+	dir string      // <profile>/tokens; "" in memory
+	mem *memoryHold // non-nil: nothing is written, and dir is never used
 }
 
 func newStore(profileDir string) store { return store{dir: filepath.Join(profileDir, "tokens")} }
@@ -49,6 +51,10 @@ var errNoTokens = errors.New("oidcauth: no stored sign-in")
 // load reads the token file. On unix it refuses a file other users could
 // read, the way ssh refuses a loose private key.
 func (s store) load() (tokens, error) {
+	if s.mem != nil {
+		return s.mem.load()
+	}
+
 	info, err := os.Stat(s.path())
 	if errors.Is(err, fs.ErrNotExist) {
 		return tokens{}, errNoTokens
@@ -87,6 +93,10 @@ func (s store) load() (tokens, error) {
 // directory, synced, then renamed over the old one, so a reader sees the
 // old sign-in or the new one and never half of either.
 func (s store) save(t tokens) error {
+	if s.mem != nil {
+		return s.mem.save(t)
+	}
+
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("oidcauth: token store: %v", err)
 	}
@@ -190,6 +200,11 @@ func writeSynced(f *os.File, raw []byte) error {
 
 // clear removes the token file; an absent one is already clear.
 func (s store) clear() error {
+	if s.mem != nil {
+		s.mem.clear()
+		return nil
+	}
+
 	err := retrySharing(func() error { return os.Remove(s.path()) })
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		return nil

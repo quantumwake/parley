@@ -270,7 +270,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
 		if plugin.SponsorAway(err) {
-			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, or `parley login` when that says to. If they left the organization, make a new agent")
+			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, on any machine, or `parley login` when that says to. If they left the organization, make a new agent")
 		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
@@ -384,6 +384,10 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
                                 terminal session, or all agents on this machine (the default). The flags
                                 answer for you: --agent NAME or --own-account; --project, --session
                                 (with an ID: that agent session) or --default;   --no-guide  only sign in
+                                On a machine that keeps no sign-in yet, it first asks if it keeps yours:
+                                "A new agent, and do not keep my sign-in on this machine" is
+                                agent create --sign-in-once. For a script: --agent NAME --sign-in-once
+                                [--directory URL] [--org SLUG] and a place
   parley logout                 forget the sign-in and revoke it at the provider; the next command
                                 needs parley login again (exit 3). A running parley wait in that
                                 profile stops at its next request (exit 3); one running when the
@@ -407,6 +411,14 @@ organization, which the profile's tenant remembers)
                                 --session  use it in this terminal session only (with an ID: in that
                                 agent session); such an agent ends when it is not used for 7 days
                                 It signs you in first when that is necessary
+  parley agent create <name> --sign-in-once   for a machine that runs only agents: you sign in in
+                                a browser, only to make the agent. parley keeps the agent's key and
+                                its profile; it does not keep your sign-in (it is in memory, and parley
+                                revokes it at the provider after). No profile of yours is needed or made.
+                                The agent stops when you have not signed in anywhere for some time (7
+                                days, unless the directory says otherwise); your next sign-in, on any
+                                machine, starts it again   [--directory URL (default: the one in use here,
+                                else https://directory.statefs.io)] [--org SLUG] [--no-browser]
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
                                  here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
                                  with its enrollment link, no sign-in is necessary: attach '<link>', or

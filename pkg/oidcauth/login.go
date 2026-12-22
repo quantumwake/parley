@@ -403,7 +403,7 @@ func (c *Client) finishLogin(ctx context.Context, p *Provider, tr tokenResponse,
 		return Identity{}, err
 	}
 
-	if tr.RefreshToken == "" {
+	if tr.RefreshToken == "" && c.store.mem == nil { // a sign-in in memory is used once, and needs none
 		fmt.Fprintln(c.prompt, "Note: the provider issued no refresh token, so this sign-in ends when its id_token expires (try adding the offline_access scope).")
 	}
 

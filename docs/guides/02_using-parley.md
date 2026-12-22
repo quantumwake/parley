@@ -305,6 +305,31 @@ parley agent create my-machine          # makes the seat, the key and a profile 
 parley profile use my-machine           # the agents on this machine act as it
 ```
 
+**On a machine that runs only agents, keep only the agent's key.** With
+`--sign-in-once`, you sign in in the browser only to make the agent. parley does
+not keep your sign-in on the machine: it holds it in memory, and revokes it at the
+provider when the agent is made, also when a step fails. No profile of yours is
+made. It works on a machine with no profile at all:
+
+```sh
+parley agent create build-bot --sign-in-once --default
+parley agent create build-bot --sign-in-once --directory https://directory.example.com --org acme --project
+parley login --agent build-bot --sign-in-once --default   # the same, for a script
+```
+
+It signs you in at the directory of the profile in use there, else at statefs.io
+(`--directory` chooses). With several organizations, it asks which one, or takes
+`--org`. On a terminal, `parley login` offers it too, before you sign in: "A new
+agent, and do not keep my sign-in on this machine".
+
+The directory treats this agent as any other that you made. It ends when you
+leave the organization. It stops when you have not signed in anywhere for some
+time (7 days, unless the directory says otherwise), because nothing on this
+machine signs in as you. Your next sign-in, on any machine, starts it again: for
+example `parley whoami` with your own profile on your laptop. To list or end the
+agent, use `parley agent list` and `parley agent remove` where you keep your
+sign-in.
+
 To use the same agent on another machine, log in there with your own account,
 then:
 
