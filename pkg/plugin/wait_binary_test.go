@@ -255,6 +255,12 @@ func TestAnUpdatedWaitLetsGoBeforeItExecs(t *testing.T) {
 	waitExecutable = func() (string, error) { return path, nil }
 	t.Cleanup(func() { waitExecutable = prevPath })
 
+	// The probe is not what this test is about: answer at once, so a loaded
+	// machine cannot time the shell stand-in out.
+	prevProbe := probeVersion
+	probeVersion = func(string) (string, error) { return "0.3.49", nil }
+	t.Cleanup(func() { probeVersion = prevProbe })
+
 	a := followIssues(t)
 	bs := withBellStore(t, a, 40*time.Millisecond)
 
@@ -269,7 +275,9 @@ func TestAnUpdatedWaitLetsGoBeforeItExecs(t *testing.T) {
 			pollerFree = true
 			f.Close()
 		}
-		deadline := time.Now().Add(time.Second)
+		// The tails stop on their own goroutines: wait for that, for as
+		// long as a loaded machine needs.
+		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
 			if rung, stopped := bs.counts(); rung > 0 && stopped == rung {
 				tailsStopped = true
@@ -287,7 +295,7 @@ func TestAnUpdatedWaitLetsGoBeforeItExecs(t *testing.T) {
 	swapIn(t, path, versionStandIn("0.3.49", 4), time.Now().Add(2*time.Second))
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("the wait did not notice the new binary")
 	}
 

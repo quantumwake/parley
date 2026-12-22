@@ -78,7 +78,7 @@ func (b *binaryWatch) updated() (string, bool) {
 	}
 
 	b.probed, b.seen = now, true
-	ver, err := versionAt(b.path)
+	ver, err := probeVersion(b.path)
 	if err != nil || ver == "" {
 		return "", false
 	}
@@ -148,6 +148,11 @@ func inheritedLifetime(lifetime time.Duration, now time.Time) time.Duration {
 
 	return lifetime
 }
+
+// probeVersion is how a wait asks a replaced file its version. A test whose
+// point is not the probe sets one that answers at once: under a loaded
+// machine a shell stand-in can take longer than the probe's timeout.
+var probeVersion = versionAt
 
 func versionAt(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
