@@ -5,6 +5,14 @@ package plugin
 
 import "github.com/quantumwake/parley/pkg/work"
 
+// The work extension is built in and on: its kinds are known from the
+// start of every process that runs the plugin.
+func init() {
+	if err := work.Register(); err != nil {
+		panic(err)
+	}
+}
+
 type (
 	WorkItem  = work.WorkItem
 	WorkPass  = work.WorkPass
