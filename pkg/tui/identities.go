@@ -185,34 +185,194 @@ func defaultProfile() string {
 	return strings.TrimSpace(string(b))
 }
 
-// identitiesPanel is the body of the Profiles box: each profile, the keys of
-// the one in use, and under each profile the live sessions that act as it
-// (from mach). cursor -1 marks no row.
+// identitiesPanel is the body of the Profiles box. The profiles are grouped
+// under the directory each signs in to (most share one), one line each: its
+// name, how it signs in, what it is here, and the live sessions that act as
+// it, by name. The keys of the profile in use follow it, in words. cursor -1
+// marks no row.
+//
+// Problem (the owner, 2026-12-22, on a machine with ten profiles): each
+// profile took two lines, one of them its directory, every live session a
+// line of its own, and a long name ran into the next column.
 func identitiesPanel(rows []idRow, cursor int, width int, mach plugin.MachineView, me string) string {
-	var b strings.Builder
-	b.WriteString(dim.Render("    "+cellPlain("", 3)+cellPlain("PROFILE · KEY", 26)+cellPlain("SIGN-IN", 9)+"IN USE · WHO") + "\n")
-	for i, r := range rows {
-		marker := "  "
-		if i == cursor {
-			marker = invert.Render("▶ ")
-		}
-
-		b.WriteString(marker + "  " + cell(amber, marks(r), 3) + identityCells(r) + "\n")
-		if r.Name == "" && r.Directory != "" {
-			b.WriteString("       " + dim.Render(hostOf(r.Directory)+" (its directory)") + "\n")
-		}
-
-		if i+1 < len(rows) && rows[i+1].Profile == r.Profile {
-			continue
-		}
-
-		for _, ls := range liveOf(mach, r.Profile) {
-			b.WriteString("         " + liveLine(ls, me) + "\n")
+	inner := boxInner(width)
+	nw := 10
+	for _, r := range rows {
+		if r.Name == "" {
+			nw = max(nw, len([]rune(r.Profile)))
 		}
 	}
 
-	b.WriteString(dim.Render("  * this session acts as it · › the channels tab shows it · ● a live session") + "\n")
+	var b strings.Builder
+	group := "\x00"
+	for i, r := range rows {
+		marker := "  "
+		if i == cursor {
+			marker = invert.Render("▶") + " "
+		}
+
+		if r.Name != "" {
+			b.WriteString(marker + "      " + keyRowText(r) + "\n")
+			continue
+		}
+
+		if g := dirGroup(r); g != group {
+			group = g
+			b.WriteString(g + "\n")
+		}
+
+		style := bright
+		if r.Missing != "" {
+			style = amber
+		}
+
+		head := marker + "  " + style.Render(fmt.Sprintf("%-*s", nw, r.Profile)) + "  " + dim.Render(fmt.Sprintf("%-5s", authWord(r.Auth))) + "  "
+		var tags []string
+		switch {
+		case r.Missing != "":
+			tags = append(tags, amber.Render(r.Missing))
+		case r.Here:
+			tags = append(tags, green.Render("in use here"))
+		}
+
+		if r.Default {
+			tags = append(tags, green.Render("machine default"))
+		}
+
+		line := head + strings.Join(tags, dim.Render(" · "))
+		if live := liveOf(mach, r.Profile); len(live) > 0 {
+			if len(tags) > 0 {
+				line += dim.Render(" · ")
+			}
+
+			line += liveNames(live, me, inner-xansi.StringWidth(line))
+		}
+
+		b.WriteString(line + "\n")
+	}
+
+	b.WriteString(dim.Render("  key: an enrolled key · login: a browser sign-in · ● its live sessions") + "\n")
 	return b.String()
+}
+
+// dirGroup is the heading a profile row is listed under: its directory.
+func dirGroup(r idRow) string {
+	switch {
+	case r.Missing != "":
+		return amber.Render("asked for here")
+	case r.Profile == profile.Legacy:
+		return bright.Render("~/.statefs-ai") + dim.Render("  the layout from before profiles")
+	case r.Directory == "":
+		return dim.Render("no directory set")
+	case strings.HasPrefix(r.Directory, "unreadable"):
+		return amber.Render("its profile file cannot be read")
+	}
+
+	return dim.Render("signs in to ") + bright.Render(hostOf(r.Directory))
+}
+
+// dirRank orders the groups: the profile asked for here first, then each
+// directory, then a profile with none, one that cannot be read, legacy.
+func dirRank(r idRow) string {
+	switch {
+	case r.Missing != "":
+		return "0"
+	case r.Profile == profile.Legacy:
+		return "4"
+	case strings.HasPrefix(r.Directory, "unreadable"):
+		return "3"
+	case r.Directory == "":
+		return "2"
+	}
+
+	return "1" + hostOf(r.Directory)
+}
+
+// groupRows orders rows by their directory heading, a profile's keys staying
+// under it, and the profiles in their own order within a heading. The
+// heading of the profile in use comes first, so the tab opens on it.
+func groupRows(rows []idRow) []idRow {
+	here := "\x00"
+	for _, r := range rows {
+		if r.Name == "" && r.Here {
+			here = dirRank(r)
+		}
+	}
+
+	rank := func(r idRow) string {
+		if k := dirRank(r); k != here {
+			return "1" + k
+		}
+
+		return "0"
+	}
+
+	var blocks [][]idRow
+	for _, r := range rows {
+		if r.Name == "" || len(blocks) == 0 {
+			blocks = append(blocks, []idRow{r})
+			continue
+		}
+
+		blocks[len(blocks)-1] = append(blocks[len(blocks)-1], r)
+	}
+
+	slices.SortStableFunc(blocks, func(a, b []idRow) int { return strings.Compare(rank(a[0]), rank(b[0])) })
+	out := make([]idRow, 0, len(rows))
+	for _, bl := range blocks {
+		out = append(out, bl...)
+	}
+
+	return out
+}
+
+// keyRowText is a key of the profile in use, or its sign-in, in words.
+func keyRowText(r idRow) string {
+	style := dim
+	if r.Acting || r.Viewing {
+		style = bright
+	}
+
+	text := style.Render("key "+r.Name) + dim.Render(" · ") + r.Username
+	if r.Name == "(sign-in)" {
+		text = style.Render("signed in as ") + r.Username
+	}
+
+	switch {
+	case r.Acting:
+		text += dim.Render(" · ") + green.Render("this session acts as it")
+	case r.Viewing:
+		text += dim.Render(" · ") + amber.Render("the channels tab shows it")
+	}
+
+	return text
+}
+
+// liveNames are live sessions by name, in at most room columns: "● a, b +2".
+func liveNames(live []plugin.LiveSession, me string, room int) string {
+	var names []string
+	unnamed := 0
+	for _, s := range live {
+		switch {
+		case s.Handle == "":
+			unnamed++
+		case s.ID == me:
+			names = append(names, s.Handle+" (this session)")
+		default:
+			names = append(names, s.Handle)
+		}
+	}
+
+	if unnamed > 0 {
+		names = append(names, fmt.Sprintf("%d with no name", unnamed))
+	}
+
+	out := green.Render("● ") + strings.Join(names, ", ")
+	for n := len(names) - 1; n > 0 && xansi.StringWidth(out) > room; n-- {
+		out = green.Render("● ") + strings.Join(names[:n], ", ") + dim.Render(fmt.Sprintf(" +%d", len(names)-n))
+	}
+
+	return out
 }
 
 // liveOf are the live sessions that act as a key of the profile name.
@@ -422,11 +582,11 @@ func (m model) accountsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m.profileKey(key)
 }
 
-// readAccounts reads the profiles of the ACCOUNTS tab again: local files.
-// The machine (its live sessions and names) is read off the loop
-// (readMachine): it runs ps for each live session.
+// readAccounts reads the profiles of the ACCOUNTS tab again: local files,
+// grouped by directory. The machine (its live sessions and names) is read
+// off the loop (readMachine): it runs ps for each live session.
 func (m model) readAccounts() model {
-	m.ids = identityRows(m.env, m.channelEnv())
+	m.ids = groupRows(identityRows(m.env, m.channelEnv()))
 	return m
 }
 
@@ -476,34 +636,6 @@ func authWord(auth string) string {
 	}
 
 	return auth
-}
-
-// identityCells is a row's columns after the marks: a profile row names
-// the profile, a key's row is indented under it.
-func identityCells(r idRow) string {
-	if r.Missing != "" {
-		return cell(amber, r.Profile, 26) + cell(dim, "", 9) + amber.Render(r.Missing)
-	}
-
-	if r.Name == "" {
-		style, tag := dim, ""
-		if r.Here {
-			style, tag = bright, "in use"
-		}
-
-		if r.Default {
-			tag = strings.TrimPrefix(tag+", default", ", ")
-		}
-
-		return cell(style, r.Profile, 26) + cell(dim, authWord(r.Auth), 9) + green.Render(tag)
-	}
-
-	style := bright
-	if r.Acting || r.Viewing {
-		style = amber
-	}
-
-	return cell(style, "  "+r.Name, 26) + cell(dim, "", 9) + style.Render(r.Username)
 }
 
 const profilesID = "profiles"

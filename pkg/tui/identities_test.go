@@ -107,7 +107,7 @@ func TestTheIdentitiesScreenListsProfilesAndIdentities(t *testing.T) {
 	}
 
 	out := identitiesPanel(rows, 0, 120, plugin.MachineView{}, "")
-	for _, want := range []string{"PROFILE", "kind", "sso", "login", "key", "in use", "alice", "bot", "*›"} {
+	for _, want := range []string{"signs in to 127.0.0.1:30080", "kind", "sso", "login", "key", "in use here", "key default · alice · this session acts as it", "bot"} {
 		if !strings.Contains(visible(out), want) {
 			t.Fatalf("the identities screen does not say %q:\n%s", want, visible(out))
 		}

@@ -83,7 +83,7 @@ func TestTheAccountsTabFitsTheTerminal(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{"1 CHANNELS", "╭─ Profiles on this machine", "▶", "╭─ What you can press", "not shown here: Sign-in, Names"} {
+	for _, want := range []string{"1 CHANNELS", "╭─ Profiles on this machine", "▶", "╭─ What you can press", "not shown here: Sign-in"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("80x24 does not show %q:\n%s", want, view)
 		}
@@ -98,7 +98,7 @@ func TestTheAccountsTabFitsTheTerminal(t *testing.T) {
 	for _, at := range []int{0, 1, 17, 38, 39} {
 		m.cursor = at
 		view := xansi.Strip(m.View())
-		if n := strings.Count(view, "\n") + 1; n > 24 || !strings.Contains(view, fmt.Sprintf("▶      p%02d", at)) || !strings.Contains(view, "1 CHANNELS") {
+		if n := strings.Count(view, "\n") + 1; n > 24 || !strings.Contains(view, fmt.Sprintf("▶   p%02d", at)) || !strings.Contains(view, "1 CHANNELS") {
 			t.Errorf("cursor %d, %d lines:\n%s", at, n, view)
 		}
 	}
