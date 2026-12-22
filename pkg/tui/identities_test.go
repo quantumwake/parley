@@ -182,7 +182,7 @@ func TestEnterOnAnotherProfileRunsItsOwnTUI(t *testing.T) {
 	}
 }
 
-// Tab reaches the identities and account screens, and the stream still is
+// Tab reaches the identities, account and accounts screens, and the stream still is
 // not a tab stop.
 func TestTabReachesTheIdentitiesScreen(t *testing.T) {
 	env := identitiesWorld(t)
@@ -198,8 +198,13 @@ func TestTabReachesTheIdentitiesScreen(t *testing.T) {
 	}
 
 	next, _ = next.(model).Update(tea.KeyMsg{Type: tea.KeyTab})
-	if next.(model).view != viewSeats {
+	if next.(model).view != viewMachine {
 		t.Fatalf("tab from account: view %d", next.(model).view)
+	}
+
+	next, _ = next.(model).Update(tea.KeyMsg{Type: tea.KeyTab})
+	if next.(model).view != viewSeats {
+		t.Fatalf("tab from accounts: view %d", next.(model).view)
 	}
 }
 

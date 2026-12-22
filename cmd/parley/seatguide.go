@@ -42,6 +42,10 @@ type seatAnswers struct {
 	agent string // --agent: one that the person has, else a new one
 	own   bool   // --own-account
 	place agentPlace
+	// way is the action of the accounts guide (accountsguide.go), no flag:
+	// signInAgent asks only the name of a new agent, signInAttach only which
+	// of theirs. With no agent of theirs, the question of who acts is asked.
+	way signInWay
 }
 
 func (a *seatAnswers) flags(fs *flag.FlagSet) {
@@ -83,7 +87,7 @@ func joinSession(args []string) []string {
 	return out
 }
 
-func (a seatAnswers) who() bool   { return a.agent != "" || a.own }
+func (a seatAnswers) who() bool   { return a.agent != "" || a.own || a.way != "" }
 func (a seatAnswers) where() bool { return a.place.project || a.place.session || a.place.use }
 func (a seatAnswers) any() bool   { return a.who() || a.where() }
 
@@ -360,6 +364,17 @@ func (g seatGuide) askWho(ctx context.Context, plan *seatPlan) error {
 	newOrg, err := g.needsOrg(ctx)
 	if err != nil {
 		return err
+	}
+
+	switch {
+	case g.given.way == signInAgent && g.refused == "":
+		plan.who = signInAgent
+		return g.askNew(plan, newOrg)
+	case g.given.way == signInAttach && len(have) > 0:
+		plan.who = signInAttach
+		return g.askHave(plan, have)
+	case g.given.way == signInAttach:
+		fmt.Fprintln(g.out, "You have no agent that can act here yet. Choose another way:")
 	}
 
 	if g.given.agent != "" {

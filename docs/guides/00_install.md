@@ -71,7 +71,26 @@ When you have no profile, parley opens with the questions. Use the arrow keys an
 
 The last screen says what parley will do. Nothing changes until you press Enter there.
 
-To answer the questions without the full screen, run `parley setup`.
+`parley setup` and `parley login` open a guide too. First they show this machine as one tree: your
+profiles, the keys of each, the live sessions, and the roster of names. Each profile, key and the roster
+is marked `[local]`: it is on this machine. Each profile talks to one directory, the only part that is
+not here. Under the tree you choose what to do with the arrow keys:
+
+| Action | What it does |
+|---|---|
+| Set up this machine | (`parley setup` only) which sessions parley is on for, and add parley to the agent CLIs |
+| Sign in | sign in again to a profile here, or make a profile for another directory |
+| Use a profile | for this machine, this project, or this terminal session |
+| Make an agent | a new agent of yours, with its own key on this machine |
+| Use an agent you have | one of your agents acts here |
+| Use an enrollment link | a link for one more key of an agent |
+| Roster: add or remove a name | the names that sessions on this machine may take |
+| Sign out | forget a sign-in that is kept on this machine |
+
+Each step asks its questions one at a time, with a header that says where you are, for example
+`This machine › statefs-io › who acts`. Then the tree comes back. Press `q` to leave.
+
+To answer the questions as numbered lines, add `--no-tui`: `parley setup --no-tui`.
 
 ## 3. Check it
 

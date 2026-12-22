@@ -51,6 +51,7 @@ func cmdLogin(ctx context.Context, args []string) error {
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in link instead of opening a browser (flow pkce_loopback)")
 	org := fs.String("org", "", "the organization (tenant slug) to act in when the account holds several; remembered in the profile")
 	noGuide := fs.Bool("no-guide", false, "only sign in: ask nothing about agents")
+	noTUI := fs.Bool("no-tui", false, "ask as numbered lines: no full-screen guide, no arrow keys")
 	var given seatAnswers
 	given.flags(fs)
 	if err := fs.Parse(joinSession(args)); err != nil {
@@ -59,6 +60,14 @@ func cmdLogin(ctx context.Context, args []string) error {
 
 	if fs.NArg() > 0 {
 		return fmt.Errorf("login: unexpected %q", fs.Arg(0))
+	}
+
+	// With no flag, a person at a terminal gets the full-screen guide: this
+	// machine as one tree, and what to do with it (accountsguide.go). Any flag
+	// answers a question, so it keeps the path below.
+	tuiOff = tuiOff || *noTUI
+	if fs.NFlag() == 0 && hubHere() {
+		return accountsHub(ctx, hubLogin)
 	}
 
 	if err := given.check("login"); err != nil {
@@ -100,16 +109,12 @@ func cmdLogin(ctx context.Context, args []string) error {
 		}
 	}
 
-	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
-		if guide {
-			return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
-		}
-
-		return err
+	if guide {
+		return loginGuided(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout, given)
 	}
 
-	if guide {
-		return seatGuide{env: reread(env), p: p, out: os.Stdout, given: given}.run(ctx)
+	if err := login(ctx, env, opts, strings.TrimSpace(*org), p, os.Stdout); err != nil {
+		return err
 	}
 
 	if p := newPrinter(os.Stdout); p.Styled() {
@@ -122,6 +127,16 @@ func cmdLogin(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// loginGuided signs in, then asks who acts in the agent sessions, and where:
+// `parley login` for a person, and the accounts guide's Sign in.
+func loginGuided(ctx context.Context, env plugin.Env, opts []oidcauth.Option, org string, p *prompt, out io.Writer, given seatAnswers) error {
+	if err := login(ctx, env, opts, org, p, out); err != nil {
+		return fmt.Errorf("%w\nThe profile %s stays on this machine, and nothing else changed. To try again: parley login", err, env.Profile.Name)
+	}
+
+	return seatGuide{env: reread(env), p: p, out: out, given: given}.run(ctx)
 }
 
 // guideStart is personHere, and says where the person signs in: they did not

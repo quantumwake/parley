@@ -134,6 +134,21 @@ and which agent sessions parley is on for. Then it signs you in, and asks who
 acts in your agent sessions, and where. It changes nothing until you confirm.
 An agent or a script cannot answer it: use the commands.
 
+On a terminal, `parley setup` and `parley login` with no flags first show this
+machine as one tree, the same as `parley accounts`: each profile with its
+directory and how it signs in, the keys of each, the live sessions under the
+key that each acts as, and the roster. Profiles, keys and the roster are marked
+`[local]`; the directory is the only remote part. Under the tree you choose
+what to do with the arrow keys (↑/↓ or j/k, Enter, Esc or q to go back): sign
+in, use a profile, make an agent, use an agent you have, use an enrollment
+link, change the roster, or sign out. Each is the guide below, one question at
+a time. `parley accounts guide <action>` runs one step, and `parley tui` shows
+the same screen on tab 6 (ACCOUNTS).
+
+Any flag of `parley login` answers the guide for a script and skips the tree.
+`--no-tui` (or `PARLEY_NO_TUI=1`) asks with numbered lines. In an agent session
+or on a pipe, the questions are numbered lines too.
+
 A **profile** is one installation: its directory, identities, data and
 network fence. `parley accounts use <name>` switches, and `--profile <name>`
 applies to one command.

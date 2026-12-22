@@ -14,6 +14,7 @@ package main
 // working.
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -25,7 +26,11 @@ import (
 
 // cmdAccounts draws the tree. Its other words are turned into the old
 // commands before dispatch (groupArgs, groups.go).
-func cmdAccounts(args []string) error {
+func cmdAccounts(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "guide" {
+		return accountsGuide(ctx, args[1:]) // the tree, and what to do with it (accountsguide.go)
+	}
+
 	verbose := false
 	for _, a := range args {
 		switch a {
@@ -155,7 +160,7 @@ func drawMachine(p *termui.Printer, w io.Writer, m plugin.MachineView, me string
 	}
 
 	fmt.Println()
-	fmt.Fprintln(w, p.Faint("change it: parley login (a guide) · parley accounts use|agent|identity|roster|name|logout"))
+	fmt.Fprintln(w, p.Faint("change it: parley accounts guide (arrow keys) · parley accounts use|agent|identity|roster|name|logout"))
 }
 
 // sessionLine is one live session: its name first, then the program.

@@ -17,6 +17,15 @@ import (
 
 func cmdSetup(ctx context.Context, args []string) error {
 	args, verbose := takeVerbose(args)
+	if i := slices.Index(args, "--no-tui"); i >= 0 {
+		tuiOff, args = true, slices.Delete(args, i, i+1)
+		if len(args) > 0 {
+			return fmt.Errorf("setup: --no-tui goes with no other words (parley setup --no-tui)")
+		}
+	} else if len(args) == 0 && hubHere() {
+		return accountsHub(ctx, hubSetup) // this machine as one tree, and the guides (accountsguide.go)
+	}
+
 	if len(args) == 0 {
 		return guidedSetup(ctx, promptFromTerminal(), realSetupActions(), os.Stdout)
 	}

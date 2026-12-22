@@ -45,7 +45,7 @@ var accountsAlias = map[string][]string{
 }
 
 func accountsWords() []string {
-	return []string{"list", "login", "logout", "use", "profiles", "profile", "identity", "agent", "org", "roster", "name", "enroll", "whoami"}
+	return []string{"list", "guide", "login", "logout", "use", "profiles", "profile", "identity", "agent", "org", "roster", "name", "enroll", "whoami"}
 }
 
 // settingsAlias are the words under `parley settings`.

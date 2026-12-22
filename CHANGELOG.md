@@ -41,6 +41,25 @@ its GitHub release.
   says so.
 - **`parley --version` and `parley -v`** print the same as `parley version`.
   Before, they said that there is no such command.
+- **`parley login` and `parley setup` open a guide on a terminal.** It shows this
+  machine as one tree: every profile with its directory, your sign-in or agent keys,
+  and the machine default; the keys of each; the live sessions under the key that each
+  acts as; and the roster. Profiles, keys and the roster are marked `[local]`. The
+  directory is the only part that is not on this machine. Under the tree you choose
+  what to do with the arrow keys: sign in, use a profile, make an agent, use an agent
+  you have, use an enrollment link, add or remove a name in the roster, or sign out.
+  `parley setup` has "Set up this machine" first. After each step the tree comes back.
+- **The questions of the guides use the arrow keys.** ↑/↓ or j/k move, Enter chooses,
+  Esc or q goes back. The default is chosen when the question opens, and a short line
+  under each answer says what it does. A header says where you are, for example
+  `This machine › statefs-io › who acts`. On a pipe, in an agent session, with
+  `--no-tui` or with `PARLEY_NO_TUI=1`, the questions are numbered lines as before.
+  Any flag of `parley login` (`--agent`, `--own-account`, `--project`, `--session`,
+  `--default`, `--no-guide`) skips the guide and keeps its old path for scripts.
+- **`parley accounts guide [action]`** opens the same guide, or one step of it:
+  `sign-in`, `use`, `agent-new`, `agent-have`, `link`, `roster`, `sign-out`, `setup`.
+- **`parley tui` has an ACCOUNTS screen (tab 6)** with the same tree and actions.
+  Enter runs the step with the terminal, and the tree is read again after it.
 - **`parley upgrade` updates parley in place.** It downloads the official
   install script and runs it, then runs `claude plugin update parley@parley`
   when Claude Code has the parley plugin. `--check` only compares this version

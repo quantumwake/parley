@@ -8,6 +8,7 @@
 //	3 CHANNELS    the conversations, joined and unread; enter opens one, + joins, - leaves (channels.go)
 //	4 PROFILES    profiles and their keys: make, use, sign in, browse (identities.go, newprofile.go)
 //	5 ACCOUNT     how this profile signs in: sign in (device code), out, organization (account.go)
+//	6 ACCOUNTS    this machine as one tree, and the guides that change it (machine.go, accountsview.go)
 //	  stream      one conversation, its posts rendered as markdown (stream.go);
 //	              c writes a post and R a reply, through plugin.Post (compose.go)
 //
@@ -44,11 +45,12 @@ const (
 	viewList                   // conversations
 	viewIdentities             // profiles and identities: browse the channels each one sees
 	viewAccount                // how this profile signs in; sign in, out, organization (account.go)
+	viewMachine                // this machine as one tree, and the guides (machine.go, accountsview.go)
 	viewStream                 // one conversation: read it, post to it (stream.go, compose.go)
 )
 
 // screens is how many screens tab cycles through (the stream is not one).
-const screens = 5
+const screens = 6
 
 type model struct {
 	env    plugin.Env
@@ -70,6 +72,7 @@ type model struct {
 	md    *widget.Markdown // post bodies, rendered and cached
 
 	acct Account      // what the ACCOUNT screen runs: cmd/parley's login, logout and org (account.go)
+	acc  accounts     // the ACCOUNTS screen: the tree of this machine and its actions (accountsview.go)
 	as   accountState // the ACCOUNT screen's own state
 
 	composing bool                    // the composer is open under the stream (compose.go)
@@ -157,6 +160,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.paletteRan(msg)
 		case wizardID:
 			return m.wizardRan(msg)
+		case accountsID:
+			return m.accountsRan(msg)
 		}
 
 		return m.profileRan(msg)
@@ -262,6 +267,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		if m.view == viewMachine {
+			if next, cmd, ok := m.machineKey(msg); ok {
+				return next, cmd
+			}
+		}
+
 		switch msg.String() {
 		case "1":
 			m.view, m.cursor, m.flash = viewSeats, 0, ""
@@ -280,6 +291,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "5":
 			m.view, m.cursor, m.flash = viewAccount, 0, ""
 			return m, nil
+		case "6":
+			return m.openMachine(), nil
 		case "tab":
 			m.view, m.cursor, m.flash = (m.view+1)%screens, 0, ""
 			switch m.view {
@@ -287,6 +300,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.seats = plugin.Seats(m.env)
 			case viewIdentities:
 				m.ids = identityRows(m.env, m.channelEnv())
+			case viewMachine:
+				return m.openMachine(), nil
 			}
 			return m, nil
 		case "e":
@@ -453,6 +468,8 @@ func (m model) View() string {
 		}
 	case m.view == viewAccount:
 		body = m.accountPanel(width)
+	case m.view == viewMachine:
+		body = m.acc.panel(width, m.height-4)
 	case m.view == viewStream:
 		body = m.streamView()
 		if m.composing {
@@ -501,7 +518,7 @@ func (m model) chrome(width int) string {
 // tabs is the screen tabs, the one in front lit; short names the others
 // by number only.
 func (m model) tabs(short bool) string {
-	names := []string{"SEATS", "CONTROLS", "CHANNELS", "PROFILES", "ACCOUNT"}
+	names := []string{"SEATS", "CONTROLS", "CHANNELS", "PROFILES", "ACCOUNT", "ACCOUNTS"}
 	var rendered []string
 	for i, name := range names {
 		label := fmt.Sprintf("%d %s", i+1, name)
@@ -551,7 +568,7 @@ func (m model) statusBar(width int) string {
 		return rule.Render(strings.Repeat("─", max(20, min(width, 120)))) + "\n" + green.Render(xansi.Truncate(" ✓ "+m.flash, width, "…"))
 	}
 
-	keys := " : commands · tab/1-5 screens · j/k move · r refresh · ? help · q quit"
+	keys := " : commands · tab/1-6 screens · j/k move · r refresh · ? help · q quit"
 	switch {
 	case m.filtering:
 		keys = " /" + m.filter + "█"
@@ -567,6 +584,8 @@ func (m model) statusBar(width int) string {
 		keys = m.streamStatus()
 	case m.view == viewAccount && m.as.busy != "":
 		keys = " " + m.as.busy
+	case m.view == viewMachine:
+		keys = " ↑/↓ move · enter does it, with the terminal · r reads the tree again · tab/1-6 screens · ? help · q quit"
 	case m.view == viewAccount && plugin.UsesOIDC(m.env):
 		keys = " l sign in · x sign out · o organizations · tab/1-5 screens · ? help · q quit"
 	}

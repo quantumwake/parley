@@ -164,7 +164,7 @@ func main() {
 	case "status":
 		err = cmdStatus(ctx)
 	case "accounts":
-		err = cmdAccounts(os.Args[2:])
+		err = cmdAccounts(ctx, os.Args[2:])
 	case "settings":
 		err = cmdSettings(os.Args[2:])
 	case "config":
@@ -322,8 +322,9 @@ HELP
   parley help --all             this text
 
 START HERE
-  parley login                  a guide on a terminal: sign in, then choose who your agent sessions act
-                                  as and where. The flags below answer it for a script
+  parley login                  a guide on a terminal: this machine as one tree, then what to do with the
+                                  arrow keys: sign in, use a profile, make or use an agent, the roster,
+                                  sign out. Any flag below answers it for a script   --no-tui  numbered lines
   parley accounts               what signs in on this machine, as a tree: each profile (its directory, and
                                   your sign-in or agent keys), its keys and the live agent sessions that act
                                   as each, then the roster of names. All of it is on this machine   --verbose
@@ -332,6 +333,8 @@ START HERE
   parley settings               where parley is on, recording, the features and the gates, in one place
 
 ACCOUNTS (the words under parley accounts are the commands below them, with the same flags)
+  parley accounts guide [action]   the guide of parley login; with an action, only that one:
+                                  sign-in, use, agent-new, agent-have, link, roster, sign-out, setup
   parley accounts use <profile> parley profile use
   parley accounts agent create|attach|list|remove   parley agent ...
   parley accounts name <name>   parley participant: the name this session posts under
@@ -418,7 +421,8 @@ organization, which the profile's tenant remembers)
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
                                   person's login or a key), which sessions parley is on for, and who
-                                  acts in them, and where
+                                  acts in them, and where. On a terminal it opens the guide of parley
+                                  login first, with "Set up this machine" chosen   --no-tui  numbered lines
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
                                   auto detects whichever of those is present, one line for each

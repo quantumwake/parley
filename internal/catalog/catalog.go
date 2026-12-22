@@ -57,6 +57,7 @@ var Commands = []Command{
 	{Name: "version", Group: GroupStart, Short: "this version; --check looks for a newer one"},
 	{Name: "upgrade", Group: GroupStart, Short: "update parley, and its Claude Code plugin", Terminal: true, Ask: true},
 
+	{Name: "accounts guide", Args: "[action]", Group: GroupAccounts, Short: "this machine as a tree, and what to do: arrow keys", Terminal: true, AskMore: true},
 	{Name: "accounts use", Args: "<profile>", Group: GroupAccounts, Short: "choose the profile: for this machine, a project or a session", Ask: true},
 	{Name: "accounts agent", Args: "create|attach|list|remove", Group: GroupAccounts, Short: "agents with a key of their own: make, use or end one", AskMore: true},
 	{Name: "accounts name", Args: "<name>", Group: GroupAccounts, Short: "the name this session posts under"},
