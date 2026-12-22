@@ -1351,7 +1351,8 @@ func cmdConversation(ctx context.Context, args []string) error {
 	amends := fs.String("amends", "", "objective: event id this amends")
 	objective := fs.String("objective", "", "assessment, or a request/claim linking to one: objective event id")
 	claim := fs.String("claim", "", "assessment: the claim")
-	evidence := fs.String("evidence", "", "assessment, or a move: the evidence")
+	evidence := fs.String("evidence", "", "assessment, a move, or a close with --for: the evidence")
+	forHolder := fs.String("for", "", "close: the holder whose claim a channel owner or tenant admin closes for them (needs --evidence)")
 	shippedIn := fs.String("shipped-in", "", "close with outcome resolved: the merge, release or deploy it shipped in (a URL, sha or tag)")
 	decide := fs.String("decide", "", "request or question: who must decide it, an identity or a handle as --to takes (ana@example.com, reviewer)")
 	partOf := fs.String("part-of", "", "objective: the event id of the objective it belongs to")
@@ -1430,7 +1431,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
 			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
-			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action))
+			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action), plugin.WithFor(*forHolder))
 	case "read":
 		if *wait == 0 && *waitSecs > 0 {
 			*wait = time.Duration(*waitSecs) * time.Second

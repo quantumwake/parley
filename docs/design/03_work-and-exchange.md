@@ -45,6 +45,26 @@ it takes.
   own sessions share an identity, so they can hand work to each other.
 - Only a request's requester, or its current holder, closes the request
   itself.
+- A channel owner or a tenant admin may close a claim for its holder, with
+  any outcome: `--for <holder> --evidence <why>`. The close counts only when
+  all of these are true:
+  - the member stamped the row (`_by`), and no agent session wrote it
+    (`via`);
+  - the stamp names a live member of kind person who owns the channel or is
+    a tenant admin;
+  - `--for` names the holder, and `--evidence` is given.
+
+  Each reader checks this against the directory: the tenant's members (kind,
+  admin) and its own access view (the channel's owner). parley keeps that set
+  for 10 minutes. When the directory cannot be reached, the last set read is
+  used; with none, no such close counts. The board shows "closed, <outcome>,
+  by <admin> for <holder>: <evidence>". A close that fails the rule leaves
+  the claim held, and the board says why beside it.
+
+  **When a person stops being an owner or an admin**, the next fold reads
+  the new set and folds the board again from the start. The closes that
+  person made for others then no longer count, and those claims hold again.
+  This is accepted: the board shows what the directory says now.
 - A close that breaks these rules, or has no valid outcome, changes nothing
   in the fold. Another client can still write one, so the rule lives in the
   fold as well as in the post check.
