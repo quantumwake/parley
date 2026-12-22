@@ -69,6 +69,11 @@ func main() {
 		os.Exit(2)
 	}
 
+	// parley --version and parley -v are parley version.
+	if len(os.Args) > 1 && isVersionFlag(os.Args[1]) {
+		os.Args[1] = "version"
+	}
+
 	// The fence goes up before anything can dial, and the default transport
 	// is the fenced one, so a client nobody listed is fenced too.
 	netfence.Set(plugin.CurrentProfile().Policy())
@@ -357,7 +362,8 @@ SETUP
                                   acts in them, and where
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
-                                  auto detects whichever of those is present
+                                  auto detects whichever of those is present, one line for each
+                                  --verbose (or PARLEY_VERBOSE=1)  also the files it writes and why
                                   each host gets its hooks and the parley skill, which teaches the
                                   agent this CLI; a parley MCP server an older setup registered is
                                   removed (only parley's own entry; the rest of the file stays)
@@ -537,6 +543,7 @@ INTERNAL (called by the Claude Code plugin)
   parley fakedir [--listen :8477] [--username U]     local fake directory for tests (never production)
   parley cleanup-conformance [--dry-run]             delete purpose:conformance namespaces only
   parley version [--check]      this build; --check asks GitHub for the newest release now
+                                  (parley --version and parley -v are the same)
   parley upgrade-check          the detached once-a-day release check a hook starts
 
 EXAMPLES

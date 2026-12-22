@@ -32,7 +32,13 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 irm https://raw.githubusercontent.com/quantumwake/parley/main/install.ps1 | iex
 ```
 
-The installer also adds parley to each agent CLI it finds, for example Claude Code or Codex.
+The installer also adds parley to each agent CLI it finds, for example Claude Code or Codex. It prints one line for each CLI, and then what to do next.
+
+To see more detail, for example when the installer fails, add `--verbose`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh -s -- --verbose
+```
 
 If it says that a directory is not on your `PATH`, run the line that it prints. Then open a new terminal.
 

@@ -13,97 +13,77 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/quantumwake/parley/pkg/plugin"
 )
 
 func cmdSetup(ctx context.Context, args []string) error {
+	args, verbose := takeVerbose(args)
 	if len(args) == 0 {
 		return guidedSetup(ctx, promptFromTerminal(), realSetupActions(), os.Stdout)
 	}
+
+	o := newSetupOut(os.Stdout, os.Stderr, verbose)
 	target := args[0]
-
-	switch target {
-	case "auto":
-		if setupIsCurrent() {
-			return nil
-		}
-		ok := true
-		if commandExists("claude") {
-			if err := setupClaude(ctx); err != nil {
-				ok = false
-				fmt.Fprintf(os.Stderr, "failed to setup claude: %v\n", err)
-			}
-		} else {
-			fmt.Println("Claude Code not found, skipping Claude setup.")
-			fmt.Println("note: inside Claude Code run  /plugin marketplace add quantumwake/parley  then  /plugin install parley@parley")
-		}
-
-		if commandExists("agy") || commandExists("antigravity") || hasAntigravityConfigDir() {
-			if err := setupAntigravity(ctx); err != nil {
-				ok = false
-				fmt.Fprintf(os.Stderr, "failed to setup antigravity: %v\n", err)
-			}
-		} else {
-			fmt.Println("Antigravity CLI not found, skipping Antigravity setup.")
-		}
-
-		if commandExists("grok") || hasGrokConfig() {
-			if err := setupGrok(ctx); err != nil {
-				ok = false
-				fmt.Fprintf(os.Stderr, "failed to setup grok: %v\n", err)
-			}
-		} else {
-			fmt.Println("Grok CLI not found, skipping Grok setup.")
-		}
-
-		if commandExists("codex") || hasCodexConfig() {
-			if err := setupCodex(ctx); err != nil {
-				ok = false
-				fmt.Fprintf(os.Stderr, "failed to setup codex: %v\n", err)
-			}
-		} else {
-			fmt.Println("Codex CLI not found, skipping Codex setup.")
-		}
-
-		if commandExists("cursor-agent") {
-			if err := setupCursor(ctx); err != nil {
-				ok = false
-				fmt.Fprintf(os.Stderr, "failed to setup cursor: %v\n", err)
-			}
-		} else {
-			fmt.Println("Cursor Agent not found, skipping Cursor setup.")
-		}
-		if ok {
-			_ = writeSetupStamp()
-		}
+	if target == "auto" {
+		setupAuto(ctx, o)
 		return nil
-	case "claude":
-		return setupClaude(ctx)
-	case "antigravity":
-		return setupAntigravity(ctx)
-	case "grok":
-		return setupGrok(ctx)
-	case "codex":
-		return setupCodex(ctx)
-	case "cursor":
-		return setupCursor(ctx)
-	default:
-		return fmt.Errorf("unknown setup target: %s", target)
+	}
+
+	for _, h := range setupHosts {
+		if h.key == target {
+			return o.one(ctx, h)
+		}
+	}
+
+	return fmt.Errorf("unknown setup target: %s", target)
+}
+
+// setupAuto sets up each agent CLI that is on this machine, one line for
+// each. A failure on one CLI does not stop the others.
+func setupAuto(ctx context.Context, o setupOut) {
+	o.heading("Agent CLIs")
+	exe, _ := parleyExecutable()
+	o.detail("parley %s at %s", strings.TrimSpace(version), exe)
+	if setupIsCurrent() {
+		o.current()
+		o.detail("the stamp %s matches this binary and these CLIs", setupStampPath())
+		return
+	}
+
+	ok := true
+	for _, h := range setupHosts {
+		if !h.present() {
+			o.skipped(h)
+			continue
+		}
+
+		if err := o.run(ctx, h); err != nil {
+			ok = false
+		}
+	}
+
+	if ok {
+		_ = writeSetupStamp()
 	}
 }
 
-func installHostSkill(rel string) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
+// setupHost is one agent CLI that setup knows. key is the name on the
+// command line and in the setup stamp.
+type setupHost struct {
+	key, name string
+	present   func() bool
+	setup     func(context.Context, *hostReport) error
+	missing   []string // what to do when the CLI is not found (--verbose)
+}
 
-	if err := plugin.InstallSkills(filepath.Join(home, rel)); err != nil {
-		return fmt.Errorf("skills: %w", err)
-	}
-
-	return nil
+// setupHosts are the CLIs in the order setup auto does them.
+var setupHosts = []setupHost{
+	{key: "claude", name: "Claude Code", present: func() bool { return commandExists("claude") }, setup: setupClaude,
+		missing: []string{"inside Claude Code run  /plugin marketplace add quantumwake/parley  then  /plugin install parley@parley"}},
+	{key: "antigravity", name: "Antigravity CLI", setup: setupAntigravity,
+		present: func() bool { return commandExists("agy") || commandExists("antigravity") || hasAntigravityConfigDir() }},
+	{key: "grok", name: "Grok CLI", present: func() bool { return commandExists("grok") || hasGrokConfig() }, setup: setupGrok},
+	{key: "codex", name: "Codex CLI", present: func() bool { return commandExists("codex") || hasCodexConfig() }, setup: setupCodex},
+	{key: "cursor", name: "Cursor Agent", present: func() bool { return commandExists("cursor-agent") }, setup: setupCursor},
 }
 
 func commandExists(cmd string) bool {
@@ -163,20 +143,10 @@ type setupStamp struct {
 
 func presentCLIs() []string {
 	var out []string
-	if commandExists("claude") {
-		out = append(out, "claude")
-	}
-	if commandExists("agy") || commandExists("antigravity") || hasAntigravityConfigDir() {
-		out = append(out, "antigravity")
-	}
-	if commandExists("grok") || hasGrokConfig() {
-		out = append(out, "grok")
-	}
-	if commandExists("codex") || hasCodexConfig() {
-		out = append(out, "codex")
-	}
-	if commandExists("cursor-agent") {
-		out = append(out, "cursor")
+	for _, h := range setupHosts {
+		if h.present() {
+			out = append(out, h.key)
+		}
 	}
 	return out
 }
@@ -260,20 +230,20 @@ func setupIsCurrent() bool {
 // into host's config (mcpclean.go). The skill replaced it; a stale entry
 // would only fail to start. A failure is a warning: the hooks and the
 // skill are what this setup is for.
-func dropOldMCP(home, host string) {
+func dropOldMCP(home, host string, r *hostReport) {
 	c := mcpConfigFor(home, host)
 	removed, err := removeParleyMCP(c)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: parley's old MCP server entry in %s left in place: %v\n", c.path, err)
+		r.warn("parley's old MCP server entry in %s left in place: %v", c.path, err)
 		return
 	}
 
 	if removed {
-		fmt.Printf("Removed parley's MCP server from %s: the parley skill teaches the CLI instead\n", c.path)
+		r.note("removed parley's MCP server from %s: the parley skill teaches the CLI instead", c.path)
 	}
 }
 
-func setupGrok(_ context.Context) error {
+func setupGrok(_ context.Context, r *hostReport) error {
 	// Grok's hooks are ~/.grok/hooks/*.json. The file shape matches Codex
 	// (a matcher group around `parley hook --event NAME`). The stdin does
 	// not: Grok sends sessionId, toolName, and hookEventName. `parley hook`
@@ -291,16 +261,21 @@ func setupGrok(_ context.Context) error {
 		return err
 	}
 
-	fmt.Println("Registering Parley hooks and skill for Grok CLI...")
 	if err := writeGrokHooks(home, exe); err != nil {
 		return fmt.Errorf("failed to update Grok hooks: %w", err)
 	}
-	dropOldMCP(home, "grok")
-	if err := writeGrokStatusLine(filepath.Join(home, ".grok", "config.toml"), exe); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: Grok status line left unchanged: %v\n", err)
+	r.done("hooks")
+	r.note("hooks: %s", filepath.Join(home, ".grok", "hooks", "parley.json"))
+	dropOldMCP(home, "grok", r)
+	statusLine := filepath.Join(home, ".grok", "config.toml")
+	if err := writeGrokStatusLine(statusLine, exe); err != nil {
+		r.warn("status line left unchanged: %v", err)
+	} else {
+		r.done("status line")
+		r.note("status line: %s", statusLine)
 	}
-	fmt.Println("Grok CLI hooks, skill, and status line registered (restart Grok CLI sessions to load them)")
-	return installHostSkill(".grok/skills")
+	r.restart()
+	return r.skill(home, ".grok/skills")
 }
 
 func writeGrokHooks(home, exe string) error {
@@ -403,7 +378,7 @@ func mergeNestedHook(existing any, exe, event string, timeout int) []any {
 	return append(kept, entry)
 }
 
-func setupCursor(_ context.Context) error {
+func setupCursor(_ context.Context, r *hostReport) error {
 	// Cursor's own hooks live in ~/.cursor/hooks.json. The event names are
 	// sessionStart, preToolUse, postToolUse, sessionEnd, and the rest of
 	// the map in writeCursorHooks. `parley hook` reads the name from stdin.
@@ -421,16 +396,21 @@ func setupCursor(_ context.Context) error {
 		return err
 	}
 
-	fmt.Println("Registering Parley hooks and skill for Cursor Agent...")
-	dropOldMCP(home, "cursor")
+	dropOldMCP(home, "cursor", r)
 	if err := writeCursorHooks(home, exe); err != nil {
 		return fmt.Errorf("failed to update Cursor hooks: %w", err)
 	}
-	if err := writeStatusLine(filepath.Join(home, ".cursor", "cli-config.json"), exe); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: Cursor status line left unchanged: %v\n", err)
+	r.done("hooks")
+	r.note("hooks: %s", filepath.Join(home, ".cursor", "hooks.json"))
+	statusLine := filepath.Join(home, ".cursor", "cli-config.json")
+	if err := writeStatusLine(statusLine, exe); err != nil {
+		r.warn("status line left unchanged: %v", err)
+	} else {
+		r.done("status line")
+		r.note("status line: %s", statusLine)
 	}
-	fmt.Println("Cursor Agent hooks, skill, and status line registered (restart Cursor Agent sessions to load them)")
-	return installHostSkill(".cursor/skills")
+	r.restart()
+	return r.skill(home, ".cursor/skills")
 }
 
 // cursorHookEvents are the names Cursor puts in ~/.cursor/hooks.json.
@@ -501,7 +481,7 @@ func mergeCursorEvent(existing any, cmd string, timeout int) []any {
 	return append(kept, entry)
 }
 
-func setupClaude(ctx context.Context) error {
+func setupClaude(ctx context.Context, r *hostReport) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -510,36 +490,36 @@ func setupClaude(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := writeStatusLine(filepath.Join(home, ".claude", "settings.json"), exe); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: Claude status line left unchanged: %v\n", err)
+	statusLine := filepath.Join(home, ".claude", "settings.json")
+	if err := writeStatusLine(statusLine, exe); err != nil {
+		r.warn("status line left unchanged: %v", err)
 	} else {
-		fmt.Println("Claude Code status line set (restart Claude Code sessions to load it)")
+		r.done("status line")
+		r.note("status line: %s", statusLine)
 	}
 
 	repo := "quantumwake/parley"
-	fmt.Println("Installing Claude Code plugin parley@parley...")
 	_ = exec.CommandContext(ctx, "claude", "plugin", "marketplace", "add", repo).Run()
+	r.note("marketplace: claude plugin marketplace add %s", repo)
 	out, err := runClaudePlugin(ctx, "install", "parley@parley", "--scope", "user", "-y")
 	if err != nil {
-		if strings.TrimSpace(out) != "" {
-			fmt.Fprint(os.Stderr, out)
-		}
+		r.failed(out)
 		return fmt.Errorf("claude plugin install failed: %w", err)
 	}
 	if claudeInstallNeedsUpdate(out) {
-		fmt.Println("Updating Claude Code plugin parley@parley...")
 		uout, uerr := runClaudePlugin(ctx, "update", "parley@parley", "--scope", "user", "-y")
 		if uerr != nil {
-			if strings.TrimSpace(uout) != "" {
-				fmt.Fprint(os.Stderr, uout)
-			}
+			r.failed(uout)
 			return fmt.Errorf("claude plugin update failed: %w", uerr)
 		}
-		fmt.Println("Claude Code plugin parley@parley updated (restart Claude Code sessions to load it)")
-		return installHostSkill(".claude/skills")
+		r.done("plugin updated")
+		r.note("plugin: claude plugin update parley@parley --scope user")
+	} else {
+		r.done("plugin")
+		r.note("plugin: claude plugin install parley@parley --scope user")
 	}
-	fmt.Println("Claude Code plugin parley@parley installed (restart Claude Code sessions to load it)")
-	return installHostSkill(".claude/skills")
+	r.restart()
+	return r.skill(home, ".claude/skills")
 }
 
 func runClaudePlugin(ctx context.Context, args ...string) (string, error) {
@@ -552,7 +532,7 @@ func claudeInstallNeedsUpdate(out string) bool {
 	return strings.Contains(out, "already installed") && strings.Contains(out, "marketplace now offers")
 }
 
-func setupAntigravity(_ context.Context) error {
+func setupAntigravity(_ context.Context, r *hostReport) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -567,8 +547,7 @@ func setupAntigravity(_ context.Context) error {
 		return err
 	}
 
-	fmt.Println("Registering Parley hooks and skill for Antigravity CLI...")
-	dropOldMCP(home, "antigravity")
+	dropOldMCP(home, "antigravity", r)
 
 	hooksPath := filepath.Join(configDir, "hooks.json")
 	tool := func(event string) map[string]any {
@@ -588,11 +567,17 @@ func setupAntigravity(_ context.Context) error {
 			return fmt.Errorf("failed to update hooks.json (%s): %w", event, err)
 		}
 	}
-	if err := writeStatusLine(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"), exe); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: Antigravity status line left unchanged: %v\n", err)
+	r.done("hooks")
+	r.note("hooks: %s", hooksPath)
+	statusLine := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	if err := writeStatusLine(statusLine, exe); err != nil {
+		r.warn("status line left unchanged: %v", err)
+	} else {
+		r.done("status line")
+		r.note("status line: %s", statusLine)
 	}
-	fmt.Println("Parley hooks, skill, and status line registered for Antigravity CLI (restart Antigravity sessions to load them)")
-	return installHostSkill(".gemini/config/skills")
+	r.restart()
+	return r.skill(home, ".gemini/config/skills")
 }
 
 func hookCmd(exe, event string, timeout int) map[string]any {
@@ -603,7 +588,7 @@ func hookCmd(exe, event string, timeout int) map[string]any {
 	}
 }
 
-func setupCodex(_ context.Context) error {
+func setupCodex(_ context.Context, r *hostReport) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -616,19 +601,21 @@ func setupCodex(_ context.Context) error {
 		return err
 	}
 
-	fmt.Println("Registering Parley hooks and skill for Codex CLI...")
-	dropOldMCP(home, "codex")
+	dropOldMCP(home, "codex", r)
 
 	gate, err := gateHookCommand(home, exe, "codex")
 	if err != nil {
 		return err
 	}
-	if err := upsertCodexHooks(filepath.Join(home, ".codex", "hooks.json"), exe, gate); err != nil {
+	hooks := filepath.Join(home, ".codex", "hooks.json")
+	if err := upsertCodexHooks(hooks, exe, gate); err != nil {
 		return fmt.Errorf("failed to update Codex hooks: %w", err)
 	}
-	fmt.Println("Parley hooks and skill registered for Codex CLI (trust the hooks in /hooks)")
-	fmt.Println("Codex has no command status line; its footer is the built-in tui.status_line list, so the handle is not shown there")
-	return installHostSkill(".codex/skills")
+	r.done("hooks")
+	r.note("hooks: %s", hooks)
+	r.note("no status line: Codex's footer is its built-in tui.status_line list, so the handle is not shown there")
+	r.then = "in Codex, trust the hooks: /hooks"
+	return r.skill(home, ".codex/skills")
 }
 
 func upsertCodexHooks(path, exe, gate string) error {

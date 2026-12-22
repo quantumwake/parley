@@ -89,6 +89,16 @@ and tells you when that directory is not on your `PATH`. Then it runs
 `parley setup auto` (see [Agent CLIs](#5-agent-clis)). Set
 `PARLEY_VERSION=v0.4.0` to install one version.
 
+The installer prints one line for each step, and one line for each agent
+CLI. It ends with what to do next. On a terminal the lines have colour;
+`NO_COLOR=1` turns the colour off. To see what it checks and where it
+writes (the release URL, both SHA-256 hashes, the files of each agent CLI),
+add `--verbose`, or set `PARLEY_VERBOSE=1`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh -s -- --verbose
+```
+
 To install and enroll a machine key in one step, give the enrollment URL
 from your organization's admin:
 
@@ -335,7 +345,19 @@ parley --profile my-machine enroll '<enrollment url>'
 ## 5. Agent CLIs
 
 `parley setup auto` registers parley with every agent CLI it finds. The
-installer runs it for you. To set up one CLI:
+installer runs it for you. It prints one line for each CLI: what parley
+added, and what to do next.
+
+```text
+Agent CLIs
+  ✓ Claude Code      plugin, skill, status line  restart its sessions
+  ✓ Codex CLI        hooks, skill                in Codex, trust the hooks: /hooks
+  - Grok CLI         not found, skipped
+```
+
+`--verbose` (or `PARLEY_VERBOSE=1`) also prints the files that it writes,
+and an old MCP entry that it removes. Warnings and failures always print.
+To set up one CLI:
 
 | Agent CLI | Command | What it installs | Session id |
 |---|---|---|---|

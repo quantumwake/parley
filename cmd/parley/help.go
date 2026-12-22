@@ -35,6 +35,12 @@ func isHelpFlag(a string) bool {
 	return a == "-h" || a == "-help" || a == "--help"
 }
 
+// isVersionFlag is a flag in the place of a command that asks for parley
+// version.
+func isVersionFlag(a string) bool {
+	return a == "-v" || a == "-version" || a == "--version"
+}
+
 // asksHelp is true when a help flag stands in a flag's place. Past "--"
 // everything is an argument. In a free-text command a help flag right
 // after another flag is that flag's value.

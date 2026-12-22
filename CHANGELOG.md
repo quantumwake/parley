@@ -3,6 +3,26 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased — an install that you can read
+
+- **The installer is easier to read.** It prints one line for each step, with
+  ✓, ! or ✗, and ends with a short "Next" block. On a terminal the lines have
+  colour. `NO_COLOR=1`, `TERM=dumb` or a pipe turns the colour off.
+- **`install.sh --verbose`** (or `PARLEY_VERBOSE=1`) shows what the installer
+  does: the machine and the asset, the release URL, the SHA-256 that the release
+  gives and the one it got, and the files it writes. It also gives `--verbose` to
+  `parley setup auto`. The enrollment URL still works, before or after the flag:
+  `sh -s -- --verbose '<enrollment url>'`.
+- **`parley setup auto` prints one line for each agent CLI**: what parley added,
+  and what you do next (restart its sessions, or trust the hooks in Codex). A CLI
+  that is not found is one line too. Before, each CLI printed two to four long
+  lines. `--verbose` (or `PARLEY_VERBOSE=1`) also prints the files, an old MCP
+  server entry that setup removed, and why Codex shows no status line. Warnings
+  and failures go to stderr and always print. A second run with nothing to do
+  says so.
+- **`parley --version` and `parley -v`** print the same as `parley version`.
+  Before, they said that there is no such command.
+
 ## 0.9.3 — one line for the link of an agent
 
 - **`parley agent attach '<link>' --project`** takes the enrollment link of an agent.

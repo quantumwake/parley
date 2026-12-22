@@ -32,7 +32,7 @@ func TestClaudeInstallNeedsUpdate(t *testing.T) {
 
 func TestSetupGrokRequiresBinary(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	err := setupGrok(t.Context())
+	err := setupGrok(t.Context(), &hostReport{})
 	if err == nil || !strings.Contains(err.Error(), "grok CLI not found") {
 		t.Fatalf("got %v", err)
 	}
@@ -40,7 +40,7 @@ func TestSetupGrokRequiresBinary(t *testing.T) {
 
 func TestSetupCursorRequiresBinary(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	err := setupCursor(t.Context())
+	err := setupCursor(t.Context(), &hostReport{})
 	if err == nil || !strings.Contains(err.Error(), "cursor-agent not found") {
 		t.Fatalf("got %v", err)
 	}
