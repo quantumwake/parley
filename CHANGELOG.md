@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.12.0 — one session is one participant, and work is an extension
 
 - **One agent session is one participant on the work board, whatever identity
   it writes as.** An assessment from the session that holds the claim does not
