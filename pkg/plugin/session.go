@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/quantumwake/parley/pkg/event"
@@ -63,15 +63,19 @@ func readSession(env Env, name string) (sessionState, bool) {
 	return st, json.Unmarshal(b, &st) == nil
 }
 
+// jsonWrites numbers this process's temporary files.
+var jsonWrites atomic.Int64
+
 // writeJSONFile replaces path atomically. The temporary name is unique per
-// process, because sessions write the same machine record concurrently.
+// write: sessions write the same machine record concurrently, and so can two
+// parts of one process.
 func writeJSONFile(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 
 	b, _ := json.MarshalIndent(v, "", "  ")
-	tmp := path + ".tmp" + strconv.Itoa(os.Getpid())
+	tmp := fmt.Sprintf("%s.tmp%d.%d", path, os.Getpid(), jsonWrites.Add(1))
 	if err := writeFile(tmp, b, 0o600); err != nil {
 		// A full disk creates the file and fails the write: do not leave
 		// an empty temp file behind for every save that failed.

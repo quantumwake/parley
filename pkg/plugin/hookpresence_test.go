@@ -26,6 +26,12 @@ func TestMain(m *testing.M) {
 		os.Exit(holdHandledLockForParent(dir))
 	}
 
+	// The same for TestARoundNeverPutsAnOlderWaitersRecordBack: this process
+	// is the poller.
+	if dir := os.Getenv(recordPollerEnv); dir != "" {
+		os.Exit(pollRecordForParent(dir))
+	}
+
 	guard := closeTheMachine()
 	profile.SkipThisCheckout()
 	probeTheRealWay()

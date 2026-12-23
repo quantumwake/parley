@@ -3,7 +3,9 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"iter"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,22 +13,29 @@ import (
 	"github.com/quantumwake/parley/pkg/store"
 )
 
-// delayingStore sleeps at the start of every Scan, then reads through.
-// That is one round trip per conversation.
-type delayingStore struct {
+// meetingStore holds each Scan until want of them have begun.
+type meetingStore struct {
 	store.Store
-	delay time.Duration
+	want  int
+	begun atomic.Int64
+	all   chan struct{}
 }
 
-func (d delayingStore) Scan(ctx context.Context, ns string, from, to store.Position) iter.Seq2[event.Event, error] {
-	timer := time.NewTimer(d.delay)
-	select {
-	case <-ctx.Done():
-		timer.Stop()
-		return func(yield func(event.Event, error) bool) { yield(event.Event{}, ctx.Err()) }
-	case <-timer.C:
+func (m *meetingStore) Scan(ctx context.Context, ns string, from, to store.Position) iter.Seq2[event.Event, error] {
+	if m.begun.Add(1) == int64(m.want) {
+		close(m.all)
 	}
-	return d.Store.Scan(ctx, ns, from, to)
+
+	select {
+	case <-m.all:
+		return m.Store.Scan(ctx, ns, from, to)
+	case <-ctx.Done():
+	case <-time.After(20 * time.Second):
+	}
+
+	return func(yield func(event.Event, error) bool) {
+		yield(event.Event{}, fmt.Errorf("only %d of %d reads began together", m.begun.Load(), m.want))
+	}
 }
 
 func TestPendingReadsConversationsTogether(t *testing.T) {
@@ -46,20 +55,15 @@ func TestPendingReadsConversationsTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const delay = 200 * time.Millisecond
-	start := time.Now()
-	items, ran, failed := pendingRound(ctx, a, delayingStore{Store: st, delay: delay}, Subscriptions(a))
-	took := time.Since(start)
+	// Each read waits until all of them have begun. Reads one after the
+	// other never meet, and end at the limit, which is no measure of speed.
+	together := &meetingStore{Store: st, want: len(names), all: make(chan struct{})}
+	items, ran, failed := pendingRound(ctx, a, together, Subscriptions(a))
 	if !ran {
 		t.Fatal("the round did not run")
 	}
 	if len(failed) != 0 {
 		t.Fatal(failed)
-	}
-	// Four sequential scans would be 800ms. Four at once is one delay,
-	// plus a little scheduling. A loop that waits for each scan fails this.
-	if took >= time.Duration(len(names))*delay {
-		t.Fatalf("reads stacked: %s for %d conversations", took, len(names))
 	}
 
 	got := make([]string, len(items))
@@ -95,10 +99,8 @@ func TestPollerScansConversationsTogether(t *testing.T) {
 		groups[sub.ID] = &nsGroup{id: sub.ID, name: sub.Name, from: 0}
 	}
 
-	const delay = 200 * time.Millisecond
-	start := time.Now()
-	scans, scanErr, _, pending, _ := newScanner().round(context.Background(), a, delayingStore{Store: st, delay: delay}, groups, time.Minute)
-	took := time.Since(start)
+	together := &meetingStore{Store: st, want: len(names), all: make(chan struct{})}
+	scans, scanErr, _, pending, _ := newScanner().round(context.Background(), a, together, groups, time.Minute)
 	if len(scanErr) != 0 {
 		t.Fatal(scanErr)
 	}
@@ -107,10 +109,5 @@ func TestPollerScansConversationsTogether(t *testing.T) {
 	}
 	if len(scans) != len(names) {
 		t.Fatalf("scanned %d of %d", len(scans), len(names))
-	}
-	// Four sequential scans would be 800ms. Four at once is one delay.
-	// A loop that waits for each scan fails this.
-	if took >= time.Duration(len(names))*delay {
-		t.Fatalf("scans stacked: %s for %d conversations", took, len(names))
 	}
 }

@@ -3,6 +3,12 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **A new listener keeps its own record.** When a hook or a `parley wait` takes
+  a session over, `parley status` and the hooks now always read the new
+  listener, also when another session's listener writes at the same moment.
+
 ## 0.12.0 — one session is one participant, and work is an extension
 
 - **One agent session is one participant on the work board, whatever identity

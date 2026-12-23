@@ -31,6 +31,7 @@ import (
 //
 //	<data>/subscriptions/.sessions/<session>/wait.json   pid, started, last_ok, positions, unreadable
 //	<data>/subscriptions/.sessions/<session>/wait.lock   held by that session's waiter
+//	<data>/subscriptions/.sessions/<session>/record.lock held for one read and write of that wait.json
 //	<data>/subscriptions/.sessions/<session>/wait.claim  a newer wait asking this waiter to hand over
 //	<data>/subscriptions/.sessions/<session>/wake        posts the poller delivered for this session
 //	<data>/subscriptions/.sessions/<session>/fail        an error the poller wants this waiter to exit with
