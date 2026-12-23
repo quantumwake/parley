@@ -52,6 +52,13 @@ func pollRecordForParent(dir string) int {
 // writes fall, the record names the newer hook, and a round's outcome still
 // reaches it.
 func TestARoundNeverPutsAnOlderWaitersRecordBack(t *testing.T) {
+	// This poller begins a round as soon as the last one ends, so on a busy
+	// machine a waiter can miss the lock for seconds. A waiter that gives up
+	// is another test's subject (TestARecordWhoseLockIsHeld).
+	was := waitRecordLockWait
+	waitRecordLockWait = time.Minute
+	t.Cleanup(func() { waitRecordLockWait = was })
+
 	dir := t.TempDir()
 	env := recordEnv(dir)
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
@@ -132,6 +139,27 @@ func TestARecordWhoseLockIsHeld(t *testing.T) {
 	}
 
 	if w, _ := readWaitState(waitFile(env)); w.StartedMs != 2 || w.LastOkMs != 0 {
+		t.Errorf("the record is %+v", w)
+	}
+}
+
+// A lock file that cannot be opened is not a lock that another holds: the
+// waiter and each round write without it.
+func TestARecordWhoseLockCannotBeOpened(t *testing.T) {
+	env := recordEnv(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(waitDir(env), "record.lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := recordWaiter(env, WaitState{PID: 2, StartedMs: 2}); err != nil {
+		t.Errorf("the waiter: %v", err)
+	}
+
+	if err := writeWaiterState(env, WaitState{PID: 2, StartedMs: 2, LastOkMs: 9}); err != nil {
+		t.Errorf("the round: %v", err)
+	}
+
+	if w, _ := readWaitState(waitFile(env)); w.StartedMs != 2 || w.LastOkMs != 9 {
 		t.Errorf("the record is %+v", w)
 	}
 }

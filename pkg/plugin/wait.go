@@ -1839,14 +1839,18 @@ var (
 // session over since (a newer hook or wait, after the claim handover) has
 // written its own, which keeps its pid, start, host, kind and identity, and
 // gets only the round's outcome. The read and the write are under the
-// record's lock, so a newer waiter cannot record itself between them. With
-// no lock the outcome is left out: the next round writes one.
+// record's lock, so a newer waiter cannot record itself between them. While
+// another holds the lock the outcome is left out: the next round writes one.
+// A lock that cannot be had at all (a file system with none) stops no write.
 func writeWaiterState(env Env, round WaitState) error {
 	release, err := lockWaitRecord(env)
-	if err != nil {
+	if errors.Is(err, errLocked) {
 		return err
 	}
-	defer release()
+
+	if err == nil {
+		defer release()
+	}
 
 	cur, ok := readWaitState(waitFile(env))
 	if ok && (cur.PID != round.PID || cur.StartedMs != round.StartedMs) {
