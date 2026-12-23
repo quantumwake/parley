@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.13.0 — one reading of a row, and an agent uses its own key
 
 - **A new listener keeps its own record.** When a hook or a `parley wait` takes
   a session over, `parley status` and the hooks now always read the new
@@ -26,8 +26,8 @@ its GitHub release.
   when there is none.** A row that has only `reply_to` now counts: an approval
   that a person gives on the website, and an answer from Slack, which now ends
   its question. A key of a row counts only in its own case (`session_id`, not
-  `SESSION_ID`). The website reads rows the same way. The board's cache is
-  folded again once.
+  `SESSION_ID`). The website reads the reply and the keys in the same way. The
+  board's cache is folded again once.
 
 ## 0.12.0 — one session is one participant, and work is an extension
 
