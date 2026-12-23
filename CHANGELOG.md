@@ -5,6 +5,13 @@ its GitHub release.
 
 ## Unreleased
 
+- **One agent session is one participant on the work board, whatever identity
+  it writes as.** An assessment from the session that holds the claim does not
+  pass, also when it is posted as another identity. This includes a subagent,
+  which writes under the session of its parent. Ask another session to review.
+  A job that runs two participants gives each one its own session id
+  (`PARLEY_SESSION`). The board's cache is folded again once; no closed work
+  opens again.
 - **Work is an extension of parley's core, built in and on.** Nothing
   changes for a person who uses the `parley` command. For a Go program that
   imports parley's packages:

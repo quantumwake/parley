@@ -320,7 +320,8 @@ func TestAttestedNeedsRealDifferences(t *testing.T) {
 		{"the holder's session with spaces", holder, WorkPass{ClaimID: "c", Identity: "m", Session: " s1 ", Participant: "reviewer"}, passNone},
 		{"another seat", holder, WorkPass{ClaimID: "c", Identity: "m", Session: "s2", Participant: "reviewer"}, passAttested},
 		{"another machine", holder, WorkPass{ClaimID: "c", Identity: "other", Session: "", Participant: ""}, passVerified},
-		{"stamped as someone else", holder, WorkPass{ClaimID: "c", Identity: "m", By: "other", Session: "s1", Participant: "builder"}, passVerified},
+		{"stamped as someone else", holder, WorkPass{ClaimID: "c", Identity: "m", By: "other", Session: "s2", Participant: "builder"}, passVerified},
+		{"stamped as someone else, in the holder's session", holder, WorkPass{ClaimID: "c", Identity: "m", By: "other", Session: "s1", Participant: "reviewer"}, passNone},
 		{"stamped as the holder, whatever the row claims", holder, WorkPass{ClaimID: "c", Identity: "other", By: "m", Session: "s2", Participant: "reviewer"}, passAttested},
 	} {
 		if got := passTier(tc.item, tc.pass); got != tc.want {
@@ -449,7 +450,7 @@ func TestAnExplicitGateBeatsTheMilestone(t *testing.T) {
 // The member's _by stamp is who passed, when the row has one. The identity
 // the row claims is used only when there is no stamp (a security review).
 func TestTheMembersStampIsWhoPassed(t *testing.T) {
-	_, b, o := workSessions(t)
+	a, b, o := workSessions(t)
 	handle(t, b, "builder")
 	handle(t, o, "approver")
 	wf := shipSoftware
@@ -466,6 +467,11 @@ func TestTheMembersStampIsWhoPassed(t *testing.T) {
 
 	memberStamp = func(Env) string { return authorOf(o) }
 	passOn(t, b, claim, false)
+	if err := moveErr(b, claim, "build"); err == nil || !strings.Contains(err.Error(), "refused: no approver") {
+		t.Fatalf("a stamp of the approver, from the holder's own session, does not approve: %v", err)
+	}
+
+	passOn(t, a, claim, false)
 	if err := moveErr(b, claim, "build"); err != nil {
 		t.Fatalf("a stamp of the approver counts, whatever identity the row claims: %v", err)
 	}
