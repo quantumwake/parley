@@ -18,6 +18,10 @@ its GitHub release.
   says. A pass between them is not from another identity: it is attested
   from another session under another handle, and the holder's own seat
   otherwise.
+- **An agent session is one participant through every identity it writes as.**
+  A pass is not from another identity when the `via` of the pass or of the
+  claim names the other's agent. When it names the other's session, it is
+  the holder's own seat. The poster of a card is its holder by the same rule.
 
 ## 0.10.0 — one place to sign in, and an install that you can read
 

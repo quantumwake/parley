@@ -327,18 +327,153 @@ func TestOneCredentialIsOneParticipantWhateverItsVia(t *testing.T) {
 	}
 }
 
-// A board folded under other rules is folded again: a cache from 0.10.0
-// (fold version 14) is not used. (review of #43, mutation M12)
+// One agent session is one participant, whichever credential each of its
+// rows went through. The via only refuses: it is read in both directions,
+// on the pass, the claim and the card.
+func TestOneAgentSessionIsOneParticipantWhateverItsCredential(t *testing.T) {
+	const passID = "01JPAS0000000000000000000Y"
+	via := func(agent, session string) *event.Via {
+		return &event.Via{Host: "claude-code", Session: session, Agent: agent}
+	}
+	type row struct {
+		by, session, handle string
+		via                 *event.Via
+	}
+	plain := func(by, session, handle string) row { return row{by, session, handle, nil} }
+
+	cases := []struct {
+		name              string
+		card, claim, pass row
+		effect            string
+		passGate          bool
+		listed, poster    bool // the approval gate that lists the pass's author; the poster gate
+	}{
+		{"the holder passes through a person", plain(mxOther, "s9", "p9"), plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s1", "p1", via(mxAgent, "s1")}, "does not pass", false, false, false},
+		{"it posts the card and passes through a person", row{mxApprover, "s1", "p1", via(mxAgent, "s1")}, plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s1", "p1", via(mxAgent, "s1")}, "does not pass", false, false, false},
+		{"the claim has the via, the pass is plain", plain(mxAgent, "s1", "p1"), row{mxApprover, "s1", "p1", via(mxAgent, "s1")},
+			plain(mxAgent, "s1", "p1"), "does not pass", false, false, false},
+		{"one agent through two people", plain(mxOther, "s9", "p9"), row{mxHolder, "s1", "p1", via(mxAgent, "s1")},
+			row{mxApprover, "s1", "p1", via(mxAgent, "s1")}, "does not pass", false, false, false},
+		{"the agent in another session and handle", plain(mxOther, "s9", "p9"), plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s2", "p2", via(mxAgent, "s2")}, "passes: attested", true, false, false},
+		{"the via names the holder in another case", plain(mxOther, "s9", "p9"), plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s1", "p1", via(" "+strings.ToUpper(mxAgent), "s2")}, "does not pass", false, false, false},
+		{"the via names only the holder's session", plain(mxOther, "s9", "p9"), plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s2", "p2", via("", "s1")}, "does not pass", false, false, false},
+		{"the claim's via names only the pass's session", plain(mxOther, "s9", "p9"), row{mxHolder, "s2", "p2", via("", "s1")},
+			plain(mxAgent, "s1", "p1"), "does not pass", false, false, false},
+		{"one agent through two people, another session and handle", plain(mxOther, "s9", "p9"), row{mxHolder, "s1", "p1", via(mxAgent, "s1")},
+			row{mxApprover, "s2", "p2", via(mxAgent, "s2")}, "passes: attested", true, false, false},
+		{"two people, one session, on the vias only", plain(mxOther, "s9", "p9"), row{mxHolder, "", "p1", via("", "s1")},
+			row{mxApprover, "", "p2", via("", "s1")}, "does not pass", false, false, false},
+		{"another agent through a person", row{mxApprover, "s2", "p2", via("agent-two", "s2")}, plain(mxAgent, "s1", "p1"),
+			row{mxApprover, "s2", "p2", via("agent-two", "s2")}, "passes: verified", true, true, true},
+		{"a person, plain, who posted the card", plain(mxApprover, "s2", "p2"), plain(mxAgent, "s1", "p1"),
+			plain(mxApprover, "s2", "p2"), "passes: verified", true, true, true},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l := newWorkLog()
+			add := func(pos int64, id string, kind event.Kind, r row, parent string, content map[string]any) {
+				l.apply(event.Event{ID: id, Kind: kind, Identity: r.by, By: r.by, Via: r.via, SessionID: r.session, Participant: r.handle,
+					ParentID: parent, ReplyTo: parent, Content: mxContent(content)}, pos)
+			}
+			const cardID, claimID = "01JREQ0000000000000000000Y", "01JCLM0000000000000000000Y"
+			add(1, cardID, event.KindPostRequest, c.card, "", map[string]any{"text": "ship it", "stage": "review"})
+			add(2, claimID, event.KindPostClaim, c.claim, cardID, map[string]any{"text": "mine"})
+			add(3, passID, event.KindPostAssessment, c.pass, claimID, map[string]any{"mark": "verified"})
+
+			item := l.Items[cardID]
+			if eff := l.Effects[passID]; !strings.HasPrefix(eff, c.effect) {
+				t.Fatalf("effect %q, want %q", eff, c.effect)
+			}
+
+			for _, g := range []struct {
+				name string
+				gate moveGate
+				want bool
+			}{
+				{"pass", moveGate{Gate: gatePass}, c.passGate},
+				{"approval", moveGate{Gate: gateApproval, Approvers: []string{passAuthor(item.Passes[0])}}, c.listed},
+				{"poster", moveGate{Gate: gateApproval, Poster: true}, c.poster},
+			} {
+				if opened := gateRefusal(item, g.gate) == ""; opened != g.want {
+					t.Errorf("%s gate opened %v, want %v", g.name, opened, g.want)
+				}
+			}
+		})
+	}
+}
+
+// The poster of a card is its holder when the via of either row names the
+// other's agent or session, and the refusal then names no poster to ask.
+func TestThePosterIsTheHolderByItsVia(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		card, hold rowSeat
+		want       bool
+	}{
+		{"the card's via names the holder", rowSeat{Name: "p", Agent: "g"}, rowSeat{Name: "g"}, true},
+		{"the claim's via names the poster", rowSeat{Name: "g"}, rowSeat{Name: "p", Agent: "g"}, true},
+		{"the card's via names the claim's session", rowSeat{Name: "p", ViaSession: "s"}, rowSeat{Name: "g", Session: "s"}, true},
+		{"the claim's via names the card's session", rowSeat{Name: "g", Session: "s"}, rowSeat{Name: "p", ViaSession: "s"}, true},
+		{"nothing in common", rowSeat{Name: "p", Agent: "x", Session: "1", ViaSession: "1"}, rowSeat{Name: "g", Session: "2"}, false},
+		{"empty values are not a match", rowSeat{}, rowSeat{}, false},
+	} {
+		item := &WorkItem{ByID: "poster", HoldID: "holder", BySeat: c.card, HoldSeat: c.hold}
+		if got := posterHolds(item); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		if named := posterName(item) != ""; named == c.want {
+			t.Errorf("%s: posterName %q", c.name, posterName(item))
+		}
+	}
+}
+
+// The fold keeps the card's via, so a poster gate knows that the agent that
+// holds the card posted it through a person, and names no poster to ask.
+func TestAPosterGateNamesNoPosterForTheHoldersOwnCard(t *testing.T) {
+	l := newWorkLog()
+	card := event.Event{ID: "01JREQ0000000000000000000W", Kind: event.KindPostRequest, Identity: mxApprover, By: mxApprover, SessionID: "s1",
+		Via: &event.Via{Host: "claude-code", Session: "s1", Agent: mxAgent}, Content: mxContent(map[string]any{"text": "ship it", "stage": "review"})}
+	l.apply(card, 1)
+	l.apply(event.Event{ID: "01JCLM0000000000000000000W", Kind: event.KindPostClaim, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: card.ID, ReplyTo: card.ID, Content: mxContent(map[string]any{"text": "mine"})}, 2)
+
+	why := gateRefusal(l.Items[card.ID], moveGate{Gate: gateApproval, Poster: true})
+	if why == "" || strings.Contains(why, mxApprover) {
+		t.Fatalf("poster gate: %q, want a refusal that names no poster", why)
+	}
+}
+
+// A claim given back leaves no seat behind for the next holder.
+func TestAReopenedCardKeepsNoHolderSeat(t *testing.T) {
+	l := newWorkLog()
+	claim := event.Event{ID: "01JCLM0000000000000000000X", Kind: event.KindPostClaim, Identity: mxAgent, By: mxAgent, SessionID: "s1", Content: mxContent(map[string]any{"text": "mine", "subject": "pkg/x"})}
+	l.apply(claim, 1)
+	if l.Items[claim.ID].HoldSeat == (rowSeat{}) {
+		t.Fatal("the claim recorded no holder seat")
+	}
+	l.apply(event.Event{ID: "01JCLS0000000000000000000X", Kind: event.KindPostClose, Identity: mxAgent, By: mxAgent, SessionID: "s1", ParentID: claim.ID, ReplyTo: claim.ID, Content: mxContent(map[string]any{"text": "yours", "outcome": OutcomeHandedOver})}, 2)
+	if got := l.Items[claim.ID].HoldSeat; got != (rowSeat{}) {
+		t.Fatalf("the holder seat stayed: %+v", got)
+	}
+}
+
+// A board folded under other rules is folded again: a cache from the
+// fold version before this one is not used. (review of #43, mutation M12)
 func TestABoardFoldedBeforeTheViaRuleIsFoldedAgain(t *testing.T) {
 	env := Env{DataDir: t.TempDir()}
 	old := newWorkLog()
-	old.Version, old.Next = 14, 7
+	old.Version, old.Next = 15, 7
 	saveWorkCache(env, "chan", old)
 	if l, why := loadWorkCacheWhy(env, "chan"); why != reindexOldRules || l.Next != 0 {
-		t.Fatalf("a 0.10.0 cache was used: %q, next %d", why, l.Next)
+		t.Fatalf("an older cache was used: %q, next %d", why, l.Next)
 	}
 
-	if workFoldVersion <= 14 {
+	if workFoldVersion <= 15 {
 		t.Fatalf("the fold version did not go up: %d", workFoldVersion)
 	}
 }
