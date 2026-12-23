@@ -221,9 +221,21 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 		select {
 		case err := <-done:
 			return err
-		case <-time.After(10 * time.Second):
+		case <-time.After(time.Minute):
 			t.Fatal("it did not end")
 			return nil
+		}
+	}
+	// ready waits until the script made the file: its trap is set by then.
+	ready := func(file string) {
+		t.Helper()
+		for until := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(file); err == nil {
+				return
+			}
+			if time.Now().After(until) {
+				t.Fatal("the command did not start")
+			}
 		}
 	}
 
@@ -273,9 +285,14 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 	}
 
 	// It is asked first, so it can put the terminal back, and then made to.
-	kept := filepath.Join(t.TempDir(), "kept")
-	_, term, done = start("trap 'echo x > "+kept+"; exit 0' TERM; "+loop, true)
-	time.Sleep(300 * time.Millisecond)
+	// The limit is long here: a busy machine must not end it sooner.
+	dir := t.TempDir()
+	kept, set1, set2 := filepath.Join(dir, "kept"), filepath.Join(dir, "set1"), filepath.Join(dir, "set2")
+	grace := endGrace
+	t.Cleanup(func() { endGrace = grace })
+	endGrace = time.Minute
+	_, term, done = start("trap 'echo x > "+kept+"; exit 0' TERM; echo x > "+set1+"; "+loop, true)
+	ready(set1)
 	term <- os.Interrupt
 	if err := soon(done); !errors.Is(err, errTold) {
 		t.Fatalf("asked to end: %v", err)
@@ -285,8 +302,9 @@ func TestHeldWaitsAndCanBeToldToStop(t *testing.T) {
 		t.Error("the command had no time to end by itself")
 	}
 
-	_, term, done = start("trap '' TERM; "+loop, true)
-	time.Sleep(300 * time.Millisecond)
+	endGrace = 300 * time.Millisecond
+	_, term, done = start("trap '' TERM; echo x > "+set2+"; "+loop, true)
+	ready(set2)
 	term <- os.Interrupt
 	if err := soon(done); !errors.Is(err, errTold) {
 		t.Fatalf("a command that does not listen: %v", err)

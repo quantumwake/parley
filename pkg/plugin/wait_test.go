@@ -506,20 +506,34 @@ func TestOneWaitPerSessionAndTheStopHookDefers(t *testing.T) {
 		t.Fatalf("a live wait means no Stop block: %+v", o)
 	}
 
+	// The second wait lives until the first has ended. One that ended while
+	// the first still confirms the handover gives the lock back to it, and
+	// the first carries on (waitLock.yield).
+	ctx2, end := context.WithCancel(ctx)
+	defer end()
 	second := make(chan error, 1)
-	go func() { second <- Wait(ctx, a, nil, 10*WaitPoll, &bytes.Buffer{}) }()
+	go func() { second <- Wait(ctx2, a, nil, 0, &bytes.Buffer{}) }()
 
 	select {
 	case got := <-first:
 		if !strings.Contains(got, "replaced by a newer") {
 			t.Fatalf("the first wait says it was replaced: %q", got)
 		}
-	case <-time.After(5 * time.Second):
+	case err := <-second:
+		t.Fatalf("the second wait ended before the first handed over: %v", err)
+	case <-time.After(time.Minute):
+		// Both end before the cleanup puts the clocks back.
+		cancel()
+		<-first
+		<-second
 		t.Fatal("the first wait did not hand over")
 	}
 
-	if err := <-second; err != nil {
-		t.Fatalf("the second wait runs normally: %v", err)
+	waitUntil(t, func() bool { return WaitLive(a) }, "the second wait holds the session and is live")
+
+	end()
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the second wait runs until it is stopped: %v", err)
 	}
 
 	if WaitLive(a) || readClaim(a) != "" {
@@ -714,7 +728,7 @@ func goWait(t *testing.T, env Env, lifetime time.Duration, w io.Writer) <-chan e
 
 func waitUntil(t *testing.T, cond func() bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute) // only a hang gets here; a busy machine must not
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal(what)
