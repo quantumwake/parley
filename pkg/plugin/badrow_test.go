@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +13,8 @@ import (
 	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
-// badRowWorld is a channel with a claim, a row that will not decode (its
-// session_id is a number, which statefs stores as it is), and a close.
+// badRowWorld is a channel with a request, a row that will not decode, and
+// another request.
 func badRowWorld(t *testing.T) (env Env, id string) {
 	t.Helper()
 	ctx, dir, rows := context.Background(), t.TempDir(), t.TempDir()
@@ -42,7 +43,7 @@ func badRowWorld(t *testing.T) (env Env, id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fh.WriteString(`{"event_id":"X","kind":"post.comment","session_id":5}` + "\n"); err != nil {
+	if _, err := fh.WriteString(`not a row` + "\n"); err != nil {
 		t.Fatal(err)
 	}
 	fh.Close()
@@ -68,8 +69,8 @@ func TestTheBoardGoesPastARowThatWillNotDecode(t *testing.T) {
 			t.Fatalf("from %s: %v", from, err)
 		}
 
-		if l.Next != 3 || len(l.Items) != 2 || l.Unread != 1 {
-			t.Fatalf("from %s: next %d, %d items, %d unread", from, l.Next, len(l.Items), l.Unread)
+		if l.Next != 3 || len(l.Items) != 2 || !slices.Equal(l.Unread, []int64{1}) {
+			t.Fatalf("from %s: next %d, %d items, unread %v", from, l.Next, len(l.Items), l.Unread)
 		}
 
 		if last := l.Items[l.Order[1]]; last.Pos != 2 {
@@ -82,7 +83,7 @@ func TestTheBoardGoesPastARowThatWillNotDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"before the row", "after the row", "1 row will not decode"} {
+	for _, want := range []string{"before the row", "after the row", "1 row cannot be read, the last at @1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("parley work does not say %q:\n%s", want, out.String())
 		}
@@ -96,6 +97,10 @@ func TestTheReadersGoPastARowThatWillNotDecode(t *testing.T) {
 	posts, next, err := ReadPosts(ctx, env, "platform", 0, 0)
 	if err != nil || next != 3 || len(posts) != 2 || posts[1].Pos != 2 {
 		t.Errorf("ReadPosts: %+v, next %d, %v", posts, next, err)
+	}
+
+	if page, err := ReadPostPage(ctx, env, "platform", 0, 0); err != nil || page.Skipped != 1 {
+		t.Errorf("ReadPostPage: skipped %d, %v", page.Skipped, err)
 	}
 
 	var out bytes.Buffer
@@ -120,5 +125,26 @@ func TestTheReadersGoPastARowThatWillNotDecode(t *testing.T) {
 
 	if cur, ok := ownCursor(env, "platform"); !ok || cur != 3 {
 		t.Errorf("the cursor is %d (%v), want 3", cur, ok)
+	}
+}
+
+// The checks before a write use it: a request older than the row is not
+// claimed, and one after it is.
+func TestAPostChecksForARowThatWillNotDecode(t *testing.T) {
+	ctx := context.Background()
+	env, id := badRowWorld(t)
+	st, _ := StoreFromEnv(env)
+	l, err := foldWork(ctx, env, st, id, "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := Post(ctx, env, "platform", "claim", "mine", "", l.Order[0], nil, &out); err == nil || !strings.Contains(err.Error(), "cannot prove the card's state") {
+		t.Errorf("a card before the row: %v", err)
+	}
+
+	if err := Post(ctx, env, "platform", "claim", "mine", "", l.Order[1], nil, &out); err != nil {
+		t.Errorf("a card after the row: %v", err)
 	}
 }

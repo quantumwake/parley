@@ -67,6 +67,7 @@ func foldCase(t *testing.T, c boardCase) boardWant {
 	for i, row := range c.Rows {
 		e, err := event.FromRecord(row)
 		if errors.Is(err, event.ErrBadRow) {
+			l.Skip(e.ID, int64(i+1))
 			got.Unread++
 			continue
 		}

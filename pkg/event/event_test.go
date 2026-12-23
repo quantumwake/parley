@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,7 +237,7 @@ func TestFromRecordReadsAKeyOnlyInItsOwnCase(t *testing.T) {
 		}
 		return m
 	}
-	e, err := FromRecord(row(map[string]any{"SESSION_ID": "s1", "Via": map[string]any{"host": "codex"}, "Identity": 5, "extra": "kept out"}))
+	e, err := FromRecord(row(map[string]any{"SESSION_ID": "s1", "Via": map[string]any{"host": "codex"}, "Identity": "bob", "extra": "kept out"}))
 	if err != nil || e.SessionID != "" || e.Via != nil || e.Identity != "" {
 		t.Errorf("other case only: %+v, %v", e, err)
 	}
@@ -267,6 +269,127 @@ func TestFromRecordAPostAnswersOnePost(t *testing.T) {
 		e, err := FromRecord(m)
 		if err != nil || e.ParentID != c.want || e.ReplyTo != c.reply {
 			t.Errorf("%+v: parent %q, reply %q, %v", c, e.ParentID, e.ReplyTo, err)
+		}
+	}
+}
+
+// Each key reads a value as the kind it holds, whatever form it comes in.
+func TestFromRecordReadsAValueAsTheKindOfItsKey(t *testing.T) {
+	for _, c := range []struct {
+		key  string
+		v    any
+		want any
+	}{
+		{"identity", "alice", "alice"},
+		{"identity", int64(5), "5"},
+		{"identity", json.Number("9007199254740993"), "9007199254740993"},
+		{"identity", json.Number("1.0"), "1"},
+		{"identity", 1e21, "1e+21"},
+		{"identity", 1.5, "1.5"},
+		{"identity", true, "true"},
+		{"identity", map[string]any{"b": int64(1), "a": "<"}, `{"a":"\u003c","b":1}`},
+		{"identity", nil, ""},
+		{"ts_ms", int64(1000), int64(1000)},
+		{"ts_ms", "1000", int64(1000)},
+		{"ts_ms", "9007199254740993", int64(9007199254740993)},
+		{"ts_ms", float64(1000), int64(1000)},
+		{"ts_ms", 1e21, int64(0)},
+		{"ts_ms", 1.5, int64(0)},
+		{"ts_ms", "1.5", int64(0)},
+		{"ts_ms", "soon", int64(0)},
+		{"ts_ms", true, int64(0)},
+		{"ts_ms", nil, int64(0)},
+		{"indexable", true, true},
+		{"indexable", "true", true},
+		{"indexable", false, false},
+		{"indexable", "false", false},
+		{"indexable", "1", false},
+		{"indexable", int64(1), false},
+		{"indexable", nil, false},
+	} {
+		e, err := FromRecord(map[string]any{"event_id": "E", "kind": "post.comment", c.key: c.v})
+		if err != nil {
+			t.Errorf("%s %v: %v", c.key, c.v, err)
+			continue
+		}
+
+		if got := map[string]any{"identity": e.Identity, "ts_ms": e.TSMs, "indexable": e.Indexable}[c.key]; got != c.want {
+			t.Errorf("%s %v (%T): %#v, want %#v", c.key, c.v, c.v, got, c.want)
+		}
+	}
+}
+
+// A stamp is text from the member, or the row has none. Another kind of
+// value must not read as a row with no stamp, so the row does not decode; it
+// answers its id, which is taken.
+func TestFromRecordRefusesAStampThatIsNotText(t *testing.T) {
+	for _, key := range []string{"_by", "_act"} {
+		for _, v := range []any{int64(5), true, map[string]any{"a": "b"}, []any{"alice"}} {
+			if e, err := FromRecord(map[string]any{"event_id": "E", "kind": "post.close", key: v}); !errors.Is(err, ErrBadRow) || !reflect.DeepEqual(e, Event{ID: "E"}) {
+				t.Errorf("%s %v: %+v, %v", key, v, e, err)
+			}
+		}
+
+		if e, err := FromRecord(map[string]any{"event_id": "E", key: nil}); err != nil || e.By != "" || e.Act != "" {
+			t.Errorf("%s null: %+v, %v", key, e, err)
+		}
+	}
+}
+
+// A via that does not say in text who wrote the row names nobody. Its keys
+// count only in their own case.
+func TestViaNamesOnlyWhatItSaysInText(t *testing.T) {
+	for _, c := range []struct {
+		via  any
+		want *Via
+	}{
+		{map[string]any{"host": "codex", "session": "s", "agent": "a"}, &Via{Host: "codex", Session: "s", Agent: "a"}},
+		{`{"host":"codex","agent":"a"}`, &Via{Host: "codex", Agent: "a"}},
+		{map[string]any{"host": "codex", "agent": nil}, &Via{Host: "codex"}},
+		{map[string]any{"host": "codex", "agent": 5}, &Via{Host: ViaUnknown}},
+		{`{"host":"codex","session":{"a":1},"agent":"a"}`, &Via{Host: ViaUnknown}},
+		{map[string]any{"host": 5, "agent": "a"}, &Via{Host: ViaUnknown}},
+		{map[string]any{"Host": "codex", "AGENT": "a"}, &Via{}},
+		{nil, nil},
+	} {
+		e, err := FromRecord(map[string]any{"event_id": "E", "via": c.via})
+		if err != nil || !reflect.DeepEqual(e.Via, c.want) {
+			t.Errorf("%v: %+v, %v; want %+v", c.via, e.Via, err, c.want)
+		}
+	}
+}
+
+// A list key reads a list from the list or from its text. Another value is
+// read as its text, and a list of something else names nothing.
+func TestFromRecordReadsAListInOneWay(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want []string
+	}{
+		{[]any{"a", "b"}, []string{"a", "b"}},
+		{`["a","b"]`, []string{"a", "b"}},
+		{"a, b", []string{"a", "b"}},
+		{[]any{int64(1), "a"}, nil},
+		{`[1,"a"]`, nil},
+		{map[string]any{"a": "x,y"}, nil},
+		{`{"a":"x,y"}`, nil},
+		{int64(5), []string{"5"}},
+		{"5", []string{"5"}},
+		{"[draft], b", []string{"[draft]", "b"}},
+		{nil, nil},
+	} {
+		e, err := FromRecord(map[string]any{"event_id": "E", "cc": c.v, "tags": c.v})
+		if err != nil || !slices.Equal(e.CC, c.want) || !slices.Equal(e.Tags, c.want) {
+			t.Errorf("%v (%T): cc %q, tags %q, %v; want %q", c.v, c.v, e.CC, e.Tags, err, c.want)
+		}
+	}
+
+	for _, c := range []struct {
+		v    any
+		want string
+	}{{map[string]any{"text": "x"}, `{"text":"x"}`}, {`{"text":"x"}`, `{"text":"x"}`}, {int64(5), `"5"`}, {json.Number("1.0"), `"1"`}, {"5", `"5"`}, {true, `"true"`}, {nil, ""}} {
+		if e, err := FromRecord(map[string]any{"event_id": "E", "content": c.v}); err != nil || string(e.Content) != c.want {
+			t.Errorf("content %v (%T): %s, %v; want %s", c.v, c.v, e.Content, err, c.want)
 		}
 	}
 }

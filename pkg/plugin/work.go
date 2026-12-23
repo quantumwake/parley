@@ -69,7 +69,7 @@ func foldWork(ctx context.Context, env Env, st store.Store, id, name string) (*w
 	for e, err := range conversation.Attach(st, id).Scan(ctx, store.Position(l.Next), 0) {
 		if errors.Is(err, event.ErrBadRow) {
 			pos++ // the row has a position, and one row does not close the board
-			l.Unread++
+			l.Skip(e.ID, pos)
 			run.row()
 			continue
 		}
@@ -215,8 +215,8 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 			continue
 		}
 
-		if l.Unread > 0 {
-			unread = append(unread, fmt.Sprintf("[%s] %s will not decode; the board does not have what they say", s.Shown(), plural(l.Unread, "row")))
+		if n := len(l.Unread); n > 0 {
+			unread = append(unread, fmt.Sprintf("[%s] %s cannot be read, the last at @%d; a card older than that cannot be claimed, moved or closed", s.Shown(), plural(n, "row"), l.Unread[n-1]))
 		}
 
 		items := make([]*WorkItem, 0, len(l.Order))

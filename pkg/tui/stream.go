@@ -42,6 +42,7 @@ type stream struct {
 	unseen   int             // posts that arrived while scrolled up
 	expanded map[string]bool // long posts opened with enter
 	polling  bool            // a poll is in flight
+	skipped  int             // rows read here that would not decode
 }
 
 // streamMsg is a read of the open conversation: the first (initial) or a
@@ -50,6 +51,7 @@ type streamMsg struct {
 	name    string
 	posts   []plugin.PostRow
 	next    int64
+	skipped int
 	initial bool
 	err     error
 }
@@ -62,8 +64,8 @@ func loadStream(env plugin.Env, name string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		posts, next, err := plugin.ReadPosts(ctx, env, name, -1, streamTail)
-		return streamMsg{name: name, posts: posts, next: next, initial: true, err: err}
+		page, err := plugin.ReadPostPage(ctx, env, name, -1, streamTail)
+		return streamMsg{name: name, posts: page.Posts, next: page.Next, skipped: page.Skipped, initial: true, err: err}
 	}
 }
 
@@ -72,8 +74,8 @@ func pollStream(env plugin.Env, name string, from int64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		posts, next, err := plugin.ReadPosts(ctx, env, name, from, 0)
-		return streamMsg{name: name, posts: posts, next: next, err: err}
+		page, err := plugin.ReadPostPage(ctx, env, name, from, 0)
+		return streamMsg{name: name, posts: page.Posts, next: page.Next, skipped: page.Skipped, err: err}
 	}
 }
 
@@ -100,6 +102,7 @@ func (m model) streamLoaded(msg streamMsg) (tea.Model, tea.Cmd) {
 		return m, schedulePoll(m.st.name)
 	}
 
+	m.st.skipped += msg.skipped
 	if msg.initial {
 		m.st.posts, m.st.next = msg.posts, msg.next
 		m.st.selected = max(len(m.st.posts)-1, 0)
@@ -319,6 +322,10 @@ func (m model) streamStatus() string {
 	pos := ""
 	if n := len(m.st.posts); n > 0 {
 		pos = fmt.Sprintf("%d/%d · ", m.st.selected+1, n)
+	}
+
+	if m.st.skipped > 0 {
+		where += fmt.Sprintf(" · %d not readable", m.st.skipped)
 	}
 
 	return " " + pos + where + " · c post · R reply · j/k post · enter expand · pgup/pgdn scroll · g/G ends · ? help · esc back"

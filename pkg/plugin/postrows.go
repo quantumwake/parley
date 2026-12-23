@@ -50,54 +50,68 @@ type PostRow struct {
 // read starts). A negative from reads the last tail rows. Rows that are
 // not posts (captured blocks, meta rows) are skipped but still counted.
 func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) ([]PostRow, int64, error) {
+	read, err := ReadPostPage(ctx, env, name, from, tail)
+	return read.Posts, read.Next, err
+}
+
+// PostPage is one read of a conversation's posts.
+type PostPage struct {
+	Posts   []PostRow
+	Next    int64 // the position after the last row scanned
+	Skipped int   // rows that would not decode; a screen says how many
+}
+
+// ReadPostPage is ReadPosts with the count of the rows it could not read.
+func ReadPostPage(ctx context.Context, env Env, name string, from int64, tail int) (PostPage, error) {
+	page := PostPage{Next: from}
 	st, err := StoreFromEnv(env)
 	if err != nil {
-		return nil, from, err
+		return page, err
 	}
 
 	id, err := resolveShared(ctx, env, st, name)
 	if err != nil {
-		return nil, from, err
+		return page, err
 	}
 
 	conv := conversation.Attach(st, id)
 	if from < 0 {
 		head, err := conv.Head(ctx)
 		if err != nil {
-			return nil, 0, err
+			return page, err
 		}
 
 		from = max(0, int64(head)-int64(tail))
 	}
 
-	var rows []PostRow
 	var shown []string
 	judge := newPostJudge(env)
-	next := from
+	page.Next = from
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
 		if errors.Is(err, event.ErrBadRow) {
-			next++ // not said here: a screen draws these rows, and stderr is that screen
+			page.Next++
+			page.Skipped++ // not said on stderr: a screen draws these rows
 			continue
 		}
 
 		if err != nil {
-			return rows, next, err
+			return page, err
 		}
 
-		pos := next
-		next++
+		pos := page.Next
+		page.Next++
 		if !e.IsPost() {
 			continue
 		}
 
 		row := newPostRow(e, pos)
 		row.Slack = judge.judge(e)
-		rows = append(rows, row)
+		page.Posts = append(page.Posts, row)
 		shown = append(shown, e.ID)
 	}
 
 	unspool(env, shown)
-	return rows, next, nil
+	return page, nil
 }
 
 // newPostRow is the row of a post. Every field a screen draws on one line is
