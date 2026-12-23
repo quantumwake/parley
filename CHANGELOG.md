@@ -5,6 +5,9 @@ its GitHub release.
 
 ## Unreleased
 
+- **A new listener keeps its own record.** When a hook or a `parley wait` takes
+  a session over, `parley status` and the hooks now always read the new
+  listener, also when another session's listener writes at the same moment.
 - **An agent that uses the `statefs` command line or a statefs client needs its
   own key.** `parley auth id-token` is refused in an agent session: it prints
   the sign-in of a person, and what an agent prints goes into its transcript.

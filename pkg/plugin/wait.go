@@ -281,7 +281,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 	// report does not wake the agent over and over.
 	prev, _ := readWaitState(waitFile(env))
 	state := WaitState{PID: os.Getpid(), StartedMs: time.Now().UnixMilli(), Reported: prev.Reported, Names: names, Claude: OnClaude(), Host: me, WakeFiles: true, Rewake: mode.rewake, Identity: waiterIdentityOf(env)}
-	record := func() { _ = writeJSONFile(waitFile(env), state) }
+	record := func() { _ = recordWaiter(env, state) }
 	record()
 
 	// The doorbell: while it is ringing a post wakes this wait at once
@@ -1760,7 +1760,7 @@ func finishWaiter(ctx context.Context, mine string, wt *waitSession, self *WaitS
 				holdDelivery(wt.env, deliveryLines(wt.env, wake))
 				saveErr := commitWaiterCursors(wt)
 				prev.Positions = positions(wt.env, wt.subs)
-				_ = writeJSONFile(waitFile(wt.env), prev)
+				_ = recordWaiter(wt.env, prev)
 				*self = prev
 				record()
 				wt.letGo()
@@ -1830,22 +1830,77 @@ func servedWaiterGone(wt *waitSession) bool {
 var (
 	roundPause func(sid string, rows int)
 	rechecked  func(sid string)
+	// recordPause runs between the read and the write of a waiter's record.
+	recordPause func(session string)
 )
 
 // writeWaiterState records a round's outcome in a waiter's wait.json. The
 // poller read that record at the start of the round; a waiter that took the
 // session over since (a newer hook or wait, after the claim handover) has
 // written its own, which keeps its pid, start, host, kind and identity, and
-// gets only the round's outcome.
+// gets only the round's outcome. The read and the write are under the
+// record's lock, so a newer waiter cannot record itself between them. While
+// another holds the lock the outcome is left out: the next round writes one.
+// A lock that cannot be had at all (a file system with none) stops no write.
 func writeWaiterState(env Env, round WaitState) error {
-	cur, ok := readWaitState(waitFile(env))
-	if !ok || (cur.PID == round.PID && cur.StartedMs == round.StartedMs) {
-		return writeJSONFile(waitFile(env), round)
+	release, err := lockWaitRecord(env)
+	if errors.Is(err, errLocked) {
+		return err
 	}
 
-	cur.LastOkMs, cur.LastError, cur.Positions = round.LastOkMs, round.LastError, round.Positions
-	cur.Unreadable, cur.Reported, cur.UnreachableSinceMs = round.Unreadable, round.Reported, round.UnreachableSinceMs
-	return writeJSONFile(waitFile(env), cur)
+	if err == nil {
+		defer release()
+	}
+
+	cur, ok := readWaitState(waitFile(env))
+	if ok && (cur.PID != round.PID || cur.StartedMs != round.StartedMs) {
+		cur.LastOkMs, cur.LastError, cur.Positions = round.LastOkMs, round.LastError, round.Positions
+		cur.Unreadable, cur.Reported, cur.UnreachableSinceMs = round.Unreadable, round.Reported, round.UnreachableSinceMs
+		round = cur
+	}
+
+	if recordPause != nil {
+		recordPause(env.Session)
+	}
+
+	return writeJSONFile(waitFile(env), round)
+}
+
+// recordWaiter writes the record of the wait that holds this session, which
+// is this process. It is written also when the lock cannot be had: with no
+// record of its own, the session reads as the wait before it.
+func recordWaiter(env Env, state WaitState) error {
+	if release, err := lockWaitRecord(env); err == nil {
+		defer release()
+	}
+
+	return writeJSONFile(waitFile(env), state)
+}
+
+// waitRecordLockWait bounds the wait for a record's lock, which is held for
+// one read and one write of a small file.
+var waitRecordLockWait = 2 * time.Second
+
+// lockWaitRecord takes the lock on a waiter's wait.json. It is not
+// wait.lock, which the waiter holds for as long as it waits.
+func lockWaitRecord(env Env) (release func(), err error) {
+	if err := os.MkdirAll(waitDir(env), 0o700); err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(waitRecordLockWait)
+	for {
+		f, err := tryLock(filepath.Join(waitDir(env), "record.lock"))
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+
+		if !errors.Is(err, errLocked) || time.Now().After(deadline) {
+			return nil, err
+		}
+
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 // claimThenPrint delivers a wait that has no session (a terminal) that is
@@ -1871,7 +1926,7 @@ func claimThenPrint(wt *waitSession, prev WaitState, self *WaitState, record fun
 
 	saveErr := commitWaiterCursors(wt)
 	prev.Positions = positions(wt.env, wt.subs)
-	_ = writeJSONFile(waitFile(wt.env), prev)
+	_ = recordWaiter(wt.env, prev)
 	*self = prev
 	record()
 	wt.letGo()

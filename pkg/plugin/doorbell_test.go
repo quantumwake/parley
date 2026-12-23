@@ -403,9 +403,21 @@ func TestOnlyThePollerRingsBells(t *testing.T) {
 	wg.Wait()
 
 	// One conversation is followed, so one tail is the whole budget for
-	// this identity however many sessions are waiting on it.
-	if rung, _ := bs.counts(); rung != 1 {
-		t.Fatalf("%d tails were opened for one conversation across two sessions; the poller's one is the budget", rung)
+	// this identity however many sessions are waiting on it. When the
+	// poller's wait ends first, the other polls and opens its own tail: the
+	// budget is of the tails that are open at the same time.
+	open, most := 0, 0
+	for _, e := range bs.trace() {
+		if e == "ring" {
+			open++
+		} else {
+			open--
+		}
+		most = max(most, open)
+	}
+
+	if most != 1 {
+		t.Fatalf("%d tails were open at once for one conversation across two sessions; the poller's one is the budget", most)
 	}
 }
 
