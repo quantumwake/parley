@@ -33,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 )
@@ -64,6 +65,7 @@ type chosen struct {
 	env plugin.Env
 	by  string
 	own plugin.Env
+	org string // what chose the organization of a sign-in, when a pin did
 }
 
 // The choosers that are not pins (plugin.PinnedBy* names the pins).
@@ -84,8 +86,12 @@ func whoamiEnv(env plugin.Env, set map[string]bool, directory, path, tenant stri
 			return chosen{}, fmt.Errorf("whoami: profile %s signs in with `parley login`; --identity and --directory do not apply", env.Profile.Name)
 		}
 
-		env.Tenant = tenant
-		return chosen{env: env, own: env}, nil
+		acting, by := plugin.ActingEnvBy(env)
+		if set["tenant"] {
+			acting.Tenant, by = tenant, ""
+		}
+
+		return chosen{env: acting, own: env, org: by}, nil
 	}
 
 	if set["identity"] || set["directory"] {
@@ -123,6 +129,15 @@ func chooserOf(env plugin.Env, pinnedBy string) string {
 func whoami(ctx context.Context, c chosen, w io.Writer) error {
 	var facts bytes.Buffer
 	if err := plugin.WhoAmI(ctx, c.env, &facts); err != nil {
+		// Too old for the directory: what is known here, then main says
+		// why and how to update (exit 5).
+		if clientver.IsTooOld(err) {
+			fmt.Fprintf(w, "profile: %s\ndirectory: %s\n", c.env.Profile.Label(), c.env.Directory)
+			if !plugin.UsesOIDC(c.env) {
+				fmt.Fprintf(w, "file: %s\n", c.env.IdentityPath)
+			}
+		}
+
 		return err
 	}
 
@@ -232,6 +247,10 @@ func whoamiValue(p *termui.Printer, key, value string) string {
 // identity whoami checks, so this is also who a `parley post` here posts
 // as. An oidc profile has no identity files and no pins: no line.
 func writeChosenBy(w io.Writer, c chosen) {
+	if c.org != "" {
+		fmt.Fprintf(w, "organization chosen by: %s; the profile's own is %s\n", c.org, orNone(c.own.Tenant))
+	}
+
 	if c.by == "" {
 		return
 	}
@@ -260,6 +279,16 @@ func writeSwitchHints(w io.Writer, env plugin.Env) {
 	}
 }
 
+// orgScope is the flag that an agent session adds to org use: it changes the
+// organization of its own session only.
+func orgScope() string {
+	if plugin.AgentHost() != "" {
+		return " --session"
+	}
+
+	return ""
+}
+
 // switchHint is one command of that block: what it is for, the command, and
 // what needs saying about it.
 type switchHint struct{ label, cmd, note string }
@@ -270,7 +299,7 @@ func switchHints(env plugin.Env) []switchHint {
 	if plugin.UsesOIDC(env) {
 		hints = []switchHint{
 			{"organizations", p + " org list", "* marks the one in use"},
-			{"switch org", p + " org use <slug>", ""},
+			{"switch org", p + " org use <slug>" + orgScope(), ""},
 			{"another account", p + " logout, then " + p + " login", "an oidc profile holds one sign-in"},
 		}
 	} else {

@@ -6,9 +6,9 @@ package tui
 // for this machine: the sessions here, what each follows, and the
 // controls, in a retro terminal style.
 //
-// So the first screen is SEATS — who is on this machine, what each speaks
-// under, what each is doing — and the second is CONTROLS, where the knobs
-// actually turn: the handle, the optional paths, the listener. The stream
+// So there is a SESSIONS tab — who is on this machine, what each speaks
+// under, what each is doing — and a SETTINGS tab, where the knobs actually
+// turn: the name, the optional paths, the listener (frame.go has the tabs). The stream
 // stays one keypress away for context and is not where the work happens.
 //
 // Everything drawn here is read from disk, so a keypress never waits on
@@ -121,16 +121,10 @@ func live(seats []plugin.Seat) (shown []plugin.Seat, idle int) {
 
 // seatsPanel draws who is on this machine.
 func seatsPanel(seats []plugin.Seat, cursor int, width int) string {
-	shown, idle := live(seats)
+	shown, _ := live(seats)
 
 	var b strings.Builder
-	b.WriteString(bright.Render("SEATS ON THIS MACHINE") + dim.Render(fmt.Sprintf("  %d here", len(shown))))
-	if idle > 0 {
-		b.WriteString(dim.Render(fmt.Sprintf(" · %d idle, not shown", idle)))
-	}
-
-	b.WriteString("\n" + rule.Render(strings.Repeat("─", max(20, min(width, 96)))) + "\n")
-	b.WriteString(dim.Render("    "+cellPlain("HANDLE", 14)+cellPlain("STATE", 11)+cellPlain("LISTENER", 12)+cellPlain("FOLLOWS", 8)+cellPlain("BEHIND", 8)+"SESSION") + "\n")
+	b.WriteString(dim.Render("    "+cellPlain("NAME", 14)+cellPlain("STATE", 11)+cellPlain("LISTENER", 12)+cellPlain("FOLLOWS", 8)+cellPlain("BEHIND", 8)+"SESSION") + "\n")
 
 	for i, s := range shown {
 		handle, style := s.Handle, bright
@@ -176,6 +170,17 @@ func seatsPanel(seats []plugin.Seat, cursor int, width int) string {
 	return b.String()
 }
 
+// seatsHint is the count of the Sessions box: here, and idle not shown.
+func seatsHint(seats []plugin.Seat) string {
+	shown, idle := live(seats)
+	hint := fmt.Sprintf("%d here", len(shown))
+	if idle > 0 {
+		hint += fmt.Sprintf(" · %d idle, not shown", idle)
+	}
+
+	return hint
+}
+
 // controlsPanel is where the knobs are, and it says what each one does
 // rather than assuming the reader remembers. dir is the directory whose
 // project file counts (.parley-features); "" reads none.
@@ -185,17 +190,14 @@ func seatsPanel(seats []plugin.Seat, cursor int, width int) string {
 // the full text (plugin.FeatureGuides).
 func controlsPanel(env plugin.Env, dir string, cursor int, width int) string {
 	var b strings.Builder
-	b.WriteString(bright.Render("CONTROLS") + "\n")
-	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 92)))) + "\n")
-
 	handle := plugin.Participant(env)
 	shown := amber.Render(handle)
 	if handle == "" {
 		shown = dim.Render("(unnamed — others see this machine's identity)")
 	}
 
-	b.WriteString(fmt.Sprintf("  %s %-16s %s\n", pointer(cursor, 0), "handle", shown))
-	b.WriteString(dim.Render("     what this session speaks under; e to change") + "\n\n")
+	b.WriteString(fmt.Sprintf("  %s %-16s %s\n", pointer(cursor, 0), "name", shown))
+	b.WriteString(dim.Render("     what this session posts under; e to change") + "\n\n")
 
 	for i, f := range plugin.Features {
 		st := plugin.FeatureAt(env, dir, f.Name)
@@ -212,7 +214,7 @@ func controlsPanel(env plugin.Env, dir string, cursor int, width int) string {
 		b.WriteString("\n" + featureGuide(f, plugin.FeatureAt(env, dir, f.Name), width))
 	}
 
-	b.WriteString("\n" + dim.Render("  space: this machine · p: this project (where allowed) · e edits the handle · each feature has its own default") + "\n")
+	b.WriteString("\n" + keyLine([2]string{"space", "this machine"}, [2]string{"p", "this project (where allowed)"}, [2]string{"e", "edit the name"}) + "\n")
 	return b.String()
 }
 
@@ -384,13 +386,11 @@ func (m model) rowCount() int {
 	case viewControls:
 		return len(plugin.Features) + 1 // the handle, then each feature
 	case viewIdentities:
-		return len(m.ids)
-	case viewAccount:
 		if m.as.orgsOpen {
 			return len(m.as.orgs)
 		}
 
-		return 0
+		return len(m.ids)
 	}
 
 	return len(m.visible())

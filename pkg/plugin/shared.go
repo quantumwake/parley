@@ -375,6 +375,18 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		}
 	}
 
+	// With a roster, a name for a conversation follows the roster too, in a
+	// session, a terminal tab or a script, and changes no identity: `parley
+	// participant` does that (roster.go).
+	if as != "" {
+		if c, err := checkRosterName(env, as); err != nil {
+			return err
+		} else if c.To != nil {
+			return fmt.Errorf("%q acts as %s in the roster, and this session acts as %s: choose the name with `parley participant %s` first", as, c.To, refOf(env), as)
+		}
+	}
+
+	chosen := as
 	if as == "" {
 		// A join that names no handle speaks under the session's, so a
 		// seat does not go back to being a laptop name by forgetting a
@@ -390,12 +402,17 @@ func Join(ctx context.Context, env Env, name, mode, pick, as string, w io.Writer
 		return err
 	}
 
+	named := nameFromJoin(env, chosen)
 	who := ""
 	if as != "" {
 		who = fmt.Sprintf(" as %q", as)
 	}
 
 	fmt.Fprintf(w, "subscribed to %s (%s)%s in %s mode from position %d\n", shown, id, who, mode, cursor)
+	if named {
+		fmt.Fprintf(w, "this session's name is %q now\n", as)
+	}
+
 	fmt.Fprintln(w, shellAdvice(env))
 	return nil
 }
@@ -477,10 +494,11 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		return err
 	}
 
-	// An agent session that acts as a person must not post as the account
-	// alone (defaulthandle.go). From the cache; no network call.
-	cwd, _ := os.Getwd()
-	ensureDefaultHandle(env, cwd)
+	// A name an older parley made from the folder is no name, and a change
+	// of identity is noted, before the post reads the session's name: after
+	// a change, the old name is not this identity's (actingchange.go).
+	dropFolderName(env)
+	postNotice(ctx, env)
 	k := event.Kind("post." + strings.TrimPrefix(kind, "post."))
 	e := event.Event{
 		ID: event.NewID(), TSMs: time.Now().UnixMilli(), Source: event.SourceClaudeCode, Kind: k,
@@ -489,6 +507,11 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 	}
 	if memberStamp != nil {
 		e.By = strings.TrimSpace(memberStamp(env))
+	}
+
+	// A post with no name from an agent session is refused (actingchange.go).
+	if err := needName(env, e.Participant); err != nil {
+		return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 	}
 	if replyTo != "" {
 		e.ParentID, e.Thread = replyTo, replyTo
@@ -507,6 +530,17 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 
 	if k == event.KindPostClose {
 		content["outcome"] = o.outcome
+	}
+
+	if o.forHolder != "" {
+		if k != event.KindPostClose {
+			return fmt.Errorf("post %s: --for belongs on a close", strings.TrimPrefix(string(k), "post."))
+		}
+
+		content["for"] = o.forHolder
+		if ev := strings.TrimSpace(o.evidence); ev != "" {
+			content["evidence"] = ev
+		}
 	}
 
 	subject := strings.TrimSpace(o.subject)
@@ -576,7 +610,14 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 			}
 		}
 
-		if err := checkWork(work, k, postedBy(event.Event{Identity: e.Identity, Via: e.Via}), replyTo, o.outcome, subject, stage, project, gate); err != nil {
+		var err error
+		if o.forHolder != "" {
+			err = checkCloseFor(work, e, replyTo, o.outcome)
+		} else {
+			err = checkWorkAs(work, k, e, replyTo, o.outcome, subject, stage, project, gate)
+		}
+
+		if err != nil {
 			return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 		}
 	}
@@ -978,7 +1019,7 @@ type pendingPost struct {
 // its work stands, and whether to hold the turn for it. A repeat of an
 // earlier post's event id is shown for what it is, and never acted on.
 func (it *pendingPost) judge(l *workLog) {
-	if first, ok := l.repeatOf(it.e, it.pos-1); ok {
+	if first, ok := l.RepeatOf(it.e, it.pos-1); ok {
 		it.work, it.hold = fmt.Sprintf(" [ignored: it repeats the event id of @%d]", first), false
 		return
 	}
@@ -1017,7 +1058,7 @@ func holdsTurn(e event.Event, mine bool, l *workLog) bool {
 		return true
 	}
 
-	if l.givenBack(e) {
+	if l.GivenBack(e) {
 		return true
 	}
 
@@ -1354,7 +1395,7 @@ func markReplies(items []pendingPost, fold *workLog, s Subscription, session str
 			it.mine = true
 		}
 
-		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) && !fold.givenBack(it.e) {
+		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) && !fold.GivenBack(it.e) {
 			continue
 		}
 
@@ -1720,22 +1761,6 @@ func participantOf(env Env, id string) string {
 	return ""
 }
 
-// recipients is every addressee on a post. An old row has only To.
-func recipients(e event.Event) []string {
-	var out []string
-	if to := strings.TrimSpace(e.To); to != "" {
-		out = append(out, to)
-	}
-
-	for _, c := range e.CC {
-		if c = strings.TrimSpace(c); c != "" {
-			out = append(out, c)
-		}
-	}
-
-	return out
-}
-
 // addressesAny is true when any addressee names this reader, including
 // @everyone.
 func addressesAny(e event.Event, identity, participant, session string) bool {
@@ -1865,28 +1890,6 @@ func stripSpans(s string) string {
 	return b.String()
 }
 
-// speakerOf renders who spoke: the handle when the writer declared one,
-// qualified by the identity and the session, since handles are
-// self-declared and sessions share an identity.
-func speakerOf(e event.Event) string {
-	who := cleanField(e.Identity)
-	if who != "" && e.SessionID != "" {
-		who += "#" + shortSession(cleanField(e.SessionID))
-	}
-
-	participant := cleanField(e.Participant)
-	switch {
-	case participant != "" && who != "":
-		return participant + " (" + who + ")"
-	case participant != "":
-		return participant
-	case who != "":
-		return who
-	default:
-		return "?"
-	}
-}
-
 // addressesMe answers whether a post's --to names this reader: by
 // identity, by the handle it speaks under, by the identity#session
 // form speakerOf prints, or by a prefix of this session id.
@@ -1913,11 +1916,6 @@ func addressesMe(to, identity, participant, session string) bool {
 	}
 	printed := speakerOf(event.Event{Identity: identity, SessionID: session, Participant: participant})
 	return printed != "?" && to == printed
-}
-
-// toEveryone is an explicit ping of every subscriber (@everyone, @*, --to everyone).
-func toEveryone(to string) bool {
-	return strings.EqualFold(strings.TrimSpace(to), "everyone")
 }
 
 // PostOption adjusts a post.
@@ -1949,6 +1947,7 @@ type postOptions struct {
 	partOf       string
 	labels       []string
 	action       string // --action key=value,... of an ask (postaction.go)
+	forHolder    string // --for: the holder a close by a channel owner or tenant admin is for (R83)
 	usedApproval string // the gate's record of a used approval (gateevidence.go)
 }
 
@@ -2011,6 +2010,12 @@ func kindRefusal(err error, k event.Kind, channel string) error {
 var ErrKindNotAllowed = errors.New("kind not allowed")
 
 // WithOutcome sets a close's outcome: resolved, handed_over or dropped.
+// WithFor names the holder whose claim a close is for, when a channel owner
+// or tenant admin closes it for them.
+func WithFor(holder string) PostOption {
+	return func(o *postOptions) { o.forHolder = strings.TrimSpace(holder) }
+}
+
 func WithOutcome(outcome string) PostOption {
 	return func(o *postOptions) { o.outcome = outcome }
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/gate"
 	"github.com/quantumwake/parley/pkg/gatecli"
 	"github.com/quantumwake/parley/pkg/netfence"
@@ -23,6 +24,7 @@ func realGateIO() gatecli.IO {
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Deps: realGateDeps, Now: time.Now, Getwd: os.Getwd,
 		Session: plugin.HostSessionFromEnv, Derived: plugin.SessionFromEnv, Run: gatecli.RunProgram,
+		GitHubGate: func() bool { return plugin.FeatureAt(plugin.EnvFromProcess(), "", plugin.GitHubGateFeature).On },
 	}
 }
 
@@ -34,6 +36,7 @@ func realGateDeps(session string) gate.Deps {
 		Marker:    lazyMarker{},
 		Recorder:  lazyApprovals{session: session},
 		Repos:     gate.GitFiles{},
+		GitHub:    gate.GHProgram{},
 	}
 }
 
@@ -41,7 +44,7 @@ func realGateDeps(session string) gate.Deps {
 // check` has it.
 func gateEnv(session string) plugin.Env {
 	netfence.Set(plugin.CurrentProfile().Policy())
-	http.DefaultTransport = netfence.Transport()
+	http.DefaultTransport = clientver.Wrap(netfence.Transport())
 	env := plugin.EnvFromProcess()
 	if session != "" {
 		env.Session = session

@@ -190,6 +190,18 @@ func firstRowMs(env Env) int64 {
 	return 0
 }
 
+// lastRowMs is the time of the latest row in a profile's spool of the session,
+// 0 when it has none.
+func lastRowMs(env Env) (last int64) {
+	for entry, err := range (spool.Session{Dir: SpoolDir(env), ID: env.Session}).Read(0) {
+		if err == nil {
+			last = max(last, entry.Event.TSMs)
+		}
+	}
+
+	return last
+}
+
 // held is when a profile held the recording: from a time until it left, or
 // until now, without the periods it was away. takeRecording adds these to
 // its own periods, so that it finds them again when its file lost them: a
@@ -275,6 +287,7 @@ func (r *Recording) follow(from Recording) {
 		return
 	}
 
+	r.Rule, r.Allowed = from.Rule, from.Allowed
 	switch {
 	case from.OffSinceMs != 0 && r.OffSinceMs == 0:
 		r.OffSinceMs = from.OffSinceMs

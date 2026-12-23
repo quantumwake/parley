@@ -5,9 +5,9 @@
 // with a code typed on another device. parley keeps the identity
 // provider's refresh token in the profile's tokens/oidc.json. Every later
 // parley process, including a `parley wait` that runs for hours with
-// nobody at the keyboard, asks `parley auth id-token` for a current
-// id_token. That answers from the cache while the token has more than a
-// minute left, and otherwise trades the refresh token for a new one.
+// nobody at the keyboard, asks Client.IDToken for a current id_token. That
+// answers from the cache while the token has more than a minute left, and
+// otherwise trades the refresh token for a new one.
 //
 // Why it is shaped this way (statefs directory constraints):
 //

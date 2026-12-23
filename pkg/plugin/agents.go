@@ -7,6 +7,9 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -47,9 +50,15 @@ type AgentInvitation struct {
 // organization, as the signed-in person: one use, for one agent seat that
 // the directory ties to them (it is the sponsor, so none is named). The
 // directory keeps labels with the invitation and copies them to the agent.
-func InviteAgent(ctx context.Context, env Env, name string, caps []string, labels map[string]string) (AgentInvitation, error) {
+// With idle, the directory ends the seat when it got no token for that long;
+// 0 keeps it.
+func InviteAgent(ctx context.Context, env Env, name string, caps []string, labels map[string]string, idle time.Duration) (AgentInvitation, error) {
 	body := map[string]any{"kind": "agent", "name_prefix": name, "caps": caps, "uses": 1,
 		"ttl_seconds": int(agentInvitationTTL.Seconds()), "labels": labels}
+	if idle > 0 {
+		body["ephemeral_seconds"] = int(idle.Seconds())
+	}
+
 	var out struct {
 		Invitation AgentInvitation `json:"invitation"`
 		Token      string          `json:"token"`
@@ -102,8 +111,26 @@ func EndAgentKeyToken(ctx context.Context, env Env, token string) error {
 
 // AgentKey is one key of an agent.
 type AgentKey struct {
-	ID   string   `json:"id"`
-	Caps []string `json:"caps"`
+	ID          string   `json:"id"`
+	Caps        []string `json:"caps"`
+	Fingerprint string   `json:"fingerprint"` // of a public key; see KeyFingerprint
+}
+
+// KeyFingerprint is the directory's short name for a public key: the first 8
+// hex of SHA-256 over the raw key. "" for a key that cannot be read.
+func KeyFingerprint(publicKey string) string {
+	raw, err := base64.StdEncoding.DecodeString(publicKey)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:4])
+}
+
+// EndAgentKey revokes one key of an agent.
+func EndAgentKey(ctx context.Context, env Env, username, id string) error {
+	return actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/authenticators/"+url.PathEscape(id)+"?username="+url.QueryEscape(username), nil, nil)
 }
 
 // AgentKeys is every key that an agent can sign in with.
@@ -160,28 +187,37 @@ func Agents(ctx context.Context, env Env) ([]AgentSeat, error) {
 	return out, nil
 }
 
-// EndAgent removes an agent's seat. The directory keeps a seat that owns
-// channels, so that nobody loses them; its keys are revoked then, which ends
-// its sign-in all the same. seatStays says that this is what happened.
-func EndAgent(ctx context.Context, env Env, username string) (seatStays bool, err error) {
-	err = actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/members/"+url.PathEscape(username), nil, nil)
+// Ended is what is left of an agent.
+type Ended struct {
+	SeatStays  bool // only its keys are revoked
+	Namespaces int  // what it owned, when the directory says so. They stay
+}
+
+// EndAgent removes an agent's seat. The directory removes one that owns
+// channels when a live sponsor can take them over. In all other cases, and
+// before statefs v0.8.0, it keeps the seat, so that nobody loses the channels;
+// its keys are revoked then, which ends its sign-in all the same.
+func EndAgent(ctx context.Context, env Env, username string) (Ended, error) {
+	var gone struct {
+		Namespaces int `json:"namespaces"`
+	}
+	err := actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/members/"+url.PathEscape(username), nil, &gone)
 	if DirectoryCode(err) != "seat_owns_namespaces" {
-		return false, err
+		return Ended{Namespaces: gone.Namespaces}, err
 	}
 
-	q := "?username=" + url.QueryEscape(username)
 	keys, err := AgentKeys(ctx, env, username)
 	if err != nil {
-		return true, err
+		return Ended{SeatStays: true}, err
 	}
 
 	for _, k := range keys {
-		if err := actingCall(ctx, env, http.MethodDelete, "/api/v1/tenant/authenticators/"+url.PathEscape(k.ID)+q, nil, nil); err != nil {
-			return true, err
+		if err := EndAgentKey(ctx, env, username, k.ID); err != nil {
+			return Ended{SeatStays: true}, err
 		}
 	}
 
-	return true, nil
+	return Ended{SeatStays: true}, nil
 }
 
 // SponsorAway is true when the directory stopped an agent because the person

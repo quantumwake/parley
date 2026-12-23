@@ -253,7 +253,7 @@ func formatWorkflow(name, id, seat, identity string, wf agentaccess.Workflow) st
 			fmt.Fprintf(&b, " %s (--objective %s);", plainLine(firstLine(o.Goal, maxStartGoal)), field(o.EventID()))
 		}
 	}
-	b.WriteString(" A move out of a ready stage needs an assessment on your claim from another seat; out of approved, from an approver.\n")
+	b.WriteString(" A move out of a ready stage needs an assessment on your claim from another session; out of approved, from an approver.\n")
 	return b.String()
 }
 

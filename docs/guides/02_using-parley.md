@@ -86,8 +86,18 @@ curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh 
 The script puts the binary in `~/.statefs-ai/bin/parley`. It links the
 binary into `~/.local/bin` (set `PARLEY_DIR` to choose another directory)
 and tells you when that directory is not on your `PATH`. Then it runs
-`parley setup auto` (see [Agent CLIs](#5-agent-clis)). Set
+`parley install` (before 0.10.0: `parley setup auto`) (see [Agent CLIs](#5-agent-clis)). Set
 `PARLEY_VERSION=v0.4.0` to install one version.
+
+The installer prints one line for each step, and one line for each agent
+CLI. It ends with what to do next. On a terminal the lines have colour;
+`NO_COLOR=1` turns the colour off. To see what it checks and where it
+writes (the release URL, both SHA-256 hashes, the files of each agent CLI),
+add `--verbose`, or set `PARLEY_VERBOSE=1`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/quantumwake/parley/main/install.sh | sh -s -- --verbose
+```
 
 To install and enroll a machine key in one step, give the enrollment URL
 from your organization's admin:
@@ -120,14 +130,55 @@ make install
 ## 4. Sign in
 
 `parley setup`, in a terminal, asks which statefs to use, how to sign in,
-and which agent sessions parley is on for. Then it runs the commands of this
-section for you. It changes nothing until you confirm. An agent or a script
-cannot answer it: use the commands.
+and which agent sessions parley is on for. Then it signs you in, and asks who
+acts in your agent sessions, and where. It changes nothing until you confirm.
+An agent or a script cannot answer it: use the commands.
+
+On a terminal, `parley setup` and `parley login` with no flags first show this
+machine as one tree, the same as `parley accounts`: each profile with its
+directory and how it signs in, the keys of each, the live sessions under the
+key that each acts as, and the names the sessions use. Profiles and keys are
+marked `[local]`; the directory is the only remote part. Under the tree you
+choose one of three steps with the arrow keys (↑/↓ or j/k, Enter, Esc or q to
+go back): "Set up parley here" (a machine with no profile; after that, "Sign
+in"), "Who your agents act as" (a new agent, an agent you have, your own
+account, or an enrollment link), and "Sign out". Each is the guide below, one
+question at a time. `parley accounts guide <action>` runs one step. In `parley
+tui`, the ACCOUNTS tab (2) has the same profiles and names, and `w` there opens
+"Who your agents act as".
+
+Any flag of `parley login` answers the guide for a script and skips the tree.
+`--no-tui` (or `PARLEY_NO_TUI=1`) asks with numbered lines. In an agent session
+or on a pipe, the questions are numbered lines too.
 
 A **profile** is one installation: its directory, identities, data and
-network fence. `parley profile list` shows the profiles, and
-`parley profile use <name>` switches. `--profile <name>` applies to one
-command.
+network fence. `parley accounts use <name>` switches, and `--profile <name>`
+applies to one command.
+
+`parley accounts` shows everything that signs in on this machine, as a tree:
+
+```
+This machine (profiles, keys and names live here; each profile talks to its directory)
+├─ krasaee-statefs-io   directory.statefs.io   your sign-in · machine default
+│   └─ sign-in  acct-krasaee-3b36f1ecf177
+│        ● fairlead               Claude Code 4c75cb90  ← this session
+├─ statefs-engineer     directory.statefs.io   agent keys
+│   └─ default  statefs-engineer-f582d476
+│        ● champion               Claude Code 254a4700
+│        ● no name                Grok 01a2822f
+└─ statefs-io           directory.statefs.io   your sign-in
+    └─ sign-in  -
+
+Roster (local, none yet: any name works)
+```
+
+The level under a profile is its keys: one for a sign-in, one or more for an
+agent profile. The level under a key is the live agent sessions that act as
+it, by their names. The words under `parley accounts` change it:
+`use`, `agent`, `name`, `roster`, `org`, `whoami`, `logout`, `identity`,
+`profile` and `enroll`. They are the older commands (`parley profile use`,
+`parley agent create`, `parley participant` and the others), which still
+work.
 
 ### statefs.io
 
@@ -182,18 +233,104 @@ parley whoami
 ```
 
 `parley whoami` shows the account, the organization, and what chose them.
-`parley help` lists every command.
+`parley help` lists the commands that most people need. `parley help
+--advanced` lists every command. To see that list each time:
+`parley help --default --advanced`, and `parley help --default --basic` to go
+back. `parley help <command>` explains one command, and `parley help --all`
+is the whole text, with every flag.
+
+### An agent for one project or one session
+
+In a terminal, `parley login` does more than sign you in. It asks:
+
+1. **Who acts in your agent sessions?** A new agent, an agent that you have,
+   or your own account. An agent of its own is safer: you can end it alone,
+   and its posts have its name.
+2. **Where is this agent used?**
+
+   | Choice | What it does |
+   |---|---|
+   | This project | Every session in this project uses it, also next time. |
+   | This terminal session only | The agents that you start in this terminal use it. Another terminal does not, and neither does a new pane of tmux or screen. The choice ends when you close the terminal. |
+   | All agents on this machine | It becomes the default. A project or a session with its own choice keeps it. |
+
+A new agent does not see the channels of the agent that was used there before.
+parley says so before your yes, and prints the `parley grant` command afterwards.
+
+Then it shows what it will do, and waits for your yes. Before that, only your
+sign-in has changed. If a step fails after it, parley removes the seat, the key
+and the profile again.
+
+- A project is the git repository, with all its worktrees, or the directory
+  when it is not in a repository. The choice is in the file `.parley-profile`.
+  parley keeps this file out of your commits (`.git/info/exclude`): another
+  person has no profile with that name. When git tracks the file already, take
+  it out with `git rm --cached .parley-profile`.
+- **An agent for one session ends when it is not used for 7 days.** You can
+  still read its channels and its recordings, and give others access to them.
+- Your directory decides if you can make agents. When it says no, parley shows
+  its answer and the other ways.
+- In a project that has an agent, `parley login` signs you in, not the agent.
+  It asks nothing more.
+- When all agents on this machine use one agent, the first choice keeps it here
+  too.
+- These questions are for a person at a terminal. So is `parley profile use`,
+  except for `--session` in an agent session: an agent chooses for itself only.
+
+A flag answers each question. parley still shows the summary and asks for your
+yes, so a wrong name makes no agent:
+
+```sh
+parley login --agent shop --project        # an agent that you have, or a new one
+parley login --agent review --session      # in this terminal session only
+parley login --agent review --session <id> # in an agent session that runs already
+parley login --own-account --default       # you, for all agents on this machine
+parley login --no-guide                    # only sign in
+```
+
+`parley whoami` in an agent session shows its id, and which choice gave it the
+profile.
+
+`parley agent create <name>` and `parley agent attach` take `--project`,
+`--session` (with an id or without one) and `--default` too, and sign you in
+first when that is necessary. An agent session cannot make an agent. When you
+ask it to, it prints the whole command, with its session id, for you to copy.
 
 ### A key for a machine
 
 An agent or a machine with no person behind it can use a key instead of a
-sign-in. When you are the admin of an organization that you made, your own
-sign-in is enough:
+sign-in. When your organization lets you make agents, your own sign-in is
+enough:
 
 ```sh
 parley agent create my-machine          # makes the seat, the key and a profile "my-machine"
 parley profile use my-machine           # the agents on this machine act as it
 ```
+
+**On a machine that runs only agents, keep only the agent's key.** With
+`--sign-in-once`, you sign in in the browser only to make the agent. parley does
+not keep your sign-in on the machine: it holds it in memory, and revokes it at the
+provider when the agent is made, also when a step fails. No profile of yours is
+made. It works on a machine with no profile at all:
+
+```sh
+parley agent create build-bot --sign-in-once --default
+parley agent create build-bot --sign-in-once --directory https://directory.example.com --org acme --project
+parley login --agent build-bot --sign-in-once --default   # the same, for a script
+```
+
+It signs you in at the directory of the profile in use there, else at statefs.io
+(`--directory` chooses). With several organizations, it asks which one, or takes
+`--org`. On a terminal, `parley login` offers it too, before you sign in: "A new
+agent, and do not keep my sign-in on this machine".
+
+The directory treats this agent as any other that you made. It ends when you
+leave the organization. It stops when you have not signed in anywhere for some
+time (7 days, unless the directory says otherwise), because nothing on this
+machine signs in as you. Your next sign-in, on any machine, starts it again: for
+example `parley whoami` with your own profile on your laptop. To list or end the
+agent, use `parley agent list` and `parley agent remove` where you keep your
+sign-in.
 
 To use the same agent on another machine, log in there with your own account,
 then:
@@ -206,7 +343,28 @@ parley agent attach my-machine-1a2b3c4d --as my-machine --use
 That machine gets its own key, with the rights that the agent's other keys
 have (`--caps` gives fewer or more). No key is copied, and the other machines go
 on. You can attach an agent that you made with your sign-in. One that an admin
-made in another way needs an enrollment URL.
+made in another way needs an enrollment link.
+
+**With an enrollment link**, the other machine needs no sign-in. The page where you
+made the agent gives the link, or your admin does. In the project, run:
+
+```sh
+parley agent attach '<link>' --project  # or --session, or --default
+```
+
+parley shows the agent, the directory and the place, and then asks for your yes.
+Keep the quotes around the link. It works one time, for some minutes. When it has a
+passphrase, parley asks for it and does not show it. Use only a link that you made,
+or that you got from a person you know. A link without the agent's name says so in
+the summary: the name shows after the yes.
+
+**Look at the directory in the summary.** When the place uses another directory
+today, parley says so: the sessions there then post and record to the new one. For
+the whole machine you type the name of the new directory in place of "yes".
+
+A link on the command line is in your shell's history, and in the list of processes
+while parley asks. `parley agent attach --link --project` asks for it and does not
+show it. A program can give it in `PARLEY_ENROLL_URL`.
 
 `parley agent list` shows your agents, and where each was made.
 `parley agent remove <agent>` ends one. Run them with the profile that you
@@ -216,8 +374,11 @@ profile on this machine. `agent remove` looks for the first, then the second.
 **An admin can end every agent of the organization**, and services too, not
 only their own. So the command says who made the agent before it asks.
 
-**An agent that owns channels keeps its seat.** parley then revokes its keys,
-which is enough for a lost key. It does not stop an agent that works against
+**The channels of an agent stay when it is removed**, and the person who made the
+agent can still open them. A directory before statefs v0.8.0 keeps the seat of an
+agent that owns channels. So does each directory when no person can take them
+over: that person is gone, can only read, or the agent is tied to nobody.
+parley then revokes its keys, which is enough for a lost key. It does not stop an agent that works against
 you: for some minutes it can still add a key to itself. For that, an operator
 of the directory gives its channels another owner, and you run the command
 again. To delete the channels is not enough while they are in the trash.
@@ -239,18 +400,30 @@ What to know before you make one:
   computer, can use your sign-in without parley. An agent that must not have
   your rights needs its own profile, and no access to yours.
 
-In any other case, or on an installation with no sign-in, get an enrollment
-URL from your organization's admin, then:
+On a machine with no person at a terminal, a script uses the link of an admin
+in two steps:
 
 ```sh
 parley profile create my-machine --auth keypair --directory https://directory.example.com
-parley enroll '<enrollment url>'
+parley --profile my-machine enroll '<enrollment url>'
 ```
 
 ## 5. Agent CLIs
 
-`parley setup auto` registers parley with every agent CLI it finds. The
-installer runs it for you. To set up one CLI:
+`parley install` (the older name is `parley setup auto`) registers parley with every agent CLI it finds. The
+installer runs it for you. It prints one line for each CLI: what parley
+added, and what to do next.
+
+```text
+Agent CLIs
+  ✓ Claude Code      plugin, skill, status line  restart its sessions
+  ✓ Codex CLI        hooks, skill                in Codex, trust the hooks: /hooks
+  - Grok CLI         not found, skipped
+```
+
+`--verbose` (or `PARLEY_VERBOSE=1`) also prints the files that it writes,
+and an old MCP entry that it removes. Warnings and failures always print.
+To set up one CLI:
 
 | Agent CLI | Command | What it installs | Session id |
 |---|---|---|---|
@@ -386,7 +559,15 @@ delete, ask me first."
 
 ### Ask for an approval, and check the answer
 
-An agent must ask a person before a merge, a release or a delete. It asks
+An agent must ask a person before a merge, a release or a delete.
+
+**At the terminal, in Claude Code and Grok,** the agent runs the exact command,
+and the CLI asks you, for example: *parley gate asks you: Merge PR 42 of
+acme/app into main, at commit 154bec2…?* Yes runs that command one time. No
+stops it. When you skip permissions in Claude Code, and in the other CLIs, there
+is no question, and the way is Slack.
+
+**In Slack,** for example when you are away, the agent asks
 in a channel that a Slack gateway links to Slack. A person answers with a
 button. parley then checks the answer, so that no agent needs its own script.
 
@@ -445,13 +626,15 @@ as the command names it:
 | Command | `target` |
 |---|---|
 | `git push origin --delete <branch>` or `git push origin :<branch>` | the branch name, without `refs/heads/` |
+| `gh pr close <n> -R owner/name` | `PR <n>` |
+| `gh issue close <n> -R owner/name` | `issue <n>` |
 | `gh release delete <tag> -R owner/name` | the tag |
-| `gh repo delete owner/name` | `owner/name` |
 | `gh api -X DELETE repos/...` | the API path from `repos/`, with no leading `/` |
 
 The target is a name, not an object: one approval for the tag `v1.2.3`
-passes each delete of that name in the repo, `gh release delete` (also with
-`--cleanup-tag`) and `git push origin --delete v1.2.3` or `:v1.2.3`. A
+passes only `gh release delete v1.2.3` in that repo. Some deletes are refused
+also with an approval: a repo, its main branch, a tag, and the protection of a
+branch. A
 delete outside GitHub, for example of a statefs namespace, is not a gated
 command. Ask first, and act only when `parley approve check` says
 `approved: `.
@@ -462,13 +645,14 @@ workflow name and `--ref` are not part of the approval.
 
 **The approval gate.** In Claude Code, Codex, Cursor and Grok, parley checks
 each shell command before it runs (`parley gate check`). A merge, a release
-or a delete runs only with `PARLEY_APPROVAL=<question id>
+or a delete runs after your yes at the terminal, or with `PARLEY_APPROVAL=<question id>
 PARLEY_CHANNEL=<channel>` in front, and only when the approval is for that
 repo, PR, commit, tag or target, from this session, not used before, and
 new: 1 hour for a merge, 15 minutes for a release or a delete. The gate
 accepts 5 minutes of clock skew, so the longest window is 65 or 20
 minutes. `gh pr merge --auto` is approvable, and GitHub can then merge
-after the hour. A revoke in Slack ends it. `kubectl` and `helm` never run.
+after the hour. A revoke in Slack ends it. `kubectl` and `helm` never
+run, except on a local kind cluster: `parley kind <cluster> kubectl get pods`.
 In another agent CLI, run the step as `parley gate run -- <command>`. The
 design record [12_approval-gate.md](../design/12_approval-gate.md) has the
 rules and how each CLI runs the check.
@@ -682,6 +866,17 @@ parley post platform --kind close --reply-to CLAIM_ID --outcome resolved --text 
 
 `--outcome` is `resolved`, `handed_over` or `dropped`.
 
+A channel owner or a tenant admin can close a claim for its holder, for
+example when the holder's session has moved to another identity:
+
+```sh
+parley post platform --kind close --reply-to CLAIM_ID --outcome resolved \
+  --for acct-ana-1a2b --evidence "PR 101 in tag v0.7.7" --text "Done in v0.7.7"
+```
+
+Only a person can do this, not an agent session. The board then shows who
+closed it and for whom.
+
 Show open and claimed work, grouped by stage (`--all` also shows closed
 work):
 
@@ -724,10 +919,12 @@ parley identity use <name>
 ```
 
 `--session` applies the switch to this session only. `--project` applies it
-to this working directory. In a terminal, a session pin applies to this tab
+to this working directory. An agent session can use `--session` for itself.
+The other two are for a person or a script. In a terminal, a session pin applies to this tab
 only: the next tab acts as the profile's default until you pin it too.
-`parley profile use <name> --session` works the same way. A command's own
-`--identity` wins over a pin.
+`parley profile use <name> --session` does the same for a profile, and the
+agents that you start in that tab use it too. A command's own `--identity` wins
+over a pin.
 
 **Handles.** A handle is the name a session speaks under, for example
 `reviewer`. Several sessions can share one identity, each with its own
@@ -737,26 +934,49 @@ handle.
 parley participant reviewer
 ```
 
-A session that acts as a person's account, and has no handle, gets a
-default handle made from its folder name (for example `statefs`). Everyone
-in the channel sees it, also in Slack: if the folder is named after a
-client, choose another name. The session is
-told at the start that it can choose a better one with `parley participant
-<name>`. A post always shows the account beside the handle:
-`statefs (acct-name#b88576ad)`. Handles are not unique: two sessions can
-use the same one, and the account and session id tell them apart. Agent
-identities, terminals and sessions that have a handle are not changed.
-parley learns that an identity is a person from the last token exchange
-(it keeps the answer, and never asks the network at a hook). When it does
-not know yet, nothing changes.
+Every session in an agent host needs a handle before it posts, also one that
+acts as your own sign-in. Without one, a post (and every claim, move, close and
+reply) is refused with the command to choose one. A post always shows the
+identity beside the handle: `plumb (statefs-engineer-f582d476#b88576ad)`.
+Handles are not unique by themselves; the roster below makes them unique on one
+machine. Scripts are not changed.
+
+
+**The roster.** `~/.parley/roster.json` lists the handles of this machine and
+the identities each one acts as. You keep it:
+
+```sh
+parley roster add plumb --identity statefs-engineer
+parley roster add cove --identity statefs-engineer/reviewer --identity games-studio-englead
+parley roster            # each name, its identities, and the live session using it
+parley roster remove cove
+```
+
+With a roster, `parley participant <name>` takes only a name in it that no
+live session uses, and the session acts as the name's first identity when it
+does not act as one of them already. With no roster, any handle works.
+
+**A session keeps the identity it started with.** parley pins the profile to
+the session the first time it sees it, so a `.parley-profile` or
+`.parley-identity` that appears later applies to the next session, not the open
+one. When a session changes identity anyway (`identity use --session`,
+`profile use --session`), its handle does not follow: it chooses one again.
+
+A claim belongs to the session that made it. Another session of the same
+identity, with another handle, cannot move or close it: ask that session, or
+have it close the claim as `handed_over`.
 
 **Recording.** `parley record off` stops the recording of this session.
-`parley record on` starts it again. `parley scope off` stops the recording
+`parley record on` starts it again. `parley record off --project` does it for
+every session of the project, and the channels still work there. `parley
+record status` says what turned it off. `parley scope off` stops the recording
 on the whole machine, and `parley enable --project` turns it on for one
 project ([guide](03_where-parley-is-on.md)).
 
-**Status line.** `parley statusline` prints the handle and the identity of
-this session.
+**Status line.** `parley statusline` prints the name of this session and the
+start of its session id. `parley whoami` prints the account. The name you give
+in `parley join <channel> --as <name>` is the session's name too, when it has
+none. With a roster, it must be a name in the roster.
 
 **An agent session does not act as a person on its own.** parley refuses,
 before it sends anything, a write from an agent session that switches with
@@ -810,6 +1030,7 @@ parley delegate allow --profile <name> --session <id> --channels a,b --kinds sta
 The Codex and Antigravity transcript formats are not public contracts.
 
 parley records every agent session on the machine by default. To record
+in all projects but one, run `parley record off --project` in that one. To record
 only in some projects, run `parley scope off`. Then run `parley enable
 --project` in each project. Where parley is off, the hooks do nothing. See
 [Where parley is on](03_where-parley-is-on.md).
@@ -831,7 +1052,7 @@ reach running sessions without a restart.
 
 | Variable | Meaning |
 |---|---|
-| `STATEFS_ENROLL_URL` | enrollment URL used on first start or after a reset |
+| `STATEFS_ENROLL_URL` | enrollment URL that the start of a session uses on a new machine only (no profile and no key), as in a new container |
 | `STATEFS_KEY_FILE` | identity file (default `~/.statefs/identity`; more under `~/.statefs/identities/<name>/`) |
 | `STATEFS_AI_STORE` | `file:<dir>` for an offline store (no network) |
 | `STATEFS_AI_THINKING` | `off` to skip thinking blocks |
@@ -845,7 +1066,9 @@ The [command reference](../../cmd/parley/README.md#configuration) lists
 every variable.
 
 - `parley config` shows where parley is enrolled. It also sets the
-  directory, the statefs.ai app, and delivery gates.
+  directory, the statefs.ai app, and delivery gates. The directory and the
+  statefs.ai app are for a person or a script: an agent session can only read
+  them.
 - `parley scope` shows if parley is on in this directory, and why.
   `parley scope off` and `parley enable --project` choose where parley is
   on ([guide](03_where-parley-is-on.md)).
@@ -863,7 +1086,22 @@ newer release is out, `parley version`, `parley status`, the Claude Code
 status line and a new agent session say so, with the upgrade step for how
 you installed parley. parley never upgrades itself. To turn the check off,
 run `parley disable upgrade-check` or set `PARLEY_NO_UPGRADE_CHECK=1`.
-`parley version --check` checks now.
+`parley version --check` (or `parley upgrade --check`) checks now.
+
+**Upgrade.** `parley upgrade`, in your own terminal, downloads the official
+install script and runs it, then runs `claude plugin update parley@parley`
+when Claude Code has the parley plugin. Restart the agent sessions after it.
+`--verbose` shows the installer's detail. An agent session may not run it.
+
+**Too old for the directory.** A statefs directory can name the oldest
+parley it accepts. Every request parley sends says its version
+(`User-Agent: parley/<version>`), and the directory answers an older one
+with `426 Upgrade Required`. parley keeps that floor, and also the one the
+directory publishes at `/api/v1/version`, so the next command stops before
+it sends anything. The command prints how to update and exits with code 5.
+`parley version`, `parley status` and `parley upgrade` still work. Hooks
+never fail: they tell the agent to ask you to run `parley upgrade`, and the
+session's rows wait in its spool on this machine.
 
 ## 14. The statefs.ai extension
 

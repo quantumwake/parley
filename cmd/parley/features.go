@@ -77,7 +77,7 @@ func printFeatures(w io.Writer, env plugin.Env, dir string) error {
 	fmt.Fprintln(w, "  parley disable <name>             turn it off again")
 	fmt.Fprintf(w, "  parley enable <name> --project    turn one on for this project (%s; commit it to share)\n", plugin.ProjectFeaturesFile)
 	fmt.Fprintln(w, "  PARLEY_FEATURES=a,b               decide for one process, ignoring the project file and the config")
-	fmt.Fprintln(w, "  parley tui, screen 2              the same switches, with what each one does")
+	fmt.Fprintln(w, "  parley tui, tab 4 (SETTINGS)      the same switches, with what each one does")
 	return nil
 }
 
@@ -107,6 +107,14 @@ func cmdEnableFeature(args []string, on bool) error {
 
 	if project {
 		return setProjectFeature(os.Stdout, mustGetwd(), name, on)
+	}
+
+	if err := notForAgent("a feature of this machine or profile"); err != nil {
+		if plugin.ProjectFeature(name) {
+			return fmt.Errorf("%w. For this project: parley %s %s --project", err, verb, name)
+		}
+
+		return err
 	}
 
 	changed, err := plugin.SetFeature(name, on)

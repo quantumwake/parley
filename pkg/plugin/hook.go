@@ -20,12 +20,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/capture"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/netfence"
+	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/procsession"
 	"github.com/quantumwake/parley/pkg/scope"
 	"github.com/quantumwake/parley/pkg/spool"
@@ -90,6 +93,9 @@ type Env struct {
 	Via *event.Via
 	// guarded: GuardWrite already passed this env.
 	guarded bool
+	// once is a person's sign-in in memory (SignInOnce): it answers the
+	// id_token, and nothing of it is on disk.
+	once *oidcauth.Client
 }
 
 // SessionFromEnv is the session this process belongs to. Every process
@@ -131,6 +137,18 @@ var sessionVars = []string{
 func HostSessionFromEnv() string {
 	id, _ := hostSession()
 	return id
+}
+
+// AgentSessionFromEnv is the session that the agent host itself names, and
+// never PARLEY_SESSION. "" when no host names one.
+func AgentSessionFromEnv() string {
+	for _, k := range sessionVars {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" && k != "PARLEY_SESSION" {
+			return v
+		}
+	}
+
+	return antigravityConversationID(os.Getenv("ANTIGRAVITY_SOURCE_METADATA"))
 }
 
 // hostSession is HostSessionFromEnv and the variable it came from.
@@ -177,6 +195,32 @@ func antigravityConversationID(meta string) string {
 	return strings.TrimSpace(body.Tool.ConversationID)
 }
 
+// newMachine says that nothing on this machine says who it acts as: no
+// profile, no choice of one, and no key. Only there does the start of a
+// session enroll itself, as a new container does. A person's machine is set
+// up by the person, and an agent cannot use the hook to set it up instead.
+func newMachine(env Env) bool {
+	if env.Profile.Named() || len(profile.List()) > 0 {
+		return false
+	}
+
+	for _, p := range []string{profile.DefaultPinPath(), env.IdentityPath, identityfile.DefaultPath()} {
+		if _, err := os.Stat(p); p != "" && err == nil {
+			return false
+		}
+	}
+
+	// The layout from before profiles: more keys, or a directory that a person
+	// chose. STATEFS_DIRECTORY of a container is not a choice of this machine.
+	if keys, _ := os.ReadDir(legacyIdentitiesRoot()); len(keys) > 0 {
+		return false
+	}
+
+	var c Config
+	b, err := os.ReadFile(legacyConfigPath())
+	return err != nil || json.Unmarshal(b, &c) != nil || c.Directory == ""
+}
+
 // EnvFromProcess reads the environment, then the config file written by
 // `parley enroll` for anything the environment leaves unset. Product
 // state (spool, names, subscriptions, logs) always lives in ~/.statefs-ai
@@ -188,8 +232,16 @@ func antigravityConversationID(meta string) string {
 // and everything below runs exactly as it did before profiles.
 func EnvFromProcess() Env { return envFromProfile(CurrentProfile()) }
 
-// envFromProfile is EnvFromProcess for profile p, legacy or named.
+// envFromProfile is EnvFromProcess for profile p, legacy or named. The
+// floor its directory is known to have is noted for every client
+// (floor.go), so a command too old for it stops before it sends anything.
 func envFromProfile(p Profile) Env {
+	e := envFromProfileOnly(p)
+	noteFloor(e)
+	return e
+}
+
+func envFromProfileOnly(p Profile) Env {
 	if p.Named() || p.Err != nil {
 		return envForProfile(p)
 	}
@@ -326,7 +378,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 	}
 
-	env = env.ResolveActing(in.SessionID, in.CWD)
+	env, pinnedBy := env.ActingPin(in.SessionID, in.CWD)
 
 	// Cursor runs the Claude Code plugin and, after setup, ~/.cursor/hooks.json.
 	// Grok can run Claude's hooks as well as ~/.grok/hooks/parley.json
@@ -337,6 +389,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	if (host == capture.HostCursor || host == capture.HostGrok) && !hookOnce(env, in) {
 		return encodeHookOutput(host, env.HookEvent, in.HookEventName, Output{}, stdout)
 	}
+
+	// A session keeps the identity it started with. When it changes anyway,
+	// its name does not follow, and it is told at its next start or prompt
+	// (actingchange.go). A name an older parley made from the folder goes.
+	holdStart(env, pinnedBy, in.CWD)
+	followActing(env, chosenBy(env, pinnedBy, in.CWD))
+	dropFolderName(env)
 
 	out := Output{}
 	author := authorOf(env)
@@ -351,7 +410,11 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	// A session whose recording is switched off spools nothing and starts
 	// no daemon (recording.go); everything else a hook does goes on.
-	recording := in.SessionID == "" || (moveErr == nil && readRecording(recordingPath(env)).Recording())
+	recording := Recording{}.rule(hookDirs(in)) == ""
+	if in.SessionID != "" {
+		recording = moveErr == nil && followProjectRecording(env, hookDirs(in), time.Now()) == nil && readRecording(recordingPath(env)).Recording()
+	}
+
 	// The row is spooled before the daemon check below: a daemon that is
 	// handing off looks for exactly this row after releasing its lock.
 	if e, ok := capture.FromHook(in, author, time.Now()); ok && recording {
@@ -369,6 +432,15 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		if err := sp.Append(e, in.HookEventName == "SessionEnd"); err != nil {
 			logLine(env, "spool", err.Error())
 		}
+	}
+
+	// This parley is below the floor its directory is known to have: the
+	// row above stays in the spool, and nothing goes to the directory (no
+	// daemon, no read, no presence) until a newer parley sends it. The
+	// hook still answers, with valid output, so the session is never
+	// blocked; the agent is told on every start and prompt.
+	if stop := FloorStop(env); stop != nil {
+		return tooOldHook(env, in, host, stop, started, stdout)
 	}
 
 	// A profile that refuses this identity records nothing: the daemon
@@ -440,6 +512,13 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		endRewakeWaiter(env, started)
 	}
 
+	// This hook's own calls can learn the floor: the version route at a
+	// start, or a 426 to a read. Then it is the answer above, and no
+	// daemon starts. What this turn took stays held for the next turn.
+	if stop := hookFloorStop(env); stop != nil {
+		return tooOldHook(env, in, host, stop, started, stdout)
+	}
+
 	// A daemon stops when its session leaves the profile, so a session that
 	// comes back in the middle of a turn needs one before its next prompt.
 	if capturing && in.SessionID != "" && (move.Moved || wantDaemon(tailTranscript, in.HookEventName)) {
@@ -452,7 +531,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	}
 
 	if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
-		out.AdditionalContext += recordMoveNotice(env, moveErr)
+		out.AdditionalContext = actingNotice(ctx, env, in.HookEventName != "SessionStart") + out.AdditionalContext + recordMoveNotice(env, moveErr)
 	}
 
 	hookPresence(env, hookStateFor(in.HookEventName, out.Decision == "block"), in.CWD, time.Now())
@@ -467,6 +546,33 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 
 	forgetHeld(held)
 	return nil
+}
+
+// hookFloorStop is the floor that this hook process learned after its
+// first check: from the version route, or from a 426, which may not name
+// a floor.
+func hookFloorStop(env Env) *clientver.ErrClientTooOld {
+	if stop := FloorStop(env); stop != nil {
+		return stop
+	}
+
+	return clientver.Tripped()
+}
+
+// tooOldHook is Handle's answer while parley is too old for its
+// directory: the reason for the agent at a start or a prompt, nothing for
+// the other events, and the session's rewake hook stopped at its end.
+func tooOldHook(env Env, in Input, host capture.Host, stop *clientver.ErrClientTooOld, started time.Time, stdout io.Writer) error {
+	out := Output{}
+	switch in.HookEventName {
+	case "SessionStart", "UserPromptSubmit", "PreInvocation":
+		out.AdditionalContext = tooOldContext(stop)
+	case "SessionEnd":
+		endRewakeWaiter(env, started)
+	}
+
+	logHook(env, in)
+	return encodeHookOutput(host, env.HookEvent, in.HookEventName, out, stdout)
 }
 
 // wantDaemon is true when this hook should make sure a capture daemon is
@@ -826,6 +932,10 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		return "parley: " + err.Error() + ". Nothing is sent or recorded with it."
 	}
 
+	if ended := sessionSeatNotice(ctx, env); ended != "" {
+		return ended
+	}
+
 	if who, ok := enrolledAs(env); ok {
 		if env.Directory == "" && fileStore(env) == "" {
 			return fmt.Sprintf("parley: enrolled as %q but no directory is configured; run `parley enroll` again or set STATEFS_DIRECTORY. Capture is off.", who)
@@ -846,28 +956,24 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		carryProfileState(cctx, env)
 		cancelCarry()
 		n := inheritMachineFollows(env)
-		defaultHandle := ensureDefaultHandle(env, hintedCWD())
-		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. This project: `--project`. Machine default: no flag.", cmd)
+		switchIdentity := fmt.Sprintf(" To act as a different enrolled identity this session: `%s identity use <name> --session`. For this project or the whole machine, ask the user: a person does that in their own terminal.", cmd)
 		if UsesOIDC(env) {
 			// One sign-in, no identity files: nothing to switch to.
 			switchIdentity = fmt.Sprintf(" This profile acts as its one sign-in (`%s`); there are no other identities to switch to.", LoginHint(env))
 		}
 
-		line := fmt.Sprintf("parley: this session is enrolled as %q; it is being recorded. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, cmd, switchIdentity, idleLine(env, claude))
+		line := fmt.Sprintf("parley: this session is enrolled as %q; %s. Shared conversations: `%s list|join|post|read|wait`. Address every subscriber with @everyone so they evaluate the post.%s Posts you follow arrive on a prompt and at turn end; %s", who, recordedLine(env), cmd, switchIdentity, idleLine(env, claude))
 		if n > 0 {
 			line += fmt.Sprintf(" Inherited %d conversation(s) this identity already follows.", n)
 		}
 		if len(Subscriptions(env)) > 0 {
 			line += " This session follows conversations: " + listenAdvice(env, claude) + ". " + WorkGuide(cmd) + "."
 			line += resumedWait(env, cmd, claude)
-			line += noHandleYet(env, cmd)
 		}
 
 		line += carryNotice(env)
 		line += steContext(env)
-		if defaultHandle != "" {
-			line += defaultHandleNotice(defaultHandle, cmd)
-		}
+		line += rosterLine(env, cmd)
 
 		if s, ok := CheckServer(ctx, env, false); ok {
 			for _, n := range FloorNotices(s, ClientVersion) {
@@ -897,6 +1003,10 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 
 	if env.EnrollURL == "" {
 		return "parley: this machine is not enrolled or signed in for this user. Ask the user to sign in to statefs.io in a terminal (`parley profile create statefs-io --auth oidc --use`, then `parley login`), or for an enrollment URL from their organization's admin to run `parley enroll <url>` (`parley status` shows the current setup); capture stays off until then."
+	}
+
+	if !newMachine(env) {
+		return "parley: STATEFS_ENROLL_URL enrolls only a new machine, with no profile and no key, and this one has them. Ask the user to run `parley enroll '<url>'` in their own terminal; capture stays off."
 	}
 
 	req, err := enroll.ParseURL(env.EnrollURL)
@@ -934,7 +1044,16 @@ func sessionStart(ctx context.Context, env Env, claude bool) string {
 		_ = SaveConfig(cfg)
 	}
 
-	return fmt.Sprintf("parley: enrolled this machine as %q with %s and verified the token exchange. Conversation capture is active.", res.Username, res.Directory)
+	return fmt.Sprintf("parley: enrolled this machine as %q with %s and verified the token exchange. This session: %s.", res.Username, res.Directory, recordedLine(env))
+}
+
+// recordedLine says if the session is recorded, and what turned it off.
+func recordedLine(env Env) string {
+	if r := readRecording(recordingPath(env)); env.Session != "" && !r.Recording() {
+		return "it is not being recorded (" + r.WhyOff() + "), and the channels work as always"
+	}
+
+	return "it is being recorded"
 }
 
 // idleLine says what reaches the session while it is idle.

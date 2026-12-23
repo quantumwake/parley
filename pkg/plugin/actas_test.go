@@ -190,6 +190,11 @@ func TestAgentSessionWritesAsAnotherIdentity(t *testing.T) {
 				r.home = env
 			}
 
+			// An agent session on an agent key posts with a name (actingchange.go).
+			if _, err := SetParticipant(env, "mac-agent"); err != nil {
+				t.Fatal(err)
+			}
+
 			SetActAs(c.flags)
 			if c.deleg != nil {
 				allow(t, *c.deleg)
@@ -352,7 +357,7 @@ func TestAViaStampedPersonApprovalDoesNotOpenAPersonGate(t *testing.T) {
 		claim := event.Event{ID: "01JCLM0000000000000000000A", Kind: event.KindPostClaim, Identity: "agent-builder", SessionID: "builder", ParentID: req.ID, ReplyTo: req.ID, Content: content(map[string]any{"text": "mine"})}
 		pass := event.Event{ID: "01JPAS0000000000000000000A", Kind: event.KindPostAssessment, Identity: rigPerson, By: rigPerson, SessionID: rigSession, ParentID: claim.ID, ReplyTo: claim.ID, Via: via, Content: content(map[string]any{"mark": "verified"})}
 		for i, e := range []event.Event{req, claim, pass} {
-			l.apply(e, int64(i+1))
+			l.Apply(e, int64(i+1))
 		}
 
 		return l.Items[req.ID]
@@ -418,7 +423,7 @@ func TestViaRendering(t *testing.T) {
 	}
 
 	got, err = event.FromRecord(map[string]any{"event_id": e.ID, "kind": "post.comment", "source": "claude-code", "ts_ms": 1, "via": 42})
-	if err != nil || viaAuthor(got.Via) != "" {
+	if err != nil || viaAuthor(got.Via, got.By) != "" {
 		t.Fatalf("garbage via: %+v %v", got.Via, err)
 	}
 }

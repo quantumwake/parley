@@ -34,6 +34,7 @@ type HookInput struct {
 	AgentType            string          `json:"agent_type,omitempty"`
 	LastAssistantMessage string          `json:"last_assistant_message,omitempty"`
 	StopHookActive       bool            `json:"stop_hook_active,omitempty"` // Stop: this stop follows a stop the hook already blocked
+	WorkspaceRoots       []string        `json:"workspace_roots,omitempty"`  // Cursor: the folders that are open
 	Host                 Host            `json:"-"`
 }
 

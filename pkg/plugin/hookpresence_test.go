@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/agentaccess"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/scope"
 )
 
@@ -26,8 +27,28 @@ func TestMain(m *testing.M) {
 	}
 
 	guard := closeTheMachine()
+	profile.SkipThisCheckout()
 	probeTheRealWay()
 	presenceSpawn = func(Env, string, string) error { return nil }
+	// No test starts this test binary as a daemon or a listener: it would
+	// run every test again, and those start more. A test that starts a
+	// script of its own as Self still starts it.
+	self, _ := os.Executable()
+	realDaemon, realListener := daemonSpawn, listenerSpawn
+	daemonSpawn = func(env Env, in Input) error {
+		if env.Self == self {
+			return nil
+		}
+
+		return realDaemon(env, in)
+	}
+	listenerSpawn = func(env Env) error {
+		if env.Self == self {
+			return nil
+		}
+
+		return realListener(env)
+	}
 	// No test reads this machine's ~/.parley/scope: parley is on for every
 	// test that does not ask otherwise (scope_test.go asks).
 	ScopeAt = func(string, string) scope.Answer { return scope.Answer{On: true, Source: scope.SourceBuiltIn} }

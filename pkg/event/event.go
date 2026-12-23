@@ -193,14 +193,16 @@ var (
 	ErrBadRow = errors.New("event: row will not decode")
 )
 
-var knownKinds = map[Kind]bool{
+// baseKinds are the kinds the core knows: the captured blocks, the talk
+// posts, the asks and decisions of the approval gate, the meta rows and the
+// catalog rows. An extension adds its own kinds with RegisterKinds (kinds.go);
+// the work kinds come from the work extension (pkg/work).
+var baseKinds = map[Kind]bool{
 	KindSessionStart: true, KindUserMessage: true, KindAssistantText: true,
 	KindAssistantThinking: true, KindToolUse: true, KindToolResult: true,
 	KindSubagentStart: true, KindSubagentStop: true, KindSessionEnd: true,
 	KindPostQuestion: true, KindPostAnswer: true, KindPostComment: true,
 	KindPostReport: true, KindPostArtifact: true, KindPostStatus: true,
-	KindPostRequest: true, KindPostClaim: true, KindPostClose: true, KindPostMove: true,
-	KindPostObjective: true, KindPostAssessment: true,
 	KindPostAskApproval: true, KindPostAskMerge: true, KindPostAskRelease: true, KindPostAskDelete: true,
 	KindPostDecision: true, KindPostInstruct: true,
 	KindMetaPurpose: true, KindMetaSummary: true,
@@ -209,14 +211,13 @@ var knownKinds = map[Kind]bool{
 	KindAgentSubscribed: true, KindAgentUnsubscribed: true,
 }
 
-// requiresParent lists the kinds that are meaningless without the row they
+// baseParent lists the base kinds that are meaningless without the row they
 // answer: a tool result without its call (a tool_use_id also satisfies it),
-// an answer without its question.
-var requiresParent = map[Kind]bool{
+// an answer without its question. A registered kind says the same in its
+// KindRule.
+var baseParent = map[Kind]bool{
 	KindToolResult: true,
 	KindPostAnswer: true,
-	KindPostClose:  true,
-	KindPostMove:   true,
 
 	KindPostDecision: true,
 }
@@ -236,7 +237,7 @@ func (e Event) Validate() error {
 		return ErrMissingKind
 	}
 
-	if !knownKinds[e.Kind] {
+	if !Known(e.Kind) {
 		return fmt.Errorf("%w: %q", ErrUnknownKind, e.Kind)
 	}
 
@@ -260,7 +261,7 @@ func (e Event) Validate() error {
 		return ErrBadContent
 	}
 
-	if requiresParent[e.Kind] && e.ParentID == "" && !(e.Kind == KindToolResult && e.ToolUseID != "") {
+	if needsParent(e.Kind) && e.ParentID == "" && !(e.Kind == KindToolResult && e.ToolUseID != "") {
 		return fmt.Errorf("%w: %s", ErrMissingParent, e.Kind)
 	}
 

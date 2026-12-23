@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,6 +33,15 @@ func pinWorld(t *testing.T) plugin.Env {
 // flags appended, and answers the identity the store recorded for it.
 func postAs(t *testing.T, env plugin.Env, text string, extra ...string) string {
 	t.Helper()
+	// An agent session posts with a name (pkg/plugin/actingchange.go).
+	if s := plugin.SessionFromEnv(); s != "" {
+		e := plugin.EnvFromProcess()
+		e.Session = s
+		if _, err := plugin.SetParticipant(e, "tester"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	args := append([]string{"post", "pins", "--text", text}, extra...)
 	if err := cmdConversation(context.Background(), args); err != nil {
 		t.Fatalf("post %q: %v", text, err)
@@ -128,7 +138,10 @@ func TestIdentityUseIsNotSteeredByThePin(t *testing.T) {
 		}
 	}
 
-	// The machine default moves to bot and back to default under the pin.
+	// The machine default moves to bot and back to default under the pin. That
+	// is for a person: the same session, with no agent host.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("PARLEY_SESSION", "sess-repin")
 	if err := cmdIdentity(context.Background(), []string{"use", "bot"}); err != nil {
 		t.Fatal(err)
 	}
@@ -214,5 +227,100 @@ func TestStatusLineAndIdentityListFollowThePin(t *testing.T) {
 	list = stdoutOf(t, func() error { return cmdIdentity(context.Background(), []string{"list"}) })
 	if !strings.Contains(list, "* default") || strings.Contains(list, "chosen by") {
 		t.Fatalf("identity list outside the session:\n%s", list)
+	}
+}
+
+// An agent session on an agent key with no name cannot post: its post would
+// look like that of every other session of the key.
+func TestAnAgentSessionWithNoNameCannotPost(t *testing.T) {
+	pinWorld(t)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "sess-no-name")
+	err := cmdConversation(context.Background(), []string{"post", "pins", "--text", "who am I"})
+	if !errors.Is(err, plugin.ErrNoName) || !strings.Contains(err.Error(), "parley participant <name>") {
+		t.Fatalf("no name: %v", err)
+	}
+
+	// A script on the same machine is not changed.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	if err := cmdConversation(context.Background(), []string{"post", "pins", "--text", "from a script"}); err != nil {
+		t.Errorf("a script: %v", err)
+	}
+}
+
+// The roster: the user adds and removes names; an agent session is refused.
+func TestTheRosterCommand(t *testing.T) {
+	pinWorld(t)
+	if err := cmdRoster([]string{"add", "plumb", "--identity", "nosuch"}); err == nil || !strings.Contains(err.Error(), "no such profile") {
+		t.Errorf("a profile that is not here: %v", err)
+	}
+
+	if err := cmdRoster([]string{"add", "plumb"}); err == nil {
+		t.Error("a name with no identity")
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "sess-roster")
+	if err := cmdRoster([]string{"add", "plumb", "--identity", plugin.CurrentProfile().Name}); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("an agent session: %v", err)
+	}
+
+	if err := cmdRoster([]string{"remove", "plumb"}); !errors.Is(err, plugin.ErrActAsRefused) {
+		t.Errorf("an agent session removes a name: %v", err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	name := plugin.CurrentProfile().Name
+	if err := cmdRoster([]string{"add", "plumb", "--identity", name, "--identity", name + "/bot"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, ok, err := plugin.LoadRoster()
+	if err != nil || !ok || strings.Join(r.Participants["plumb"].Identities, ",") != name+","+name+"/bot" {
+		t.Fatalf("%+v %v %v", r, ok, err)
+	}
+
+	if err := cmdRoster([]string{"remove", "plumb", "--identity", name}); err != nil {
+		t.Fatal(err)
+	}
+
+	if r, _, _ := plugin.LoadRoster(); strings.Join(r.Participants["plumb"].Identities, ",") != name+"/bot" {
+		t.Errorf("after one remove: %+v", r)
+	}
+
+	if err := cmdRoster([]string{"remove", "plumb"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if r, _, _ := plugin.LoadRoster(); len(r.Participants) != 0 {
+		t.Errorf("after the remove: %+v", r)
+	}
+
+	// A roster that cannot be read: add and remove stop, say where and what
+	// to do, and do not write over it.
+	broken := []byte("{not json")
+	if err := os.WriteFile(plugin.RosterPath(), broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"add", "tern", "--identity", name}, {"remove", "plumb"}} {
+		err := cmdRoster(args)
+		if err == nil || !strings.Contains(err.Error(), plugin.RosterPath()) || !strings.Contains(err.Error(), "repair the file, or remove it") {
+			t.Errorf("roster %s on a broken roster: %v", args[0], err)
+		}
+
+		if b, _ := os.ReadFile(plugin.RosterPath()); string(b) != string(broken) {
+			t.Errorf("roster %s wrote over a broken roster: %s", args[0], b)
+		}
+	}
+}
+
+// Q3: a placement for the machine or a project says that an open agent
+// session keeps its identity.
+func TestAPlacementSaysOpenSessionsKeepTheirIdentity(t *testing.T) {
+	for _, a := range []agentPlace{{use: true}, {project: true, dir: "/p"}} {
+		var b strings.Builder
+		a.say("bot", &b)
+		if !strings.Contains(b.String(), "An agent session that is open") || !strings.Contains(b.String(), "keeps its identity; a new one uses bot") {
+			t.Errorf("%+v: %s", a, b.String())
+		}
 	}
 }

@@ -60,6 +60,7 @@ type DirectoryError struct {
 	Code    string
 	Message string
 	Signup  string
+	Limit   *int // the number that a refusal for a limit names; nil when it names none
 }
 
 func (e *DirectoryError) Error() string {
@@ -272,6 +273,7 @@ func refusal(status int, raw []byte) error {
 		Error  string `json:"error"`
 		Code   string `json:"code"`
 		Signup string `json:"signup"`
+		Limit  *int   `json:"limit"`
 	}
 	_ = json.Unmarshal(raw, &e)
 
@@ -288,7 +290,8 @@ func refusal(status int, raw []byte) error {
 		}
 	}
 
-	return &DirectoryError{Status: status, Code: e.Code, Message: msg, Signup: e.Signup}
+	// People read it on a terminal, and the directory wrote it.
+	return &DirectoryError{Status: status, Code: e.Code, Message: plainLine(msg), Signup: e.Signup, Limit: e.Limit}
 }
 
 // EnsureAccount is POST /api/v1/account: the signed-in person's account,
@@ -414,8 +417,8 @@ func UseOrg(env Env, slug string) (Env, error) {
 	return next, ForgetSignIn(next)
 }
 
-// reread is env with its profile read again, keeping the parley binary
-// the caller runs the id-token command with.
+// reread is env with its profile read again, keeping the caller's own
+// parley binary.
 func reread(env Env) Env {
 	next := EnvFromProcess()
 	next.Self = env.Self

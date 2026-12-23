@@ -27,6 +27,8 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,6 +83,10 @@ func OIDCClient(env Env, opts ...oidcauth.Option) (*oidcauth.Client, error) {
 		return nil, env.Refused
 	}
 
+	if env.once != nil {
+		return env.once, nil // a sign-in in memory has no profile directory
+	}
+
 	if !UsesOIDC(env) {
 		return nil, fmt.Errorf("profile %s signs in with an enrolled key (auth keypair), not `parley login`", env.Profile.Label())
 	}
@@ -102,6 +108,10 @@ func OIDCClient(env Env, opts ...oidcauth.Option) (*oidcauth.Client, error) {
 func Credentials(env Env) sfs.Credentials {
 	if !UsesOIDC(env) {
 		return sfs.Credentials{KeyFile: env.IdentityPath, Tenant: env.Tenant}
+	}
+
+	if env.once != nil {
+		return sfs.Credentials{IDTokenSource: env.once, Tenant: env.Tenant} // in this process only
 	}
 
 	return sfs.Credentials{IDTokenSource: tokenSource{env}, Tenant: env.Tenant}
@@ -157,6 +167,22 @@ func RequireSignIn(env Env) error {
 	}
 
 	return nil
+}
+
+// SignInNeeded says whether only a new `parley login` helps env's profile: it
+// holds no sign-in, or the provider ended it. It renews an id_token that is
+// about to expire, as every command does.
+func SignInNeeded(ctx context.Context, env Env) (bool, error) {
+	c, err := OIDCClient(env)
+	if err != nil {
+		return false, err
+	}
+
+	if _, err = c.IDToken(ctx); SignInLost(err) {
+		return true, nil
+	}
+
+	return false, err
 }
 
 // SignInLost reports an error that only a new `parley login` fixes: the
@@ -269,7 +295,16 @@ type oidcSeat struct {
 	Username  string `json:"username"`
 }
 
-func seatPath(env Env) string { return filepath.Join(env.DataDir, "oidc-seat.json") }
+func seatPath(env Env) string {
+	// A session in another organization keeps its own record, so the two do
+	// not take turns to learn theirs.
+	if t := env.Tenant; t != "" && t != env.Profile.File.Tenant && env.Profile.Named() {
+		sum := sha256.Sum256([]byte(t))
+		return filepath.Join(env.DataDir, "oidc-seat-"+hex.EncodeToString(sum[:8])+".json")
+	}
+
+	return filepath.Join(env.DataDir, "oidc-seat.json")
+}
 
 // seatUsername is the username recorded for st's sign-in in env, or ""
 // when none is recorded or the record belongs to another seat.
@@ -468,6 +503,11 @@ func ForgetSignIn(env Env) error {
 
 	if err := os.Remove(seatPath(env)); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+
+	others, _ := filepath.Glob(filepath.Join(env.DataDir, "oidc-seat-*.json"))
+	for _, f := range others {
+		_ = os.Remove(f)
 	}
 
 	return os.RemoveAll(filepath.Join(env.DataDir, "cache"))

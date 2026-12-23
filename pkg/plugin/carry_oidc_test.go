@@ -68,7 +68,7 @@ func TestAnOIDCProfileTakingOverALegacySessionKeepsItsSeat(t *testing.T) {
 	carryStore = func(Env) (store.Store, error) { return w.st, nil }
 
 	line := sessionStart(context.Background(), env, true)
-	want := "This session changed profile (legacy → sso): kept armed, the name champion, and 1 channel. Not readable here: 2 channels."
+	want := "This session changed profile (legacy → sso): kept armed and 1 channel. Not readable here: 2 channels."
 	if !strings.Contains(line, want) {
 		t.Fatalf("start text %q", line)
 	}
@@ -79,8 +79,8 @@ func TestAnOIDCProfileTakingOverALegacySessionKeepsItsSeat(t *testing.T) {
 		}
 	}
 
-	if !rewakeArmed(env) || Participant(env) != "champion" {
-		t.Fatal("armed and the handle were not carried")
+	if !rewakeArmed(env) || Participant(env) != "" {
+		t.Fatal("armed did not carry, or the name did")
 	}
 
 	subs := Subscriptions(env)
@@ -106,7 +106,7 @@ func TestTheRewakeHooksCarryAloneCoversAnOIDCSession(t *testing.T) {
 	}
 
 	line := sessionStart(context.Background(), env, true)
-	if !strings.Contains(line, "kept armed, the name champion, and 1 channel") {
+	if !strings.Contains(line, "kept armed and 1 channel") {
 		t.Fatalf("the start did not say it: %q", line)
 	}
 

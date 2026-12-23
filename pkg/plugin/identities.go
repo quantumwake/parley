@@ -279,16 +279,22 @@ func ActingEnvBy(base Env) (Env, string) {
 	// without an Env) from keeping another profile's rule.
 	netfence.Set(base.Profile.Policy())
 	cwd, _ := os.Getwd()
-	// A host's session beats the one base carries (a hook's payload), and
-	// that beats this process's derived one.
-	sid := HostSessionFromEnv()
-	if sid == "" {
-		sid = base.Session
+	return base.ActingPin(actingSession(base), cwd)
+}
+
+// actingSession is the session whose pins a command reads: a host's session
+// beats the one base carries (a hook's payload), and that beats this
+// process's derived one.
+func actingSession(base Env) string {
+	if sid := HostSessionFromEnv(); sid != "" {
+		return sid
 	}
-	if sid == "" {
-		sid = SessionFromEnv()
+
+	if base.Session != "" {
+		return base.Session
 	}
-	return base.ActingPin(sid, cwd)
+
+	return SessionFromEnv()
 }
 
 // ResolveActing applies per-session then per-project identity pins.
@@ -314,8 +320,13 @@ const (
 // identity). Every surface reads it through ActingEnv or ResolveActing:
 // hooks, `parley wait`, `parley tui` and the plain CLI.
 func (e Env) ActingPin(session, cwd string) (Env, string) {
-	if e.Refused != nil || keyFileFromEnv(e) || UsesOIDC(e) {
+	if e.Refused != nil || keyFileFromEnv(e) {
 		return e, ""
+	}
+
+	// A sign-in has one identity. A session can still choose its organization.
+	if UsesOIDC(e) {
+		return e.WithSessionOrg(session)
 	}
 
 	resolve := func(v string) (LocalIdentity, error) { return resolveIdentityIn(e.Profile, v) }
@@ -325,7 +336,8 @@ func (e Env) ActingPin(session, cwd string) (Env, string) {
 		}
 	}
 
-	if id, ok := pinnedIdentity(session != "", actingIdentityPath(e, session), resolve); ok {
+	pinned := func(v string) (LocalIdentity, error) { return resolveSessionPin(e.Profile, v) }
+	if id, ok := pinnedIdentity(session != "", actingIdentityPath(e, session), pinned); ok {
 		return e.WithIdentity(id), PinnedBySession
 	}
 
@@ -352,12 +364,35 @@ func pinnedIdentity(applies bool, path string, resolve func(string) (LocalIdenti
 	return id, err == nil
 }
 
+// resolveSessionPin reads a session pin. parley writes it (identityNameIn):
+// "default", a name in the profile's identity folder, or an absolute path.
+// A name is read in that folder, never in the working directory: in the
+// legacy layout a file or folder there with the same name would turn the
+// pin into no pin, and a later .parley-identity would win.
+func resolveSessionPin(prof Profile, v string) (LocalIdentity, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.ContainsAny(v, `/\`) || strings.HasPrefix(v, "~") {
+		return resolveIdentityIn(prof, v)
+	}
+
+	root, def := identityRoots(prof)
+	if v == "default" {
+		return resolveIdentityIn(prof, def)
+	}
+
+	return resolveIdentityIn(prof, filepath.Join(root, v, "identity"))
+}
+
 func actingIdentityPath(env Env, session string) string {
 	return filepath.Join(sessionsDir(env), session, "acting")
 }
 
 // PinSessionIdentity makes this session act as name until it ends.
 func PinSessionIdentity(env Env, session, name string) error {
+	if !oneSessionID(session) {
+		return fmt.Errorf("%q is not a session id", session)
+	}
+
 	id, err := resolveIdentityIn(env.Profile, name)
 	if err != nil {
 		return err
@@ -386,6 +421,37 @@ func PinProjectIdentity(cwd, name string) error {
 		}
 	}
 	return os.WriteFile(filepath.Join(cwd, projectIdentityFile), []byte(id.Name+"\n"), 0o644)
+}
+
+// KeyUse says what uses the key of id, other than the session own: the
+// profile or the machine, the project in cwd, or another session. "" when
+// nothing does.
+func KeyUse(env Env, id LocalIdentity, own, cwd string) string {
+	if cfg := LoadConfig(); cfg.Identity != "" && absPath(cfg.Identity) == absPath(id.Path) {
+		if env.Profile.Named() {
+			return "the key of profile " + env.Profile.Name
+		}
+
+		return "the key of this machine"
+	}
+
+	resolve := func(v string) (LocalIdentity, error) { return resolveIdentityIn(env.Profile, v) }
+	if pin, ok := pinnedIdentity(cwd != "", filepath.Join(cwd, projectIdentityFile), resolve); ok && absPath(pin.Path) == absPath(id.Path) {
+		return "the key of the project " + cwd
+	}
+
+	sessions, _ := os.ReadDir(sessionsDir(env))
+	for _, s := range sessions {
+		if s.Name() == own {
+			continue
+		}
+
+		if pin, ok := pinnedIdentity(true, actingIdentityPath(env, s.Name()), func(v string) (LocalIdentity, error) { return resolveSessionPin(env.Profile, v) }); ok && absPath(pin.Path) == absPath(id.Path) {
+			return "the key of the session " + s.Name()
+		}
+	}
+
+	return ""
 }
 
 // Username is the enrolled identity env acts as, or "".
@@ -435,6 +501,19 @@ func identityRoots(p Profile) (root, def string) {
 	}
 
 	return legacyIdentitiesRoot(), identityfile.DefaultPath()
+}
+
+// InIdentityFolder says that path is a key of env's profile: its default key
+// or one under its identities folder.
+func InIdentityFolder(env Env, path string) bool {
+	root, def := identityRoots(env.Profile)
+	p := absPath(path)
+	if p == absPath(def) {
+		return true
+	}
+
+	rel, err := filepath.Rel(absPath(root), p)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
 }
 
 // legacyIdentitiesRoot is ~/.statefs/identities, shared with sfsctl.

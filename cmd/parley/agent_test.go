@@ -32,6 +32,9 @@ type agentDirectory struct {
 	lost        bool                        // the enrollment's answer does not arrive
 	blind       bool                        // the members cannot be listed
 	owns        bool                        // the seats own channels
+	keep        bool                        // no seat can be removed
+	askedCaps   []string                    // of the last key
+	left        int                         // the namespaces of a seat that is removed
 	seats       []map[string]any
 	minted      []map[string]any
 	bearers     []string
@@ -66,13 +69,15 @@ func (d *agentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusInternalServerError, "", "broken")
 	case path == "members":
 		writeJSONAnswer(w, http.StatusOK, map[string]any{"members": d.seats})
+	case strings.HasPrefix(path, "members/") && d.keep:
+		writeCode(w, http.StatusInternalServerError, "", "broken")
 	case strings.HasPrefix(path, "members/") && d.owns:
 		writeCode(w, http.StatusConflict, "seat_owns_namespaces", "this seat still owns 2 namespace(s)")
 	case path == "authenticators":
 		writeJSONAnswer(w, http.StatusOK, map[string]any{"authenticators": append([]map[string]any{}, d.keys...)})
 	case r.Method == http.MethodDelete:
 		d.ended = append(d.ended, path+strings.TrimSuffix("?"+r.URL.RawQuery, "?"))
-		writeJSONAnswer(w, http.StatusOK, map[string]any{})
+		writeJSONAnswer(w, http.StatusOK, map[string]any{"namespaces": d.left})
 	case r.URL.Path == "/auth/enroll":
 		d.enroll(w, r)
 	case r.URL.Path == "/auth/token":
@@ -135,6 +140,15 @@ func (d *agentDirectory) keyToken(w http.ResponseWriter, r *http.Request) {
 
 // enroll redeems, and seats the agent the way the directory lists it.
 func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r.Body)
+	r.Body = readCloser{bytes.NewReader(buf.Bytes())}
+	var sent struct {
+		PublicKey string   `json:"public_key"`
+		Caps      []string `json:"caps"`
+	}
+	_ = json.Unmarshal(buf.Bytes(), &sent)
+	d.askedCaps = sent.Caps
 	rec := httptest.NewRecorder()
 	d.enrolls.Server.Config.Handler.ServeHTTP(rec, r)
 	var out struct {
@@ -147,7 +161,7 @@ func (d *agentDirectory) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if rec.Code == http.StatusOK {
-		d.keys = append(d.keys, map[string]any{"id": fmt.Sprintf("new-%d", len(d.keys)+1), "caps": []string{"read"}})
+		d.keys = append(d.keys, map[string]any{"id": fmt.Sprintf("new-%d", len(d.keys)+1), "caps": []string{"read"}, "fingerprint": plugin.KeyFingerprint(sent.PublicKey)})
 	}
 
 	if d.lost {
@@ -191,7 +205,7 @@ func TestAgentCreate(t *testing.T) {
 	env, d := agentWorld(t)
 	var out bytes.Buffer
 	said := captureStdout(t, func() {
-		if err := agentCreate(context.Background(), env, []string{"build-bot"}, &out); err != nil {
+		if err := agentCreate(context.Background(), env, []string{"build-bot"}, nil, &out); err != nil {
 			t.Fatal(err)
 		}
 	}) + out.String()
@@ -271,7 +285,7 @@ func TestAgentCreate(t *testing.T) {
 		t.Fatalf("this process acts as %s", agent.Profile.Name)
 	}
 
-	if err := agentCreate(context.Background(), agent, []string{"second"}, &out); err == nil || !strings.Contains(err.Error(), "Only a person") {
+	if err := agentCreate(context.Background(), agent, []string{"second"}, nil, &out); err == nil || !strings.Contains(err.Error(), "Only a person") {
 		t.Errorf("an agent made an agent: %v", err)
 	}
 }
@@ -279,7 +293,7 @@ func TestAgentCreate(t *testing.T) {
 func TestAgentCreateNarrowsAndUses(t *testing.T) {
 	env, d := agentWorld(t)
 	captureStdout(t, func() {
-		if err := agentCreate(context.Background(), env, []string{"reader", "--caps", "read", "--use"}, &bytes.Buffer{}); err != nil {
+		if err := agentCreate(context.Background(), env, []string{"reader", "--caps", "read", "--use"}, nil, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -323,7 +337,7 @@ func TestAgentCreateRefusesFirst(t *testing.T) {
 			}
 
 			hasTerminal = func() bool { return !c.noTTY }
-			err := agentCreate(context.Background(), env, c.args, &bytes.Buffer{})
+			err := agentCreate(context.Background(), env, c.args, nil, &bytes.Buffer{})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("got %v, want %q", err, c.want)
 			}
@@ -346,7 +360,7 @@ func TestNoFlagLetsAnAgentSessionMakeOrEndAnAgent(t *testing.T) {
 		for _, flags := range []plugin.ActAs{{}, {AsPerson: true, CrossTenant: true}} {
 			plugin.SetActAs(flags)
 			for _, err := range []error{
-				agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}),
+				agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}),
 				agentRemove(context.Background(), env, []string{"bot-1", "--yes"}, nil, &bytes.Buffer{}),
 				agentAttach(context.Background(), env, []string{"bot-1"}, nil, &bytes.Buffer{}),
 			} {
@@ -376,8 +390,17 @@ func TestAgentCreateRefusedByTheDirectory(t *testing.T) {
 	}{
 		"not an admin, or not their organization": {func(w http.ResponseWriter) {
 			writeCode(w, http.StatusForbidden, "identity_provider_session", "an identity provider session cannot do this")
-		}, "ask an admin for an enrollment URL"},
-		"a directory without this": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, "cannot make agents from a person's sign-in"},
+		}, "Ask an administrator for an enrollment URL"},
+		"as many agents as the organization permits": {func(w http.ResponseWriter) {
+			writeJSONAnswer(w, http.StatusConflict, map[string]any{"error": "too many", "code": "sponsor_seat_limit", "limit": 50})
+		}, "(the limit in acme is 50 agents for each member, and you have reached it). See your agents, and end one that you do not need: parley --profile sso agent list"},
+		"the same without the number": {func(w http.ResponseWriter) {
+			writeCode(w, http.StatusConflict, "sponsor_seat_limit", "no more than 50 agents")
+		}, "(no more than 50 agents). See your agents"},
+		"members make none here": {func(w http.ResponseWriter) {
+			writeJSONAnswer(w, http.StatusConflict, map[string]any{"error": "the limit is 0", "code": "sponsor_seat_limit", "limit": 0})
+		}, "(the limit is 0). This organization may not let its members make agents yet"},
+		"a directory without this": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, "makes no agents from a person's sign-in"},
 		"no token in the answer":   {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{}) }, "without an invitation"},
 		"a flag for a token":       {func(w http.ResponseWriter) { writeJSONAnswer(w, http.StatusOK, map[string]any{"token": "--reset"}) }, "without an invitation"},
 		"an error":                 {func(w http.ResponseWriter) { writeCode(w, http.StatusInternalServerError, "", "broken") }, "broken"},
@@ -385,7 +408,7 @@ func TestAgentCreateRefusedByTheDirectory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env, d := agentWorld(t)
 			d.refuse = c.refuse
-			err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{})
+			err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("got %v, want %q", err, c.want)
 			}
@@ -400,7 +423,7 @@ func TestAgentCreateRefusedByTheDirectory(t *testing.T) {
 func TestAgentCreateThatCannotEnrollCanBeRunAgain(t *testing.T) {
 	env, d := agentWorld(t)
 	d.dead = true
-	err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{})
+	err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{})
 	if !errors.Is(err, enroll.ErrTokenRejected) || !strings.Contains(err.Error(), "run the command again") || strings.Contains(err.Error(), d.tokens[0]) {
 		t.Fatalf("got %v", err)
 	}
@@ -415,54 +438,26 @@ func TestAgentCreateThatCannotEnrollCanBeRunAgain(t *testing.T) {
 
 	d.dead = false
 	captureStdout(t, func() {
-		if err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}); err != nil {
+		if err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}); err != nil {
 			t.Error(err)
 		}
 	})
 }
 
-// The key is there and only the check failed: the agent exists at the
-// directory, so its key stays.
-func TestAgentCreateKeepsAnEnrolledKey(t *testing.T) {
-	env, _ := agentWorld(t)
-	old := enrollAgent
-	t.Cleanup(func() { enrollAgent = old })
-	enrollAgent = func(context.Context, []string) error {
-		path := profile.PathsFor("bot").IdentityPath(profile.File{})
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-
-		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		return errors.New("enrolled but the token exchange failed")
+// The key is there and only the check failed: the seat goes again, so the
+// command can be run again.
+func TestAgentCreateUndoesAnEnrolledSeat(t *testing.T) {
+	env, d := agentWorld(t)
+	d.revokedKeys = true
+	var err error
+	captureStdout(t, func() { err = agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}) })
+	made := d.seats[0]["username"].(string)
+	if err == nil || !strings.Contains(err.Error(), "The agent "+made+" is removed again") || !slices.Contains(d.ended, "members/"+made) {
+		t.Errorf("got %v; ended %v", err, d.ended)
 	}
 
-	err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "parley --profile bot whoami") || !slices.Contains(profile.List(), "bot") {
-		t.Errorf("got %v; profiles %v", err, profile.List())
-	}
-}
-
-func TestGuidedSetupMakesAnAgent(t *testing.T) {
-	do, did := guideWorld(t)
-	_, asked, err := runGuide(t, do, "1\n1\nMy Bot\nmy-bot\n1\n1\n")
-	want := []string{"hosts, parley on", "create statefs-io --directory " + defaultDirectory + " --auth oidc --use", "login", "agent my-bot"}
-	if err != nil || !slices.Equal(*did, want) {
-		t.Fatalf("did %v, %v", *did, err)
-	}
-
-	if !strings.Contains(asked, "make the agent my-bot") || !strings.Contains(asked, "32 characters") {
-		t.Errorf("asked:\n%s", asked)
-	}
-
-	// The person is signed in when the agent is refused, and is told so.
-	do, _ = guideWorld(t)
-	do.Agent = func(context.Context, *prompt, string) error { return errors.New("not an admin") }
-	if _, _, err = runGuide(t, do, "1\n1\nmy-bot\n1\n1\n"); err == nil || !strings.Contains(err.Error(), "you are signed in") {
-		t.Errorf("got %v", err)
+	if now := plugin.EnvFromProcess(); !slices.Equal(profile.List(), []string{"sso"}) || now.Profile.Name != "sso" {
+		t.Errorf("profiles %v; acts with %s", profile.List(), now.Profile.Name)
 	}
 }
 
@@ -494,14 +489,20 @@ func TestAgentCreateSaysWhenASeatWasMade(t *testing.T) {
 	env, d := agentWorld(t)
 	d.lost = true
 	d.seats = []map[string]any{seat("bot-other", "agent", "acct-ana-1", "inv-0")}
-	err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{})
+	err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{})
 	made := d.seats[1]["username"].(string)
-	if err == nil || !strings.Contains(err.Error(), "parley --profile sso agent remove "+made) || strings.Contains(err.Error(), "No agent was made") {
-		t.Errorf("got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "The agent "+made+" is removed again") || strings.Contains(err.Error(), "No agent was made") ||
+		!slices.Equal(d.ended, []string{"invitations/inv-1", "members/" + made}) {
+		t.Errorf("got %v; ended %v", err, d.ended)
+	}
+
+	d.keep = true
+	if err = agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "parley --profile sso agent remove bot-") {
+		t.Errorf("when it cannot be removed: %v", err)
 	}
 
 	d.blind = true
-	if err = agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "could not see") || strings.Contains(err.Error(), "No agent was made") {
+	if err = agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "could not see") || strings.Contains(err.Error(), "No agent was made") {
 		t.Errorf("when it cannot look: %v", err)
 	}
 
@@ -514,8 +515,11 @@ func TestAgentCreateSaysWhenASeatWasMade(t *testing.T) {
 	old := enrollAgent
 	t.Cleanup(func() { enrollAgent = old })
 	ctx, cancel := context.WithCancel(context.Background())
-	enrollAgent = func(ctx context.Context, _ []string) error { cancel(); return ctx.Err() }
-	err = agentCreate(ctx, env, []string{"bot"}, &bytes.Buffer{})
+	enrollAgent = func(ctx context.Context, _ string, _ []string, _ string) (string, error) {
+		cancel()
+		return "", ctx.Err()
+	}
+	err = agentCreate(ctx, env, []string{"bot"}, nil, &bytes.Buffer{})
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "No agent was made") || !slices.Equal(d.ended, []string{"invitations/inv-1"}) {
 		t.Errorf("after ctrl+c: %v, ended %v", err, d.ended)
 	}
@@ -524,7 +528,7 @@ func TestAgentCreateSaysWhenASeatWasMade(t *testing.T) {
 func TestAgentListAndRemove(t *testing.T) {
 	env, d := agentWorld(t)
 	captureStdout(t, func() {
-		if err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}); err != nil {
+		if err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -594,6 +598,16 @@ func TestAgentListAndRemove(t *testing.T) {
 		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
 	}
 
+	// The channels of an agent that is gone stay with its person.
+	d.ended, d.left = nil, 2
+	if out, err = remove(nil, "bens-bot", "--yes"); err != nil || !slices.Equal(d.ended, []string{"members/bens-bot"}) || !strings.Contains(out, "is removed\nIt owned 2 of the channels and recordings here. They stay, and acct-ben can still open them.") {
+		t.Errorf("%v, ended %v:\n%s", err, d.ended, out)
+	}
+
+	if out, err = remove(nil, mine, "--yes"); err != nil || !strings.Contains(out, "They stay, and you can still open them.") {
+		t.Errorf("%v:\n%s", err, out)
+	}
+
 	// A seat that owns channels stays, and cannot sign in again.
 	d.ended, d.owns, d.keys = nil, true, d.keys[:2]
 	out, err = remove(nil, "bens-bot", "--yes")
@@ -615,7 +629,7 @@ func TestAgentListWithNone(t *testing.T) {
 func TestAgentRemoveTakesTheDirectorysNameFirst(t *testing.T) {
 	env, d := agentWorld(t)
 	captureStdout(t, func() {
-		if err := agentCreate(context.Background(), env, []string{"bot"}, &bytes.Buffer{}); err != nil {
+		if err := agentCreate(context.Background(), env, []string{"bot"}, nil, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	})

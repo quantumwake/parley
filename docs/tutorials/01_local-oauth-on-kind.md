@@ -210,7 +210,7 @@ one command only:  parley --profile <name> whoami
 * tutorial  (Tutorial)  admin
 ```
 
-The lines after `admin` say what kind of identity this is (a person, signed in at the identity provider) and the commands that list and switch organizations and profiles. `parley tui` shows the same on its 4 PROFILES screen.
+The lines after `admin` say what kind of identity this is (a person, signed in at the identity provider) and the commands that list and switch organizations and profiles. `parley tui` shows the same on its ACCOUNTS tab (2).
 
 Your name in statefs is `acct-<your email's local part>-<hash>`. It is the same in every organization you join.
 

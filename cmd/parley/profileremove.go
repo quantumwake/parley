@@ -32,6 +32,12 @@ func profileRemove(args []string, p *prompt, out io.Writer) error {
 		return fmt.Errorf("parley uses %s here (chosen by %s). Choose another profile first: parley profile use <name>", name, plugin.CurrentProfile().ChosenBy())
 	}
 
+	if used := profile.UsedBy(name, ownSession(), mustGetwd()); used != "" {
+		if err := notForAgent("profile " + name + ", which " + used + " uses,"); err != nil {
+			return err
+		}
+	}
+
 	if !*yes {
 		if p == nil {
 			return errors.New("profile remove asks first, so it needs a terminal. To go ahead without one, add --yes")

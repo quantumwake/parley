@@ -2,7 +2,7 @@ package tui
 
 // newprofile.go makes a profile by asking: which statefs, how to sign in,
 // and a name. It opens by itself when this machine has no profile yet, and
-// with n on the PROFILES screen.
+// with n on the ACCOUNTS tab.
 //
 // Every question comes before the first change, and the last screen says
 // what will happen and the commands that do the same. Then the TUI runs
@@ -44,6 +44,7 @@ const (
 	stepSignIn
 	stepURL
 	stepName
+	stepPlace
 	stepOnFor
 	stepReview
 	stepRunning
@@ -51,13 +52,20 @@ const (
 	stepDone
 )
 
-// The answers of stepSignIn and stepOnFor, by position.
+// The answers of stepSignIn, stepPlace and stepOnFor, by position.
 const (
 	signAgent = iota
 	signAttach
 	signLogin
 	signKey
 	signLater
+)
+
+const (
+	placeProject = iota
+	placeTerminal
+	placeMachine // only the person can choose it
+	placeNowhere // not on a first run
 )
 
 const (
@@ -90,8 +98,8 @@ type wizard struct {
 	name       string
 	person     string // the profile that makes the agent; "" when no agent is made
 	havePerson bool   // this machine has it already
+	place      int
 	onFor      int
-	setDefault bool
 
 	plan []action
 	at   int    // the action that runs, or that failed
@@ -112,12 +120,14 @@ func (w wizard) options() []option {
 		}
 	case stepSignIn:
 		return []option{
-			{label: "Log in, then make a new agent for this machine", note: "it has its own seat, tied to you; you must be the admin of your organization"},
+			{label: "Log in, then make a new agent", note: "it has its own seat and key, and it is tied to you"},
 			{label: "Log in, then use an agent I already have", note: "parley shows your agents after the login"},
 			{label: "Log in as myself", note: "opens your browser; agents here act with your own account"},
 			{label: "Use an enrollment URL", note: "from your organization's admin"},
 			{label: "Later", note: "make the profile now, sign in another time"},
 		}
+	case stepPlace:
+		return w.places()
 	case stepOnFor:
 		return []option{
 			{label: "All agent sessions on this machine"},
@@ -127,6 +137,89 @@ func (w wizard) options() []option {
 	}
 
 	return nil
+}
+
+// places are the three answers of `parley login`, in the same words.
+func (w wizard) places() []option {
+	dir, home := w.projectDir()
+	project := option{label: "This project: " + dir, note: "it is used again next time"}
+	if home || dir == "" {
+		project = option{label: "One project", closed: "not possible here; for this, start parley tui in the project"}
+	}
+
+	terminal := option{label: "This terminal session only", note: "the choice ends with the session"}
+	if _, ok := plugin.ThisTerminal(); !ok {
+		terminal.closed = "not possible here; parley cannot tell which terminal this is"
+	}
+
+	out := []option{project, terminal, {label: "All agents on this machine", note: "it becomes the default"}}
+	if !w.first {
+		out = append(out, option{label: "Nowhere yet", note: "choose it later, on the ACCOUNTS tab"})
+	}
+
+	return out
+}
+
+// projectDir is where the commands of the plan put the choice: the agent
+// commands take the root of the repository, `profile use` this directory.
+// home is true for the home directory, which is no project.
+func (w wizard) projectDir() (dir string, home bool) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+
+	if w.person != "" {
+		dir = profile.PinDir(dir)
+	}
+
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return dir, false
+	}
+
+	a, aerr := os.Stat(dir)
+	b, berr := os.Stat(h)
+	return dir, aerr == nil && berr == nil && os.SameFile(a, b)
+}
+
+// placeFlag is the answer as a flag. The machine has none in `profile use`.
+func (w wizard) placeFlag() []string {
+	switch w.place {
+	case placeProject:
+		return []string{"--project"}
+	case placeTerminal:
+		return []string{"--session"}
+	case placeMachine:
+		if w.person != "" {
+			return []string{"--default"}
+		}
+	}
+
+	return nil
+}
+
+func (w wizard) placeSays() string {
+	switch w.place {
+	case placeProject:
+		dir, _ := w.projectDir()
+		if profile.IsMainCheckout(dir) {
+			return "use it in " + dir + ", and in its worktrees from their next command"
+		}
+
+		return "use it in " + dir
+	case placeTerminal:
+		return "use it for the agents that you start in this terminal, until you close it"
+	case placeMachine:
+		says := "use it for all agents on this machine, as the default"
+		if now, err := profile.Select(profile.Inputs{}); err == nil && !now.Legacy() {
+			says += ". The default is " + now.Name + " now"
+		}
+
+		return says
+	}
+
+	return "not use it anywhere yet"
 }
 
 func (w wizard) auth() string {
@@ -169,7 +262,13 @@ func (m model) newProfile(first bool) model {
 		return m
 	}
 
-	m.wiz = &wizard{first: first, setDefault: first}
+	// An agent can have a terminal. These questions are not for it.
+	if host := plugin.AgentHost(); host != "" {
+		m.view, m.flash = viewIdentities, "this is an agent session ("+host+"): a person makes a profile, with parley tui in their own terminal"
+		return m
+	}
+
+	m.wiz = &wizard{first: first}
 	m.view, m.flash, m.err = viewIdentities, "", ""
 	return m
 }
@@ -257,11 +356,6 @@ func (m model) wizardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.wiz = &w
 		return m, cmd
 	case stepReview:
-		if msg.String() == "d" && !w.first {
-			w.setDefault = !w.setDefault
-			m.wiz = &w
-		}
-
 		if msg.Type == tea.KeyEnter {
 			return m.runPlan(w)
 		}
@@ -342,6 +436,11 @@ func (m model) answerChoice(w wizard, pick int) *wizard {
 
 		w.name = m.setup.Name(w.directory, w.auth())
 		return w.to(stepName)
+	case stepPlace:
+		w.place = pick
+		if w.first {
+			return w.to(stepOnFor)
+		}
 	case stepOnFor:
 		w.onFor = pick
 	}
@@ -387,6 +486,11 @@ func (m model) answerText(w wizard, s string) *wizard {
 	}
 
 	w.name = s
+	if w.signIn != signLater {
+		return w.to(stepPlace)
+	}
+
+	w.place = placeNowhere // it cannot act before its sign-in
 	if w.first {
 		return w.to(stepOnFor)
 	}
@@ -444,14 +548,11 @@ func (m model) wizardBack(w wizard) model {
 	}
 
 	m.wiz = nil
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	if w.step == stepFailed {
 		m.flash = "profile " + w.name + " is not signed in; l on it tries again"
 		if w.person != "" {
 			m.flash = "the agent for " + w.name + " is not ready; n tries again"
-			if w.setDefault && !w.havePerson {
-				m.flash = "the agent for " + w.name + " is not ready, so agents here use your account (" + w.person + "); n tries again"
-			}
 		}
 	}
 
@@ -478,19 +579,19 @@ func (w wizard) actions() []action {
 
 	if w.existing == "" {
 		args := []string{"profile", "create", w.name, "--directory", w.directory, "--auth", w.auth()}
-		if w.setDefault {
-			args = append(args, "--use")
-		}
-
 		out = append(out, action{says: "making the profile", args: args})
 	}
 
 	as := []string{"--profile", w.name}
 	switch w.signIn {
 	case signLogin:
-		out = append(out, action{says: "signing in", args: append(as, "login"), terminal: true})
+		out = append(out, action{says: "signing in", args: append(as, "login", "--no-guide"), terminal: true})
 	case signKey:
 		out = append(out, action{says: "enrolling the key", args: append(as, "enroll"), env: []string{"PARLEY_ENROLL_URL=" + w.enrollURL}, terminal: true})
+	}
+
+	if w.existing == "" && w.place != placeNowhere {
+		out = append(out, action{says: "putting the profile to use", args: append([]string{"profile", "use", w.name}, w.placeFlag()...)})
 	}
 
 	if w.signIn != signLater {
@@ -500,19 +601,14 @@ func (w wizard) actions() []action {
 	return out
 }
 
-// agentActions signs the person in and lets them make the agent. When an
-// agent is to be the default, the person is it first: if the agent is then
-// refused, this machine still has a sign-in that works.
+// agentActions signs the person in and lets them make the agent. Only the
+// agent is put to use: the person did not choose their own account for that.
 func (w wizard) agentActions() []action {
 	var out []action
-	var use []string
-	if w.setDefault {
-		use = []string{"--use"}
-	}
-
+	use := w.placeFlag()
 	if !w.havePerson {
 		args := []string{"profile", "create", w.person, "--directory", w.directory, "--auth", profile.AuthOIDC}
-		out = append(out, action{says: "making your profile", args: append(args, use...)})
+		out = append(out, action{says: "making your profile", args: args})
 	}
 
 	seat := action{says: "making the agent", args: append([]string{"--profile", w.person, "agent", "create", w.name}, use...), terminal: true}
@@ -521,7 +617,7 @@ func (w wizard) agentActions() []action {
 	}
 
 	return append(out,
-		action{says: "signing in", args: []string{"--profile", w.person, "login"}, terminal: true},
+		action{says: "signing in", args: []string{"--profile", w.person, "login", "--no-guide"}, terminal: true},
 		seat,
 		action{says: "checking who the agent is", args: []string{"--profile", w.name, "whoami"}})
 }
@@ -563,7 +659,7 @@ func (m model) wizardRan(msg ranMsg) (tea.Model, tea.Cmd) {
 
 	w.step, w.enrollURL, w.plan = stepDone, "", nil
 	m.wiz = &w
-	m.ids = identityRows(m.env, m.channelEnv())
+	m = m.readAccounts()
 	return m, nil
 }
 
@@ -572,7 +668,7 @@ func (m model) wizardFinish(w wizard) (tea.Model, tea.Cmd) {
 	m.wiz, m.leaving = nil, w.first
 	if w.name == m.env.Profile.Label() {
 		m = m.reloaded()
-		m.ids = identityRows(m.env, m.channelEnv())
+		m = m.readAccounts()
 		return m, loadList(m.channelEnv())
 	}
 
@@ -627,6 +723,13 @@ func (m model) wizardView(width int) string {
 		if have := m.setup.Have(w.directory, w.auth()); have != "" {
 			line(dim.Render("You already have " + have + " for this. A second profile has its own sign-in. Press esc to go back."))
 		}
+	case stepPlace:
+		switch w.signIn {
+		case signLogin:
+			line("Where is your account used?")
+		default:
+			line("Where is this agent used?")
+		}
 	case stepOnFor:
 		line("Which agent sessions is parley on for?")
 		line(dim.Render("parley records the sessions it is on for, so your agents and you can read them later."))
@@ -642,7 +745,7 @@ func (m model) wizardView(width int) string {
 	case stepDone:
 		line(green.Render("✓ " + w.name + " is ready."))
 		if w.signIn == signLater {
-			line("To sign in later, choose it on the PROFILES screen and press l.")
+			line("To sign in later, choose it on the ACCOUNTS tab and press l.")
 		} else {
 			m.saidLines(w, width, line)
 		}
@@ -733,10 +836,6 @@ func (m model) reviewLines(w wizard, width int, line func(string)) {
 		}
 	}
 
-	if w.setDefault {
-		line("  • use it for everything on this machine")
-	}
-
 	switch w.signIn {
 	case signLogin:
 		line("  • open your browser to sign in")
@@ -744,10 +843,7 @@ func (m model) reviewLines(w wizard, width int, line func(string)) {
 		line("  • make a key on this machine and enroll it")
 	}
 
-	if !w.first {
-		line("")
-		line(dim.Render("  d: use it for everything on this machine (now " + onOff(w.setDefault) + ")"))
-	}
+	line("  • " + w.placeSays())
 
 	line("")
 	line(dim.Render("The same in a terminal:"))

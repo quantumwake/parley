@@ -7,8 +7,11 @@ package gate
 // the commands after it.
 
 import (
+	"maps"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -24,15 +27,33 @@ type Simple struct {
 	// does not see: xargs reads them from its input, find -exec puts in the
 	// names of files.
 	Added bool
+	// Repeats says that watch runs it again and again.
+	Repeats bool
+	// Writes says that its output goes to a file.
+	Writes bool
 }
 
-// Program is the base name of the program, or "" when it is not known.
+// plainProgram is the last part of a path that names a program.
+var plainProgram = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
+
+// Program is the base name of the program, or "" when it is not known. The
+// directory may be a variable: "$HOME/bin/tool" is tool.
 func (s Simple) Program() string {
-	if len(s.Args) == 0 || s.Args[0].Dynamic {
+	if len(s.Args) == 0 {
 		return ""
 	}
 
-	base := path.Base(strings.ReplaceAll(s.Args[0].Text, `\`, "/"))
+	text := s.Args[0].Text
+	if s.Args[0].Dynamic {
+		i := strings.LastIndexByte(s.Args[0].Tail, '/')
+		if i < 0 || !plainProgram.MatchString(s.Args[0].Tail[i+1:]) {
+			return ""
+		}
+
+		text = s.Args[0].Tail[i+1:]
+	}
+
+	base := path.Base(strings.ReplaceAll(text, `\`, "/"))
 	return strings.TrimSuffix(strings.ToLower(base), ".exe")
 }
 
@@ -110,14 +131,14 @@ func takeAssignments(words []Word, env map[string]Word) []Word {
 	return words
 }
 
-// assignment reads NAME=value. The name must be plain text.
+// assignment reads NAME=value and NAME+=value. The name must be plain text.
 func assignment(w Word) (string, Word, bool) {
 	eq := strings.IndexByte(w.Text, '=')
 	if eq <= 0 {
 		return "", Word{}, false
 	}
 
-	name := w.Text[:eq]
+	name := strings.TrimSuffix(w.Text[:eq], "+")
 	if !isName(name) {
 		return "", Word{}, false
 	}
@@ -154,7 +175,7 @@ var wrappers = map[string]string{
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "fish": true}
 
 func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth int) ([]Simple, string, error) {
-	cmd := Simple{Env: env, Args: words, Dir: dir}
+	cmd := Simple{Env: env, Args: words, Dir: dir, Writes: seg.Writes}
 	prog := cmd.Program()
 	switch {
 	case prog == "cd" || prog == "pushd":
@@ -180,7 +201,7 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 
 	opts, ok := wrappers[prog]
 	if !ok {
-		return []Simple{cmd}, dir, nil
+		return append(commandsInVars(cmd, depth), cmd), dir, nil
 	}
 
 	rest, wdir, script := unwrap(prog, opts, words[1:], dir, env)
@@ -193,6 +214,16 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 		return nil, dir, nil
 	}
 
+	// watch gives its words to a shell, as one script.
+	if prog == "watch" && !rest[0].Dynamic {
+		cmds, _, err := evalCmd(rest, wdir, env, depth)
+		for i := range cmds {
+			cmds[i].Repeats = true
+		}
+
+		return cmds, dir, err
+	}
+
 	// A wrapper's own directory (env -C) is for the command it runs only.
 	cmds, _, err := expandCmd(rest, seg, wdir, env, depth)
 	if prog == "xargs" {
@@ -202,6 +233,54 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 	}
 
 	return cmds, dir, err
+}
+
+// holdsCommand says whether programs run the value of a variable: a pager, an
+// editor, a browser and the like.
+func holdsCommand(name string) bool {
+	switch name {
+	case "EDITOR", "VISUAL", "BROWSER", "LESSOPEN", "LESSCLOSE", "RSYNC_RSH", "KUBECTL_EXTERNAL_DIFF":
+		return true
+	}
+
+	return strings.HasSuffix(name, "PAGER") || strings.HasSuffix(name, "_EDITOR") || strings.HasSuffix(name, "_COMMAND") || strings.HasSuffix(name, "_ASKPASS")
+}
+
+// commandsInVars answers the commands that stand in the variables of cmd, in
+// front of it or as the words of export. They run later, once or many times, so
+// no approval counts for them.
+func commandsInVars(cmd Simple, depth int) []Simple {
+	vars := map[string]Word{}
+	for name, value := range cmd.Env {
+		vars[name] = value
+	}
+
+	switch cmd.Program() {
+	case "export", "declare", "typeset":
+		for _, w := range cmd.Args[1:] {
+			if name, value, ok := assignment(w); ok {
+				vars[name] = value
+			}
+		}
+	}
+
+	var out []Simple
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		value := vars[name]
+		if !holdsCommand(name) || harmlessVar(name, value) {
+			continue
+		}
+
+		cmds, err := parseIn(value.Text, cmd.Dir, nil, depth+1)
+		if err != nil {
+			// It cannot be read: a gated tool at its start is enough.
+			cmds = append(cmds, Simple{Args: []Word{{Text: name}, {Text: value.Text}}, Dir: cmd.Dir})
+		}
+
+		out = append(out, cmds...)
+	}
+
+	return out
 }
 
 // findExec answers find itself, and each command of its -exec, -execdir,
@@ -277,7 +356,7 @@ func unwrap(prog, opts string, words []Word, dir string, env map[string]Word) (r
 		}
 	}
 
-	if prog == "env" {
+	if prog == "env" || prog == "sudo" {
 		words = takeAssignments(words, env)
 	}
 
@@ -332,6 +411,9 @@ func shellCmd(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
 	for i := 0; i < len(args); i++ {
 		t := args[i].Text
 		switch {
+		case seg.ProcSub && (t == "--" || args[i].Dynamic):
+			cmd.Unreadable = cmd.Program() + " reads its script from a process substitution"
+			return []Simple{cmd}, cmd.Dir, nil
 		case t == "-o" || t == "+o":
 			i++ // the option's name
 			continue

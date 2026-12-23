@@ -1,14 +1,14 @@
 package tui
 
-// account.go — the ACCOUNT screen: how this profile signs in, as whom,
-// in which organization, and the keys that change it.
+// account.go — the Sign-in box of the ACCOUNTS tab: how the profile in use
+// signs in, as whom, in which organization, and the keys that change it.
 //
 // For a profile that signs in at an identity provider (auth oidc):
 //
 //	l  sign in: the profile's flow (device code, or the browser), the
 //	   address and code drawn in a panel, polled until approved; then the
 //	   organization is settled, as `parley login` does
-//	x  sign out, as `parley logout` does (asks first)
+//	s  sign out, as `parley logout` does (asks first)
 //	o  the account's organizations; enter uses one, as `parley org use`
 //
 // The work is not done here. cmd/parley hands in Account: the functions
@@ -25,8 +25,11 @@ package tui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,10 +37,11 @@ import (
 
 	"github.com/quantumwake/parley/pkg/oidcauth"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/tui/widget"
 )
 
-// Account is what the ACCOUNT screen runs. A nil func is an action this
+// Account is what the Sign-in box of the ACCOUNTS tab runs. A nil func is an action this
 // build does not offer.
 type Account struct {
 	// Login is `parley login`: the profile's flow, then the organization.
@@ -64,7 +68,7 @@ type signIn struct {
 	before time.Time // the stored sign-in's expiry when it started: a new sign-in changes it
 }
 
-// accountState is the ACCOUNT screen's own state.
+// accountState is the Sign-in box's own state.
 type accountState struct {
 	signIn   *signIn      // the panel, while a sign-in runs or just ended
 	orgs     []plugin.Org // the organization list, once o loaded it
@@ -269,6 +273,10 @@ func (m model) accountUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 	case accountDoneMsg:
+		if m.as.orgsOpen {
+			m.cursor = 0 // the cursor was on the organizations: back on a row
+		}
+
 		m.as.busy, m.as.orgsOpen = "", false
 		if msg.err != nil {
 			m.err = msg.what + ": " + msg.err.Error()
@@ -290,7 +298,7 @@ func (m model) accountUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// accountKey is a key on the ACCOUNT screen; ok is false for a key the
+// accountKey is a key in the Sign-in box; ok is false for a key the
 // screen leaves to the global ones.
 func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	key := msg.String()
@@ -316,16 +324,8 @@ func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 
+	// l, s and o start these from the ACCOUNTS tab (accountsKey).
 	switch {
-	case key == "l":
-		next, cmd := m.startSignIn()
-		return next, cmd, true
-	case key == "x":
-		m.as.confirm, m.as.signIn = true, nil
-		return m, nil, true
-	case key == "o":
-		next, cmd := m.loadOrgs()
-		return next, cmd, true
 	case msg.Type == tea.KeyEsc && (m.as.orgsOpen || m.as.signIn != nil):
 		m.as.orgsOpen, m.as.signIn = false, nil
 		return m, nil, true
@@ -337,12 +337,14 @@ func (m model) accountKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// accountPanel draws the ACCOUNT screen.
+// accountPanel is the body of the Sign-in box.
 func (m model) accountPanel(width int) string {
 	env := m.env
+	if env.Profile.Err != nil {
+		return refusedProfile(env.Profile, width)
+	}
+
 	var b strings.Builder
-	b.WriteString(bright.Render("ACCOUNT") + dim.Render("  how this profile signs in, as whom, and where") + "\n")
-	b.WriteString(rule.Render(strings.Repeat("─", max(20, min(width, 110)))) + "\n")
 	row := func(k, v string) { b.WriteString("  " + cellPlain(k, 14) + v + "\n") }
 	row("profile", amber.Render(env.Profile.Label())+dim.Render(" ("+plugin.AuthKind(env)+")"))
 	row("directory", orNone(env.Directory))
@@ -360,7 +362,7 @@ func (m model) accountPanel(width int) string {
 	b.WriteString("\n")
 	switch {
 	case m.as.signIn != nil:
-		b.WriteString(indentBlock(m.as.signIn.panel.View(min(width, 110)-2, time.Now(), m.theme), "  ") + "\n")
+		b.WriteString(indentBlock(m.as.signIn.panel.View(boxInner(width)-2, time.Now(), m.theme), "  ") + "\n")
 	case m.as.confirm:
 		b.WriteString(amber.Render("  sign out of "+env.Profile.Label()+"? y signs out, any other key keeps the sign-in") + "\n")
 	case m.as.orgsOpen:
@@ -368,6 +370,82 @@ func (m model) accountPanel(width int) string {
 	}
 
 	return b.String()
+}
+
+// profileName is the name of a profile for a person: its own name even when
+// it cannot be used (Label says "refused:<name>").
+func profileName(p plugin.Profile) string {
+	if p.Err != nil && p.Name != "" {
+		return p.Name
+	}
+
+	return p.Label()
+}
+
+// refusedProfile says why the profile in use cannot be used, and what to do.
+// The usual case: a project file (.parley-profile) names a profile that this
+// machine does not have.
+func refusedProfile(p plugin.Profile, width int) string {
+	name := profileName(p)
+	where := "This session"
+	switch p.Source {
+	case profile.SourceProject:
+		where = "This folder"
+	case profile.SourceDefault:
+		where = "This machine"
+	case profile.SourceEnv, profile.SourceFlag:
+		where = "This command"
+	}
+
+	pin := shortPath(p.Pin)
+	if pin != "" {
+		where += " (" + pin + ")"
+	}
+
+	say := where + " asks for the profile " + name + ", and it cannot be used: " + firstLine(p.Err.Error()) + "."
+	if errors.Is(p.Err, profile.ErrNotFound) {
+		say = where + " asks for the profile " + name + ", and this machine has no profile with that name."
+	}
+
+	var b strings.Builder
+	for _, l := range wrapWords(say, boxInner(width)-4) {
+		b.WriteString("  " + amber.Render(l) + "\n")
+	}
+
+	b.WriteString("\n" + dim.Render("  What you can do:") + "\n")
+	b.WriteString("  " + keyLine([2]string{"n", "make a profile named " + name}) + "\n")
+	b.WriteString("  " + keyLine([2]string{"p", "on another profile: use it in this project instead"}) + "\n")
+	if p.Pin != "" && p.Source == profile.SourceProject {
+		b.WriteString("  " + dim.Render("or remove "+pin+": then the machine default is used") + "\n")
+	}
+
+	return b.String()
+}
+
+// shortPath is path for a person: the file name alone when it is in this
+// folder, else with ~ for the home folder.
+func shortPath(path string) string {
+	if path == "" {
+		return ""
+	}
+
+	if dir, err := os.Getwd(); err == nil && samePath(filepath.Dir(path), dir) {
+		return filepath.Base(path)
+	}
+
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(path, home)
+	}
+
+	return path
+}
+
+// samePath says that a and b name one folder, through links (/var is
+// /private/var on macOS).
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
 
 // keypairRows is an enrolled-key profile: its identity, and how to enrol.
@@ -378,9 +456,9 @@ func (m model) keypairRows(width int) string {
 	b.WriteString("  " + cellPlain("identity", 14) + amber.Render(orNone(user)) + dim.Render("  "+orNone(name)) + "\n")
 	b.WriteString("  " + cellPlain("key file", 14) + dim.Render(orNone(env.IdentityPath)) + "\n")
 	b.WriteString("  " + cellPlain("tenant", 14) + orNone(env.Tenant) + "\n\n")
-	b.WriteString(dim.Render("  This profile signs in with an enrolled key, not a sign-in. To enrol an identity:") + "\n")
+	b.WriteString(dim.Render("  This profile signs in with an enrolled key. To enrol one more:") + "\n")
 	b.WriteString("    parley enroll <url>" + dim.Render("   (the link an admin or the console gives you)") + "\n")
-	b.WriteString(dim.Render("  The identities enrolled here are on screen 4.") + "\n")
+	b.WriteString(dim.Render("  The identities enrolled here are in the Profiles box.") + "\n")
 	return b.String()
 }
 

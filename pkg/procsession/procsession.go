@@ -36,6 +36,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,6 +134,41 @@ func Self() (string, Owner) {
 	})
 
 	return selfID, selfOwner
+}
+
+// maxAbove bounds the walk; a real one is a handful of processes.
+const maxAbove = 64
+
+// Above are the derived ids of the processes above this one, the nearest
+// first. An agent runs its commands and hooks without a terminal, so Self is
+// no help there, but the shell of the terminal tab that the agent was started
+// in is one of these. A process that was detached has lost them. Empty on a
+// system where a parent or its start time cannot be read.
+var Above = sync.OnceValue(func() []string {
+	var ids []string
+	machine := machineID()
+	for pid := os.Getppid(); canOwn(pid) && len(ids) < maxAbove; pid = parentOf(pid) {
+		start, ok := startTime(pid)
+		if !ok {
+			break
+		}
+
+		ids = append(ids, ID(machine, pid, start))
+	}
+
+	return ids
+})
+
+// Terminal is the derived id of the terminal session that this process runs
+// in: the tab's shell. ok is false with no terminal, and where a process that
+// starts later in the same tab could not find the id with Above.
+func Terminal() (id string, ok bool) {
+	if !hasControllingTTY() {
+		return "", false
+	}
+
+	id, _ = Self()
+	return id, slices.Contains(Above(), id)
 }
 
 // Alive says the owner still runs: its pid answers and, when its start

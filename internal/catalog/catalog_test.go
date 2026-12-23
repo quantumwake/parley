@@ -17,7 +17,7 @@ func names(cs []Command) []string {
 
 func TestSearchPutsTheBestFirst(t *testing.T) {
 	for _, c := range []struct{ typed, first string }{
-		{"pro", "profile list"},
+		{"pro", "accounts profile"},
 		{"profile cr", "profile create"},
 		{"list", "list"},
 		{"create", "create"},
@@ -25,6 +25,8 @@ func TestSearchPutsTheBestFirst(t *testing.T) {
 		{"make channel", "create"},
 		{"prfcr", "profile create"},
 		{"  Profile   USE ", "profile use"},
+		{"use pro", "accounts use"},
+		{"setup auto", "setup auto"},
 	} {
 		got := Search(c.typed)
 		if len(got) == 0 || got[0].Name != c.first {

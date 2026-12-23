@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/quantumwake/parley/pkg/clientver"
 )
 
 // RefreshSkew is how long before the id_token's exp it is treated as
@@ -121,7 +123,7 @@ func New(cfg Config, profileDir string, opts ...Option) (*Client, error) {
 	c := &Client{
 		cfg:    cfg,
 		store:  newStore(profileDir),
-		http:   &http.Client{Timeout: 30 * time.Second, Transport: pinnedTransport()},
+		http:   &http.Client{Timeout: 30 * time.Second, Transport: clientver.Wrap(pinnedTransport())},
 		pinned: true,
 		open:   OpenBrowser,
 		prompt: os.Stderr,

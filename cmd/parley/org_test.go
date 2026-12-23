@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -27,6 +30,8 @@ type fakeAccounts struct {
 	closed   bool     // sign-up closed and no account: 403 signup_closed
 	signup   string   // the policy that refusal names: "invite", "closed", "" (older)
 	mapped   []string // seats the provider's claims give
+	refused  string   // a tenant whose exchange answers 401
+	answers  string   // a tenant that each exchange answers for, as an older directory
 	invites  map[string]plugin.Org
 
 	mu        sync.Mutex
@@ -103,7 +108,14 @@ func (f *fakeAccounts) exchange(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(candidates)
 
 	tenant := body["tenant"]
+	if f.answers != "" {
+		tenant = f.answers
+	}
+
 	switch {
+	case tenant != "" && tenant == f.refused:
+		writeCode(w, http.StatusUnauthorized, "", "invalid credentials")
+		return
 	case len(candidates) == 0 && f.closed && f.signup == "invite":
 		f.signupClosed(w)
 		return
@@ -528,4 +540,248 @@ func TestLoginUnderATenantOverride(t *testing.T) {
 	if err := settleOrg(context.Background(), env, "globex", nil, &out); err == nil || !strings.Contains(err.Error(), "STATEFS_TENANT=acme") || profileTenant(t) != "" {
 		t.Fatalf("--org globex under the override: %v, tenant %q", err, profileTenant(t))
 	}
+}
+
+// The organization of a profile is for a person or a script. An agent works
+// in another one for its own session only.
+func TestAnAgentChoosesTheOrganizationOfItsOwnSession(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}, {Slug: "globex"}}}
+	var asked []string
+	env := accountsWorldAt(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		f.ServeHTTP(w, r)
+	}), "acme")
+	ctx := context.Background()
+	var out bytes.Buffer
+	agent := func(sid string) plugin.Env {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+		return plugin.EnvFromProcess()
+	}
+
+	env = agent("s-own")
+	if err := orgUse(ctx, env, []string{"globex"}, &out); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "org use globex --session") || len(asked) != 0 {
+		t.Errorf("for the profile: %v, %v", err, asked)
+	}
+
+	for _, args := range [][]string{{"create", "Initech"}, {"join", "pi_good"}} {
+		if err := cmdOrg(ctx, args); !errors.Is(err, plugin.ErrActAsRefused) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+
+	if err := cmdLogin(ctx, []string{"--org", "globex", "--no-guide"}); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "--session") {
+		t.Errorf("login --org: %v", err)
+	}
+
+	if profileTenant(t) != "acme" {
+		t.Fatalf("the profile is in %s", profileTenant(t))
+	}
+
+	if err := orgUse(ctx, env, []string{"initech", "--session"}, &out); err == nil || strings.Contains(err.Error(), "did not let") || slices.Contains(f.exchanged, "initech") {
+		t.Errorf("an organization of nobody: %v", err)
+	}
+
+	if err := orgUse(ctx, env, []string{"--session", "globex"}, &out); err != nil || profileTenant(t) != "acme" {
+		t.Fatalf("its own session: %v, the profile is in %s", err, profileTenant(t))
+	}
+
+	if a, by := plugin.ActingEnvBy(agent("s-own")); a.Tenant != "globex" || by != plugin.PinnedBySessionOrg {
+		t.Errorf("its own session acts in %s (%s)", a.Tenant, by)
+	}
+
+	c, err := whoamiEnv(agent("s-own"), map[string]bool{}, env.Directory, env.IdentityPath, "acme")
+	if err != nil || c.env.Tenant != "globex" || c.org != plugin.PinnedBySessionOrg {
+		t.Errorf("whoami: %+v, %v", c, err)
+	}
+
+	if h := switchHints(env); !slices.ContainsFunc(h, func(h switchHint) bool { return strings.HasSuffix(h.cmd, "org use <slug> --session") }) {
+		t.Errorf("the hint for an agent: %v", h)
+	}
+
+	if a, by := plugin.ActingEnvBy(agent("s-other")); a.Tenant != "acme" || by != "" {
+		t.Errorf("another session acts in %s (%s)", a.Tenant, by)
+	}
+
+	out.Reset()
+	if err := runOrg(ctx, agent("s-own"), "list", nil, &out); err != nil || !strings.Contains(out.String(), "* globex") {
+		t.Errorf("org list: %v\n%s", err, out.String())
+	}
+
+	// The organization of the profile takes the pin away.
+	if err := orgUse(ctx, agent("s-own"), []string{"acme", "--session"}, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if a, by := plugin.ActingEnvBy(agent("s-own")); a.Tenant != "acme" || by != "" {
+		t.Errorf("back: %s (%s)", a.Tenant, by)
+	}
+
+	// A script changes the profile, and chooses for a session too.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("PARLEY_SESSION", "s-script")
+	script := plugin.EnvFromProcess()
+	if err := orgUse(ctx, script, []string{"globex", "--session"}, &out); err != nil || profileTenant(t) != "acme" {
+		t.Errorf("a script, one session: %v", err)
+	}
+
+	if err := orgUse(ctx, script, []string{"globex"}, &out); err != nil || profileTenant(t) != "globex" {
+		t.Errorf("a script: %v, %s", err, profileTenant(t))
+	}
+}
+
+// Two organizations of one sign-in keep two records of the seat.
+func TestTheSeatOfEachOrganizationHasItsOwnRecord(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}, {Slug: "globex"}}}
+	env := accountsWorld(t, f, "acme")
+	other := env
+	other.Tenant = "globex"
+	for _, e := range []plugin.Env{env, other} {
+		if _, err := plugin.LearnSeat(context.Background(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seats, _ := filepath.Glob(filepath.Join(env.DataDir, "oidc-seat*.json"))
+	if len(seats) != 2 {
+		t.Errorf("records: %v", seats)
+	}
+
+	if err := plugin.ForgetSignIn(env); err != nil {
+		t.Fatal(err)
+	}
+
+	if seats, _ := filepath.Glob(filepath.Join(env.DataDir, "oidc-seat*.json")); len(seats) != 0 {
+		t.Errorf("after the sign-out: %v", seats)
+	}
+}
+
+// A login in an agent session does not choose the organization of the
+// profile either, also when the account has only one.
+func TestALoginOfAnAgentLeavesTheOrganization(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
+	accountsWorld(t, f, "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	env := plugin.EnvFromProcess()
+	if err := settleOrg(context.Background(), env, "", nil, &bytes.Buffer{}); !errors.Is(err, plugin.ErrActAsRefused) || profileTenant(t) != "" {
+		t.Errorf("%v, the profile is in %q", err, profileTenant(t))
+	}
+}
+
+// A sign-out of a profile that something else uses is the person's.
+func TestAnAgentDoesNotSignOutAProfileInUse(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
+	accountsWorld(t, f, "acme")
+	if err := profile.UseDefault("sso"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	if err := cmdLogout(context.Background(), nil); !errors.Is(err, plugin.ErrActAsRefused) || !strings.Contains(err.Error(), "the machine default") {
+		t.Errorf("%v", err)
+	}
+
+	if st, err := plugin.SignInStatus(plugin.EnvFromProcess()); err != nil || !st.SignedIn {
+		t.Errorf("signed out: %+v, %v", st, err)
+	}
+}
+
+// The pin of a session holds only what the directory proved, for that session.
+func TestTheSessionPinHoldsOnlyWhatIsProved(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}, {Slug: "globex"}}, refused: "globex"}
+	accountsWorld(t, f, "")
+	if err := errors.Join(profile.UseDefault("sso"), setProfileTenant("acme")); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	var out bytes.Buffer
+	agent := func(sid string) plugin.Env {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+		return plugin.EnvFromProcess()
+	}
+	in := func(sid string) string { a, _ := plugin.ActingEnvBy(agent(sid)); return a.Tenant }
+
+	// The exchange fails: nothing is saved.
+	if err := orgUse(ctx, agent("s-own"), []string{"globex", "--session"}, &out); err == nil || !strings.Contains(err.Error(), "did not let this sign-in act in globex") || in("s-own") != "acme" {
+		t.Errorf("the exchange fails: %v, in %s", err, in("s-own"))
+	}
+
+	// The directory answers for another organization: nothing is saved.
+	f.refused, f.answers = "", "acme"
+	if err := orgUse(ctx, agent("s-own"), []string{"globex", "--session"}, &out); err == nil || !strings.Contains(err.Error(), "answered for organization acme, not for globex") || in("s-own") != "acme" {
+		t.Errorf("another organization: %v, in %s", err, in("s-own"))
+	}
+
+	// PARLEY_SESSION does not move the pin of an agent to another session.
+	f.answers = ""
+	t.Setenv("PARLEY_SESSION", "s-x")
+	err := orgUse(ctx, agent("s-own"), []string{"globex", "--session"}, &out)
+	t.Setenv("PARLEY_SESSION", "")
+	if err != nil || in("s-own") != "globex" || in("s-x") != "acme" {
+		t.Errorf("PARLEY_SESSION: %v, s-own in %s, s-x in %s", err, in("s-own"), in("s-x"))
+	}
+
+	// A session id with folders in it.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("PARLEY_SESSION", "../../escape")
+	if err := orgUse(ctx, plugin.EnvFromProcess(), []string{"globex", "--session"}, &out); err == nil {
+		t.Error("a session id with folders")
+	}
+
+	if found, _ := filepath.Glob(filepath.Join(profile.Home(), "*", "escape")); len(found) != 0 {
+		t.Errorf("a stray file: %v", found)
+	}
+
+	t.Setenv("PARLEY_SESSION", "")
+
+	// status and org invite see the pin.
+	var status bytes.Buffer
+	statusFacts(ctx, agent("s-own"), &status)
+	if !strings.Contains(status.String(), "pinned:     session pin of the organization, globex (the profile's own is acme)") {
+		t.Errorf("status:\n%s", status.String())
+	}
+}
+
+// org invite acts in the organization of the session.
+func TestOrgInviteSeesThePinOfTheSession(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}, {Slug: "globex"}}}
+	accountsWorld(t, f, "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	env := plugin.EnvFromProcess()
+	if err := runOrg(context.Background(), env, "invite", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "no organization yet") {
+		t.Fatalf("no organization: %v", err)
+	}
+
+	if err := orgUse(context.Background(), env, []string{"globex", "--session"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runOrg(context.Background(), plugin.EnvFromProcess(), "invite", nil, io.Discard); err == nil || strings.Contains(err.Error(), "no organization yet") {
+		t.Errorf("with the pin: %v", err)
+	}
+}
+
+// The first sign-in of a profile with no organization is refused before it
+// starts, in an agent session.
+func TestAFirstLoginOfAnAgentIsRefusedBeforeTheSignIn(t *testing.T) {
+	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
+	var asked []string
+	accountsWorldAt(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		f.ServeHTTP(w, r)
+	}), "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
+	if err := cmdLogin(context.Background(), []string{"--no-guide"}); !errors.Is(err, plugin.ErrActAsRefused) || len(asked) != 0 {
+		t.Errorf("%v; asked %v", err, asked)
+	}
+}
+
+func setProfileTenant(slug string) error {
+	f, _, err := profile.Load("sso")
+	if err != nil {
+		return err
+	}
+
+	f.Tenant = slug
+	return profile.Save(f)
 }

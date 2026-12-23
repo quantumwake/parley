@@ -9,7 +9,7 @@ change it.
 
 **Decision.** Each optional path is a named feature with its own default.
 You turn one on or off for the machine, and some of them for one project.
-`parley features` and screen 2 of `parley tui` show each feature, its
+`parley features` and the SETTINGS tab (4) of `parley tui` show each feature, its
 answer here, and the switch that decided it. The TUI also shows the text
 and the diagram of this page for the feature under the cursor.
 
@@ -21,7 +21,7 @@ Four switches can decide. The first one that says something wins:
 |---|---|---|---|
 | 1 | `PARLEY_FEATURES=a,b` | you, in the environment | one process; it names every feature that is on |
 | 2 | `.parley-features` in the project | `parley enable <name> --project` | the project, for `ste`, `route-cache` and `ticket-cache` |
-| 3 | the config's `features` and `features_off` | `parley enable <name>`, `parley disable <name>` | this machine |
+| 3 | the config's `features` and `features_off` | `parley enable <name>`, `parley disable <name>` | this machine (a person or a script; an agent session uses `--project`) |
 | 4 | the feature's default | parley | every machine that said nothing |
 
 ```
@@ -74,7 +74,7 @@ for the project, as before.
 
 ## The TUI
 
-Run `parley tui` and press `2`.
+Run `parley tui` and press `4`.
 
 | Key | Action |
 |---|---|
@@ -163,6 +163,25 @@ parley --once a day--> GitHub releases
 ```
 
 More: [using parley](02_using-parley.md).
+
+## github-gate
+
+Default off. This machine only.
+
+The approval gate checks each shell command of an agent before it runs. With
+this on, it also checks `gh`, `git` and `hub`: a merge, a release, a tag or a
+delete runs only with a person's yes, and other commands run from a safe list.
+With it off, they run as any other command, on github.com or a host of your
+company. `kubectl` and `helm` are refused either way.
+
+```
+agent: gh pr merge 31   --> gate
+   off: it runs, as any command
+   on:  it runs only with a person's yes
+kubectl, helm: refused, on or off
+```
+
+Turn it on with `parley enable github-gate`. More: [the approval gate](../design/12_approval-gate.md).
 
 ## ste
 

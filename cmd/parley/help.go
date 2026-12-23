@@ -35,6 +35,12 @@ func isHelpFlag(a string) bool {
 	return a == "-h" || a == "-help" || a == "--help"
 }
 
+// isVersionFlag is a flag in the place of a command that asks for parley
+// version.
+func isVersionFlag(a string) bool {
+	return a == "-v" || a == "-version" || a == "--version"
+}
+
 // asksHelp is true when a help flag stands in a flag's place. Past "--"
 // everything is an argument. In a free-text command a help flag right
 // after another flag is that flag's value.
@@ -62,6 +68,25 @@ func asksHelp(cmd string, args []string) bool {
 // starts "  parley <cmd>", with the indented lines under it. A command with
 // no entry gets the whole text.
 func helpLines(cmd string) string {
+	if own := ownHelp(cmd); own != "" {
+		// A word of a group is another command: its help follows.
+		if old := groupArgs(strings.Fields(cmd)); strings.Join(old, " ") != cmd {
+			if more := ownHelp(strings.Join(old[:min(2, len(old))], " ")); more != "" {
+				own += "\n" + more
+			} else if more := ownHelp(old[0]); more != "" {
+				own += "\n" + more
+			}
+		}
+
+		return own
+	}
+
+	return usageText()
+}
+
+// ownHelp is helpLines without the whole text: "" for a command that has no
+// entry.
+func ownHelp(cmd string) string {
 	var out []string
 	in := false
 	for _, line := range strings.Split(usageText(), "\n") {
@@ -79,7 +104,7 @@ func helpLines(cmd string) string {
 	}
 
 	if len(out) == 0 {
-		return usageText()
+		return ""
 	}
 
 	return strings.Join(out, "\n") + "\n"

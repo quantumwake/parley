@@ -33,8 +33,8 @@ func TestTheCommandSearch(t *testing.T) {
 		says  string
 	}{
 		{"enter completes part of a name, and runs nothing", []string{"who", "enter"}, nil, "enter again runs it"},
-		{"enter again runs it", []string{"who", "enter", "enter"}, []string{"whoami"}, "said by whoami"},
-		{"what it does, in words", []string{"who you are", "enter", "enter"}, []string{"whoami"}, "said by whoami"},
+		{"enter again runs it", []string{"who", "enter", "enter"}, []string{"accounts whoami"}, "said by accounts whoami"},
+		{"what it does, in words", []string{"who this session", "enter", "enter"}, []string{"accounts whoami"}, "said by accounts whoami"},
 		{"tab completes the command and the channel", []string{"rea", "tab", "pl", "tab", "enter"}, []string{"read platform"}, "said by read platform"},
 		{"a name with a space stays one word", []string{"read", " ", "parley", "tab", "enter"}, []string{"read parley development"}, "said by"},
 		{"enter on an empty search runs nothing", []string{"enter"}, nil, "enter again runs it"},
@@ -57,7 +57,8 @@ func TestTheCommandSearch(t *testing.T) {
 		{"no such command", []string{"zzz", "enter"}, nil, "there is no such command"},
 		{"a quote not closed", []string{"read 'x", "enter"}, nil, "a quote is not closed"},
 		{"the word parley in front", []string{"parley status", "enter"}, []string{"status"}, "said by status"},
-		{"down takes the next one", []string{"profile", "down", "enter", "enter"}, []string{"profile show"}, "said by profile show"},
+		{"down takes the next one", []string{"settings", "down", "enter", "enter"}, []string{"settings parley"}, "said by settings parley"},
+		{"an old spelling is found too", []string{"profile show", "enter"}, []string{"profile show"}, "said by profile show"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var calls []call

@@ -22,21 +22,34 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/quantumwake/parley/internal/termui"
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/enroll"
 	"github.com/quantumwake/parley/pkg/gatecli"
+	"github.com/quantumwake/parley/pkg/kindrun"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
+	"github.com/quantumwake/parley/pkg/profile"
 	"github.com/quantumwake/parley/pkg/tui"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
 //go:embed VERSION
 var version string
 
 func main() {
+	// Every request says which parley sends it (pkg/clientver), the gate's
+	// and help's included, so the version is known before anything runs.
+	plugin.ClientVersion = strings.TrimSpace(version)
+
 	// The approval gate reads a command line that can hold flags of its own
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
 		os.Exit(gatecli.Main(os.Args[2:], realGateIO()))
+	}
+
+	// So does parley kind: its words are for kubectl and helm.
+	if len(os.Args) > 1 && os.Args[1] == "kind" {
+		os.Exit(kindrun.Main(context.Background(), os.Args[2:], kindrun.Real()))
 	}
 
 	// --profile is global: it is taken out of the arguments before any
@@ -56,10 +69,23 @@ func main() {
 		plugin.SetProfileFlag(profileName)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "kind" {
+		fmt.Fprintln(os.Stderr, "parley: kind takes no flag before it, and uses no profile: parley kind <cluster> kubectl|helm <args>")
+		os.Exit(2)
+	}
+
+	// The command groups of 0.10.0 are the old commands (groups.go).
+	os.Args = append(os.Args[:1], groupArgs(os.Args[1:])...)
+
+	// parley --version and parley -v are parley version.
+	if len(os.Args) > 1 && isVersionFlag(os.Args[1]) {
+		os.Args[1] = "version"
+	}
+
 	// The fence goes up before anything can dial, and the default transport
 	// is the fenced one, so a client nobody listed is fenced too.
 	netfence.Set(plugin.CurrentProfile().Policy())
-	http.DefaultTransport = netfence.Transport()
+	http.DefaultTransport = clientver.Wrap(netfence.Transport())
 
 	// Help for `approve check`, wherever the words stand, is a usage line and
 	// exit 2, never 0 (approveHelp).
@@ -68,15 +94,18 @@ func main() {
 		os.Exit(2)
 	}
 
-	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) {
+	if len(os.Args) < 2 || os.Args[1] == "help" || isHelpFlag(os.Args[1]) || listWord(os.Args[1]) {
 		// Help that was asked for by name is the answer, so it goes to stdout.
 		asked, out := os.Args[min(2, len(os.Args)):], os.Stderr
+		if len(os.Args) > 1 && listWord(os.Args[1]) {
+			asked = os.Args[1:]
+		}
+
 		if len(asked) > 0 {
 			out = os.Stdout
 		}
 
-		cmdHelp(asked, out)
-		os.Exit(0)
+		os.Exit(runHelp(asked, out, os.Stderr))
 	}
 
 	// `parley approve` answers by its exit code, and 0 is a yes: it never goes
@@ -86,7 +115,6 @@ func main() {
 		os.Exit(0)
 	}
 
-	plugin.ClientVersion = strings.TrimSpace(version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var exit int // the exit code of a command that answers by it (parley approve check)
@@ -135,10 +163,16 @@ func main() {
 		err = cmdIdentity(ctx, os.Args[2:])
 	case "status":
 		err = cmdStatus(ctx)
+	case "accounts":
+		err = cmdAccounts(ctx, os.Args[2:])
+	case "settings":
+		err = cmdSettings(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
 	case "participant":
 		err = cmdParticipant(os.Args[2:])
+	case "roster":
+		err = cmdRoster(os.Args[2:])
 	case "features":
 		err = cmdFeatures(os.Args[2:])
 	case "enable":
@@ -184,7 +218,7 @@ func main() {
 	case "disarm":
 		err = cmdDisarm()
 	case "record":
-		err = cmdRecord(os.Args[2:])
+		err = cmdRecord(os.Args[2:], os.Stdout)
 	case "presence":
 		err = cmdPresence(ctx, os.Args[2:])
 	case "work":
@@ -197,9 +231,11 @@ func main() {
 		err = cmdVersion(ctx, os.Args[2:])
 	case "upgrade-check":
 		err = cmdUpgradeCheck(ctx)
+	case "upgrade":
+		err = cmdUpgrade(ctx, os.Args[2:])
 	default:
 		unknownCommand(os.Stderr, os.Args[1])
-		cmdHelp(nil, os.Stderr)
+		_ = cmdHelp(nil, os.Stderr)
 		os.Exit(2)
 	}
 
@@ -207,13 +243,34 @@ func main() {
 		os.Exit(exit)
 	}
 
+	// This parley is too old for its directory: the directory said so, or
+	// the floor it is known to have stopped the command before it sent
+	// anything. A failure in a process that met a 426 is that too, however
+	// the caller wrapped it.
 	if err != nil {
-		termui.Error(os.Stderr, err)
+		if e, ok := clientver.AsTooOld(err); ok {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
+
+		if e := clientver.Tripped(); e != nil {
+			printTooOld(os.Stderr, e)
+			os.Exit(exitTooOld)
+		}
+	}
+
+	if err != nil && plugin.SessionSeatEnded(plugin.EnvFromProcess(), err) {
+		termui.Error(os.Stderr, errors.New(plugin.SeatEnded))
+		os.Exit(3)
+	}
+
+	if err != nil {
+		termui.Error(os.Stderr, readable(err))
 		if plugin.NoSeat(err) {
 			fmt.Fprintln(os.Stderr, "parley: this account is in no organization yet: `parley org create \"<name>\"`, or `parley org join <invitation link or code>`")
 		}
 		if plugin.SponsorAway(err) {
-			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, or `parley login` when that says to. If they left the organization, make a new agent")
+			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, on any machine, or `parley login` when that says to. If they left the organization, make a new agent")
 		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
@@ -226,6 +283,30 @@ func main() {
 	}
 }
 
+// runHelp is help that was asked for, and its exit code. An error says no link.
+func runHelp(asked []string, out, errs io.Writer) int {
+	if err := cmdHelp(asked, out); err != nil {
+		termui.Error(errs, errors.New(withoutLinks(err.Error(), asked)))
+		return 2
+	}
+
+	return 0
+}
+
+// readable is err for a person: no error shows an enrollment token, or a link
+// of this command that is written in another way.
+func readable(err error) error { return errors.New(withoutLinks(err.Error(), os.Args[1:])) }
+
+func withoutLinks(s string, args []string) string {
+	for _, a := range args {
+		if i := strings.Index(a, "http"); i >= 0 && strings.Contains(a, "/enroll") {
+			s = strings.ReplaceAll(s, a[i:], "<link>")
+		}
+	}
+
+	return enroll.Hide(s)
+}
+
 // usageText is the whole help text.
 func usageText() string {
 	return `parley ` + strings.TrimSpace(version) + `  (agent sessions and org channels on statefs)
@@ -236,7 +317,43 @@ what it owns and shares, and private agent records.
 
 HELP
   parley help <command>         one command, for example: parley help profile create
+  parley help                   the commands that most people need   --advanced  every command, in groups
+                                  --default --advanced  make that your list; --default --basic  go back
   parley help --all             this text
+
+START HERE
+  parley login                  a guide on a terminal: this machine as one tree, then what to do with the
+                                  arrow keys: sign in (or set up parley here), who your agents act as,
+                                  sign out. Any flag below answers it for a script   --no-tui  numbered lines
+  parley accounts               what signs in on this machine, as a tree: each profile (its directory, and
+                                  your sign-in or agent keys), its keys and the live agent sessions that act
+                                  as each, then the names the sessions here use. All of it is on this
+                                  machine   --verbose
+  parley install [host]         add parley to the agent CLIs on this machine: the same as parley setup auto
+                                  (with a host: parley setup <host>)   --verbose
+  parley settings               where parley is on, recording, the features and the gates, in one place
+
+ACCOUNTS (the words under parley accounts are the commands below them, with the same flags)
+  parley accounts guide [action]   the guide of parley login; with an action, only that one:
+                                  setup, sign-in, who, use, agent-new, agent-have, link, roster, sign-out
+  parley accounts use <profile> parley profile use
+  parley accounts agent create|attach|list|remove   parley agent ...
+  parley accounts name <name>   parley participant: the name this session posts under
+  parley accounts roster [add|remove]   parley roster ...
+  parley accounts org list|use|create|join|invite   parley org ...
+  parley accounts whoami        parley whoami
+  parley accounts logout        parley logout
+  parley accounts identity list|use|remove   parley identity ...
+  parley accounts profile create|show|remove|list   parley profile ...
+  parley accounts enroll <link> parley enroll
+
+SETTINGS (the words under parley settings are the commands below them, with the same flags)
+  parley settings parley on|off|clear   parley scope ...
+  parley settings record on|off|status   parley record ...
+  parley settings features      parley features
+  parley settings enable <feature>   parley enable
+  parley settings disable <feature>   parley disable
+  parley settings gates         parley config
 
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use
@@ -262,7 +379,16 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
                                 a code to approve on another device (flow device)   --no-browser
                                 then it uses the account's organization: the only one, the one the
                                 profile remembers, or --org SLUG (asked on a terminal when several);
-                                with none it says how to create or join one
+                                with none it says how to create or join one.
+                                On a terminal it then asks who acts in your agent sessions (a new agent,
+                                one that you have, or your own account) and where: this project, this
+                                terminal session, or all agents on this machine (the default). The flags
+                                answer for you: --agent NAME or --own-account; --project, --session
+                                (with an ID: that agent session) or --default;   --no-guide  only sign in
+                                On a machine that keeps no sign-in yet, it first asks if it keeps yours:
+                                "A new agent, and do not keep my sign-in on this machine" is
+                                agent create --sign-in-once. For a script: --agent NAME --sign-in-once
+                                [--directory URL] [--org SLUG] and a place
   parley logout                 forget the sign-in and revoke it at the provider; the next command
                                 needs parley login again (exit 3). A running parley wait in that
                                 profile stops at its next request (exit 3); one running when the
@@ -273,20 +399,34 @@ SIGN-IN (a profile with --auth oidc signs in at an identity provider instead of 
 ORGANIZATIONS (an oidc profile at a directory with accounts: a sign-in is an account, acting in one
 organization, which the profile's tenant remembers)
   parley org list               the account's organizations; * is the one this profile uses
-  parley org use <slug>         act in another of them
+  parley org use <slug>         act in another of them (--session: this session only)
   parley org create "<name>"    a new organization, with you as its admin   [--slug S]
   parley org join <link|code>   redeem a person invitation (…/join#pi_… or pi_…), then use it
   parley org invite             (an admin) invite a person into this organization; prints the link
                                 and code once   [--email E] [--admin] [--uses N]
-  parley agent create <name>    (an admin of an organization made from an account) give an agent its own
-                                seat and key, from your sign-in: no enrollment URL. It makes a profile
+  parley agent create <name>    give an agent its own seat and key, from your sign-in: no enrollment
+                                URL. The directory decides if you may. It makes a profile
                                 with that name. The agent ends when your seat does, and stops when your
                                 sign-in is not used for some time   [--caps read,write,own]
-                                --use  make it the default
+                                --project  use it in this project   --default (or --use)  on this machine
+                                --session  use it in this terminal session only (with an ID: in that
+                                agent session); such an agent ends when it is not used for 7 days
+                                It signs you in first when that is necessary
+  parley agent create <name> --sign-in-once   for a machine that runs only agents: you sign in in
+                                a browser, only to make the agent. parley keeps the agent's key and
+                                its profile; it does not keep your sign-in (it is in memory, and parley
+                                revokes it at the provider after). No profile of yours is needed or made.
+                                The agent stops when you have not signed in anywhere for some time (7
+                                days, unless the directory says otherwise); your next sign-in, on any
+                                machine, starts it again   [--directory URL (default: the one in use here,
+                                else https://directory.statefs.io)] [--org SLUG] [--no-browser]
   parley agent attach [<agent>] use an agent that you already have on this machine, with a key of its own
-                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own] [--use]
+                                 here; with no name you choose one   [--as PROFILE] [--caps read,write,own]
+                                 with its enrollment link, no sign-in is necessary: attach '<link>', or
+                                 --link, which takes PARLEY_ENROLL_URL or asks for it
+                                 [--project | --session [ID] | --default]
   parley agent list             your agents, where each was made, and its profile here   [--all]
-  parley agent remove <agent>   end an agent: its seat, or its keys while it owns channels   [--yes]
+  parley agent remove <agent>   end an agent: its seat, or its keys when the directory keeps the seat   [--yes]
                                 create, attach and remove are for a person at a terminal, never an agent session
   parley auth id-token          print a current id_token for the statefs command line (refreshing it
                                 when due); never signs in: with no usable sign-in it exits 3.
@@ -294,10 +434,14 @@ organization, which the profile's tenant remembers)
 
 SETUP
   parley setup                  answer a few questions on a terminal: which statefs, how to sign in (a
-                                  person's login or a key), and which sessions parley is on for
+                                  person's login or a key), which sessions parley is on for, and who
+                                  acts in them, and where. On a terminal it opens the same guide as
+                                  parley login; on a machine with no profile, "Set up parley here" is
+                                  first   --no-tui  numbered lines
   parley setup auto|claude|antigravity|grok|codex|cursor
                                 register parley with a local agent CLI
-                                  auto detects whichever of those is present
+                                  auto detects whichever of those is present, one line for each
+                                  --verbose (or PARLEY_VERBOSE=1)  also the files it writes and why
                                   each host gets its hooks and the parley skill, which teaches the
                                   agent this CLI; a parley MCP server an older setup registered is
                                   removed (only parley's own entry; the rest of the file stays)
@@ -308,6 +452,12 @@ SETUP
                                 it would remove. Nothing is deleted.
                                   --yes  remove them. Identities and the recorded
                                   sessions in ~/.statefs-ai stay either way
+  parley upgrade                update parley in place: run the official install script, then
+                                claude plugin update parley@parley when Claude Code has the plugin.
+                                Restart the agent sessions after it. A person runs it, not an agent
+                                session (that prints the command for the person)
+                                  --check  only compare this version with the newest release
+                                  --verbose  the installer's detail too
   parley enroll <url|token>     enroll this machine with a URL minted by your
                                 organization's admin or a statefs console (single use)
                                   --caps read,write  --out PATH  --name N  --reset  --label L  --default
@@ -339,11 +489,16 @@ SETUP
   parley scope clear --session  remove this session's rule
   parley enable --project       the same as parley scope on --project
   parley disable --project      the same as parley scope off --project
-  parley statusline             one line for a CLI status line: this session's handle and identity
+  parley statusline             one line for a CLI status line: this session's name and short id
                                   --channels  the per-conversation counts it used to show
   parley participant [name]     the handle this session speaks under — what others see instead of
                                 this machine's identity; setting it updates every conversation
-                                already followed, and later joins inherit it
+                                already followed, and later joins inherit it. With a roster, the name
+                                must be in it, and the session acts as the name's identity
+  parley roster                 the names of the participants on this machine, their identities, and
+                                which live session uses each one. The user changes it:
+                                  parley roster add <name> --identity <profile>[/<identity>] (can repeat)
+                                  parley roster remove <name> [--identity <profile>[/<identity>]]
   parley whoami                 prove the identity can log in, and say what type it is: its kind
                                 (person, agent, service or application), tenant or organization,
                                 profile, and auth
@@ -366,6 +521,9 @@ SETUP
                                   --hook claude|codex|cursor|grok  read the CLI's pre-tool hook JSON on stdin
   parley gate run -- <program> [args...]
                                 check the command, then run it (for an agent CLI with no pre-command hook)
+  parley kind <cluster> kubectl|helm <args>
+                                run kubectl or helm on a local kind cluster, and on no other: for agents,
+                                whose own kubectl and helm the approval gate refuses
   parley gateway [confirm]      which Slack gateway parley trusts; confirm accepts a changed one (a person, in a terminal)
   parley delegate allow --profile <name> --session <id>
                                 in your own terminal: let one agent session write as that profile's
@@ -387,10 +545,13 @@ SETUP
 VIEW
   parley tui                    terminal UI (k9s-style), this terminal, no browser.
                                 With no profile yet it asks a few questions and makes one.
-                                3 CHANNELS: the channels; enter opens one.
-                                4 PROFILES: n makes one, l signs in, u and p choose it for the
-                                machine or the project, x puts it aside; enter on a key shows its
-                                channels (this TUI only), on another profile runs that profile's TUI
+                                1 CHANNELS: the channels; enter opens one.
+                                2 ACCOUNTS: the profiles, their keys and live sessions, the sign-in,
+                                the names. On the profile under ▶: enter opens it (on a key: its
+                                channels, this TUI only), l signs in, u and p choose it for the
+                                machine or the project, x puts it aside. On the profile in use:
+                                s signs out, o lists the organizations. w: who your agents act as.
+                                3 SESSIONS: who is on this machine. 4 SETTINGS: the name and features
                                 :  searches, completes and runs any command
                                 ctrl+g  Galactic mode: every command and every detail
                                 j/k  enter  esc  / filter  r refresh  ? keys  q quit
@@ -455,6 +616,8 @@ SHARED CONVERSATIONS (channels your tenant can find)
                                 wait, so the next session start asks for it again.   --status
   parley disarm                 stop this session's wait and do not ask again on the next start
   parley record off|on|status   stop or resume recording this session (the listener is unchanged)
+                                  off --project  no session of this project is recorded;
+                                  channels, posts and the listener work there as always
   parley grant <name> --user U  share a conversation you own   --access read|write|read,write
                                 (needs the own capability; a tenant admin with manage can share any)
                                 --identity PATH   act as another local identity for this call
@@ -467,6 +630,7 @@ INTERNAL (called by the Claude Code plugin)
   parley fakedir [--listen :8477] [--username U]     local fake directory for tests (never production)
   parley cleanup-conformance [--dry-run]             delete purpose:conformance namespaces only
   parley version [--check]      this build; --check asks GitHub for the newest release now
+                                  (parley --version and parley -v are the same)
   parley upgrade-check          the detached once-a-day release check a hook starts
 
 EXAMPLES
@@ -485,8 +649,9 @@ EXAMPLES
   parley replay 'my-agent/myrepo#ecd9b945' --diff ~/.claude/projects/.../<session>.jsonl
   parley delete parley-test-2002 --identity manage
 
-Profile:   --profile, else PARLEY_PROFILE, else a session pin, else ./.parley-profile,
-           else ~/.parley/default, else legacy (the paths below)
+Profile:   --profile, else PARLEY_PROFILE, else a session pin, else the pin of the terminal session
+           that the agent was started in, else ./.parley-profile, else ~/.parley/default, else legacy
+           (the paths below)
 Directory: STATEFS_DIRECTORY, else ~/.statefs-ai/config.json, else the enrolled default
 Identity:  a command's --identity, else STATEFS_KEY_FILE, else PARLEY_IDENTITY, else a session pin,
            else ./.parley-identity, else the config, else ~/.statefs/identity; every command, the
@@ -499,6 +664,8 @@ Session:   PARLEY_SESSION, else the host's (CLAUDE_CODE_SESSION_ID, GROK_SESSION
            its wait and read show every post but its own and take nothing from agent sessions.
            A recurring job keeps one session and cursor by setting PARLEY_SESSION to a fixed UUID.
            parley whoami and parley status print it; guide: docs/guides/01_sessions.md
+Exit:      0 done, 2 usage, 3 sign in or enroll first, 4 any other error, 5 this parley is too
+           old for the directory (parley upgrade)
 `
 }
 
@@ -589,12 +756,17 @@ func enrollArgs(positional []string) []string {
 	return positional
 }
 
-func cmdEnroll(ctx context.Context, args []string) error {
+func cmdEnroll(ctx context.Context, args []string) error { return enrollWith(ctx, args, true) }
+
+// enrollWith is cmdEnroll; next says what a person can do then, which parley
+// setup says itself.
+func enrollWith(ctx context.Context, args []string, next bool) error {
 	env := plugin.EnvFromProcess()
 	if plugin.UsesOIDC(env) {
 		return fmt.Errorf("profile %s: %w (%s)", env.Profile.Name, plugin.ErrOIDCEnroll, plugin.LoginHint(env))
 	}
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // main says the error, without the link
 	directory := fs.String("directory", env.Directory, "directory base URL when the token is bare (default: the config from enroll)")
 	label := fs.String("label", "", "label for the registered key (default statefs-ai@hostname)")
 	out := fs.String("out", enrollOutDefault(env), "identity file path (default ~/.statefs/identity, or the profile's identity)")
@@ -630,6 +802,7 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		*out = plugin.IdentityArg(*name)
 	}
 
+	cur := plugin.LoadConfig()
 	opts := enroll.Options{Label: *label, Path: *out, Reset: *reset, Caps: splitCaps(*caps), HTTP: env.HTTPClient(30 * time.Second)}
 	// A file is read up front; a prompt only when the link or the directory
 	// says the token is protected.
@@ -639,6 +812,10 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		}
 	}
 	opts.Prompt = func() (string, error) { return readPassphrase("") }
+
+	if err := enrollForPerson(env, cur, *out, *makeDefault); err != nil {
+		return err
+	}
 
 	res, err := enroll.Enroll(ctx, req, opts)
 	if err != nil {
@@ -667,7 +844,6 @@ func cmdEnroll(ctx context.Context, args []string) error {
 	// pin applies (acting.go). An enrollment into another path (a swarm
 	// agent, a manage key) must not hijack it: only the default path, a
 	// missing default, or --default writes the config.
-	cur := plugin.LoadConfig()
 	isDefaultPath := res.Path == plugin.DefaultIdentityPath(env)
 	if *makeDefault || isDefaultPath || cur.Identity == "" {
 		// A link from an installation's portal may name a statefs.ai. It
@@ -701,7 +877,7 @@ func cmdEnroll(ctx context.Context, args []string) error {
 		say(ui, true, "extra identity (the machine's default stays %s); use it with STATEFS_KEY_FILE=%s, or re-run with --default", filepath.Base(filepath.Dir(cur.Identity))+"/"+filepath.Base(cur.Identity), res.Path)
 	}
 
-	if ui.Styled() {
+	if next && ui.Styled() {
 		enrollNext(ui, env)
 	}
 
@@ -804,6 +980,53 @@ func enrollOutDefault(env plugin.Env) string {
 	return os.Getenv("STATEFS_KEY_FILE")
 }
 
+// enrollForPerson refuses an agent session that would say who the machine acts
+// as. It can still make the first key of a profile that the command names.
+func enrollForPerson(env plugin.Env, cur plugin.Config, out string, makeDefault bool) error {
+	if out == "" {
+		out = identityfile.DefaultPath()
+	}
+
+	err := notForAgent("the identity that this machine acts as")
+	if err == nil {
+		return nil
+	}
+
+	// An agent writes only a new key, and only into the profile it acts in.
+	if !plugin.InIdentityFolder(env, out) {
+		return notForAgent("a key outside the keys of profile " + env.Profile.Label())
+	}
+
+	if _, serr := os.Stat(out); serr == nil {
+		return notForAgent("a key that is there already (" + out + ")")
+	}
+
+	// The first enrollment also says the directory of a profile with none.
+	// A disk that ignores capitals (macOS, Windows) takes identities/Default as
+	// identities/default. A refusal too many is safe.
+	isDefault := makeDefault || strings.EqualFold(absFile(out), absFile(plugin.DefaultIdentityPath(env))) || cur.Identity == "" || env.Profile.Named() && cur.Directory == ""
+	if !isDefault {
+		return nil
+	}
+
+	// The first key of a profile that nothing uses yet.
+	named := env.Profile.Named() && (env.Profile.Source == profile.SourceFlag || env.Profile.Source == profile.SourceEnv)
+	if _, serr := os.Stat(env.IdentityPath); named && os.IsNotExist(serr) && agentProfileUsers(env) == "" {
+		return nil
+	}
+
+	return fmt.Errorf("%w. For a key that nothing uses yet: parley profile create <name> --auth keypair --directory <URL>, then parley --profile <name> enroll", err)
+}
+
+// absFile is path as an absolute, clean path; path itself when that fails.
+func absFile(path string) string {
+	if a, err := filepath.Abs(path); err == nil {
+		return a
+	}
+
+	return path
+}
+
 func enrollTenantDefault(env plugin.Env) string {
 	if env.Profile.Named() {
 		return env.Tenant
@@ -886,7 +1109,7 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		fs := flag.NewFlagSet("identity use", flag.ContinueOnError)
 		tenant := fs.String("tenant", "", "acting tenant for this identity (default: none)")
 		session := fs.Bool("session", false, "this session only (not the machine default)")
-		sessionID := fs.String("session-id", plugin.SessionFromEnv(), "session id for --session")
+		sessionID := fs.String("session-id", "", "session id for --session (default: this session)")
 		project := fs.Bool("project", false, "this working directory (.parley-identity); works in Claude, Grok, Codex, Antigravity, Cursor")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -900,6 +1123,15 @@ func cmdIdentity(ctx context.Context, args []string) error {
 			return errors.New("identity use needs one name or path (parley identity list)")
 		}
 
+		// An agent chooses for its own session only, as in `profile use`. A
+		// script can still choose the rest.
+		host := ownSession()
+		if own := *session && !*project && host != "" && (*sessionID == "" || *sessionID == host); !own {
+			if err := notForAgent("the identity of a project, another session or this machine"); err != nil {
+				return err
+			}
+		}
+
 		id, err := plugin.ResolveIdentity(positional[0])
 		if err != nil {
 			return err
@@ -907,6 +1139,10 @@ func cmdIdentity(ctx context.Context, args []string) error {
 
 		if *session {
 			sid := *sessionID
+			if sid == "" {
+				sid = host
+			}
+
 			if sid == "" {
 				sid = plugin.SessionFromEnv()
 			}
@@ -917,6 +1153,7 @@ func cmdIdentity(ctx context.Context, args []string) error {
 				return err
 			}
 			fmt.Printf("this session acts as %s (%s)\n", id.Username, id.Name)
+			noteOtherSession(sid)
 		}
 		if *project {
 			cwd, err := os.Getwd()
@@ -960,6 +1197,12 @@ func cmdIdentity(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if used := plugin.KeyUse(env, id, ownSession(), mustGetwd()); used != "" {
+			if err := notForAgent(used); err != nil {
+				return err
+			}
+		}
+
 		if err := plugin.ConfirmIdentityRemoval(id, *force, *yes, os.Stdin, os.Stderr); err != nil {
 			return err
 		}
@@ -1109,7 +1352,8 @@ func cmdConversation(ctx context.Context, args []string) error {
 	amends := fs.String("amends", "", "objective: event id this amends")
 	objective := fs.String("objective", "", "assessment, or a request/claim linking to one: objective event id")
 	claim := fs.String("claim", "", "assessment: the claim")
-	evidence := fs.String("evidence", "", "assessment, or a move: the evidence")
+	evidence := fs.String("evidence", "", "assessment, a move, or a close with --for: the evidence")
+	forHolder := fs.String("for", "", "close: the holder whose claim a channel owner or tenant admin closes for them (needs --evidence)")
 	shippedIn := fs.String("shipped-in", "", "close with outcome resolved: the merge, release or deploy it shipped in (a URL, sha or tag)")
 	decide := fs.String("decide", "", "request or question: who must decide it, an identity or a handle as --to takes (ana@example.com, reviewer)")
 	partOf := fs.String("part-of", "", "objective: the event id of the objective it belongs to")
@@ -1188,7 +1432,7 @@ func cmdConversation(ctx context.Context, args []string) error {
 		return plugin.Post(ctx, env, name, *kind, body, *to, *replyTo, split(*tags), os.Stdout,
 			plugin.WithOutcome(*outcome), plugin.WithSubject(*subject), plugin.WithStage(*stage, *project), plugin.WithInitiative(*shippedIn, *decide, *partOf, labels),
 			plugin.WithLodestar(*goal, *doneWhen, *owner, *state, *amends, *objective, *claim, *evidence, *mark, *evidenceKind, *notChecked, *whoSaid, *whoMay, *judge),
-			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action))
+			plugin.WithRefused(*refusedWho, *refusedBy), plugin.WithAction(*action), plugin.WithFor(*forHolder))
 	case "read":
 		if *wait == 0 && *waitSecs > 0 {
 			*wait = time.Duration(*waitSecs) * time.Second
@@ -1204,50 +1448,6 @@ func cmdConversation(ctx context.Context, args []string) error {
 	}
 
 	return fmt.Errorf("unknown conversation subcommand %q", sub)
-}
-
-// cmdRecord: parley record off|on|status. Switches recording for this
-// session only; the listener and presence are untouched.
-func cmdRecord(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: parley record off|on|status")
-	}
-
-	env := plugin.EnvFromProcess()
-	switch args[0] {
-	case "status":
-		r, err := plugin.SessionRecording(env)
-		if err != nil {
-			return err
-		}
-
-		if r.Recording() {
-			fmt.Println("recording on")
-			return nil
-		}
-
-		fmt.Printf("recording off since %s\n", time.UnixMilli(r.OffSinceMs).Format(time.RFC3339))
-		return nil
-	case "off", "on":
-		on := args[0] == "on"
-		changed, err := plugin.SetRecording(env, on, time.Now())
-		if err != nil {
-			return err
-		}
-
-		switch {
-		case !changed:
-			fmt.Printf("recording was already %s for this session\n", args[0])
-		case on:
-			fmt.Println("recording on for this session. What happened while it was off stays unrecorded.")
-		default:
-			fmt.Println("recording off for this session: nothing it does is recorded until `parley record on`. What was recorded before stays. The listener is unchanged (`parley disarm` stops it).")
-		}
-
-		return nil
-	default:
-		return fmt.Errorf("parley record: %q is not off, on or status", args[0])
-	}
 }
 
 func cmdArm(args []string) error {
@@ -1546,16 +1746,28 @@ func cmdConfig(args []string) error {
 	}
 
 	cfg := plugin.LoadConfig()
-	set := false
+	set, moved := false, ""
 	fs.Visit(func(f *flag.Flag) {
 		set = true
+		what := "the delivery gates of this machine or profile" // they judge the posts of each session
 		switch f.Name {
 		case "directory":
-			cfg.Directory = strings.TrimRight(*dir, "/")
+			cfg.Directory, what = strings.TrimRight(*dir, "/"), "the directory of this machine or profile"
 		case "statefs-ai":
-			cfg.StatefsAI = strings.TrimRight(*ai, "/")
+			cfg.StatefsAI, what = strings.TrimRight(*ai, "/"), "the statefs.ai address of this machine or profile"
+		}
+
+		if moved == "" {
+			moved = what
 		}
 	})
+
+	// Nothing is saved yet, so a gate on the same line is not saved either.
+	if moved != "" {
+		if err := notForAgent(moved); err != nil {
+			return err
+		}
+	}
 
 	// Clearing comes first whatever the order on the command line, so
 	// `--no-gates --gate x=y` means what it looks like: replace them.
@@ -1710,7 +1922,10 @@ func statusFacts(ctx context.Context, env plugin.Env, w io.Writer) {
 	fmt.Fprintf(w, "directory:  %s\n", orNone(acting.Directory))
 	fmt.Fprintf(w, "statefs.ai: %s\n", plugin.OffIfEmpty(env.StatefsAI))
 	statusIdentity(ctx, acting, w)
-	if pinnedBy != "" {
+	switch {
+	case pinnedBy == plugin.PinnedBySessionOrg:
+		fmt.Fprintf(w, "pinned:     %s, %s (the profile's own is %s)\n", pinnedBy, acting.Tenant, orNone(env.Tenant))
+	case pinnedBy != "":
 		fmt.Fprintf(w, "pinned:     %s (the profile's own identity is %s)\n", pinnedBy, env.IdentityPath)
 	}
 
@@ -1926,12 +2141,14 @@ func cmdLabels(ctx context.Context, args []string) error {
 	return plugin.Labels(ctx, actingEnv(), *limit, os.Stdout)
 }
 
+// anyVersion is a directory's floor as parley reads it: a floor that is
+// not a version is no floor, as at the server, and is not printed.
 func anyVersion(v string) string {
-	if v == "" {
+	if !clientver.Valid(v) {
 		return "any version"
 	}
 
-	return v
+	return strings.TrimSpace(v)
 }
 
 // cmdVersion prints the build version and, from the directory, the statefs
@@ -1960,7 +2177,7 @@ func cmdVersion(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "statefs: version not published (a server older than the version route)")
 		default:
 			fmt.Fprintf(os.Stderr, "statefs %s (parley needs %s or newer; this statefs accepts parley %s or newer)\n",
-				strings.TrimPrefix(s.Version, "v"), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
+				clientver.Clean(strings.TrimPrefix(s.Version, "v"), 40), plugin.MinServer, anyVersion(s.MinClients[plugin.ClientName]))
 		}
 		for _, n := range plugin.FloorNotices(s, cur) {
 			fmt.Fprintln(os.Stderr, n)
@@ -2044,6 +2261,13 @@ func reenrolled(cur plugin.Config, directory, identity, tenant, statefsAI string
 // command, so a stale cache is refreshed inline under a short timeout; a
 // failure says nothing.
 func statusUpgrade(ctx context.Context, env plugin.Env, w io.Writer) {
+	// Too old for the directory says the one thing to do; status itself
+	// still reports, and exits 0.
+	if stop := plugin.FloorStop(env); stop != nil {
+		fmt.Fprintf(w, "upgrade:    %s: run `%s`\n", stop.Error(), clientver.UpgradeCommand)
+		return
+	}
+
 	plugin.RefreshUpgrade(ctx, env)
 	cur := strings.TrimSpace(version)
 	if n := plugin.UpdateNotice(env, cur); n != "" {

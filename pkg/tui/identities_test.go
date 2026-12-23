@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/quantumwake/statefs/pkg/identityfile"
 
 	"github.com/quantumwake/parley/pkg/netfence"
@@ -105,8 +106,8 @@ func TestTheIdentitiesScreenListsProfilesAndIdentities(t *testing.T) {
 		t.Fatalf("identity rows: alice %+v, bot %+v", alice, bot)
 	}
 
-	out := identitiesPanel(rows, 0, 120)
-	for _, want := range []string{"PROFILES ON THIS MACHINE", "kind", "sso", "login", "key", "in use", "alice", "bot", "*›", "n  make a new profile"} {
+	out := identitiesPanel(rows, 0, 120, plugin.MachineView{}, "")
+	for _, want := range []string{"signs in to 127.0.0.1:30080", "kind", "sso", "login", "key", "in use here", "key default · alice · this session acts as it", "bot"} {
 		if !strings.Contains(visible(out), want) {
 			t.Fatalf("the identities screen does not say %q:\n%s", want, visible(out))
 		}
@@ -182,8 +183,8 @@ func TestEnterOnAnotherProfileRunsItsOwnTUI(t *testing.T) {
 	}
 }
 
-// Tab reaches the identities and account screens, and the stream still is
-// not a tab stop.
+// Four tabs: CHANNELS, ACCOUNTS, SESSIONS, SETTINGS, then CHANNELS again; the
+// stream is a part of CHANNELS, not a tab stop. ACCOUNTS reads the profiles.
 func TestTabReachesTheIdentitiesScreen(t *testing.T) {
 	env := identitiesWorld(t)
 	m := model{env: env, view: viewList}
@@ -192,14 +193,29 @@ func TestTabReachesTheIdentitiesScreen(t *testing.T) {
 		t.Fatalf("tab from channels: view %d, %d rows", got.view, len(got.ids))
 	}
 
-	next, _ = next.(model).Update(tea.KeyMsg{Type: tea.KeyTab})
-	if next.(model).view != viewAccount {
-		t.Fatalf("tab from identities: view %d", next.(model).view)
+	for _, want := range []view{viewSeats, viewControls, viewList} {
+		next, _ = next.(model).Update(tea.KeyMsg{Type: tea.KeyTab})
+		if next.(model).view != want {
+			t.Fatalf("tab: view %d, want %d", next.(model).view, want)
+		}
 	}
 
-	next, _ = next.(model).Update(tea.KeyMsg{Type: tea.KeyTab})
-	if next.(model).view != viewSeats {
-		t.Fatalf("tab from account: view %d", next.(model).view)
+	m.view = viewStream
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if next.(model).view != viewIdentities {
+		t.Errorf("tab from a conversation: view %d", next.(model).view)
+	}
+
+	for d, want := range map[string]view{"1": viewList, "2": viewIdentities, "3": viewSeats, "4": viewControls} {
+		next, _ = model{env: env, view: viewSeats}.Update(key(d))
+		if next.(model).view != want {
+			t.Errorf("%s: view %d, want %d", d, next.(model).view, want)
+		}
+	}
+
+	head := xansi.Strip(model{env: env, view: viewList, width: 140}.chrome(140))
+	if !strings.Contains(head, "1 CHANNELS  2 ACCOUNTS  3 SESSIONS  4 SETTINGS") || strings.Contains(head, "ACCOUNT ") || strings.Contains(head, "5 ") {
+		t.Errorf("the tabs: %s", head)
 	}
 }
 

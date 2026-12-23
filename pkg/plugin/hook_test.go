@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/quantumwake/parley/pkg/enroll"
+	"github.com/quantumwake/parley/pkg/profile"
+	"github.com/quantumwake/statefs/pkg/identityfile"
 )
 
 func run(t *testing.T, env Env, in map[string]any) Output {
@@ -446,4 +449,81 @@ func spoolLines(t *testing.T, dataDir, session string) int {
 		}
 	}
 	return n
+}
+
+// The start of a session enrolls only a new machine. A machine with a profile,
+// a choice of one, or a key is the person's to set up.
+func TestSessionStartEnrollsOnlyANewMachine(t *testing.T) {
+	dir := enroll.NewFakeDirectory()
+	defer dir.Close()
+	for name, setup := range map[string]func(t *testing.T, key string){
+		"a profile": func(t *testing.T, _ string) {
+			if err := profile.Create(profile.File{Version: profile.Version, Name: "p", Directory: dir.URL(), Auth: profile.Auth{Kind: profile.AuthKeypair}}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a choice of profile": func(t *testing.T, _ string) {
+			if err := errors.Join(os.MkdirAll(profile.Home(), 0o700), os.WriteFile(profile.DefaultPinPath(), []byte("p\n"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a key of the old layout": func(t *testing.T, _ string) {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(identityfile.DefaultPath()), 0o700), os.WriteFile(identityfile.DefaultPath(), []byte("{}"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"nothing": func(*testing.T, string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("PARLEY_HOME", filepath.Join(t.TempDir(), "parley"))
+			tmp := t.TempDir()
+			env := Env{EnrollURL: dir.EnrollURL("laptop-" + strings.ReplaceAll(name, " ", "-")), IdentityPath: filepath.Join(tmp, "identity"), DataDir: tmp}
+			setup(t, env.IdentityPath)
+			o := run(t, env, map[string]any{"hook_event_name": "SessionStart", "session_id": "s1", "cwd": "/repo"})
+			_, err := os.Stat(env.IdentityPath)
+			if enrolled := err == nil; enrolled != (name == "nothing") {
+				t.Errorf("enrolled %v: %s", enrolled, o.AdditionalContext)
+			}
+
+			// A choice of a profile that is not there is refused before this rule.
+			if name != "nothing" && name != "a choice of profile" && !strings.Contains(o.AdditionalContext, "enrolls only a new machine") {
+				t.Errorf("%s", o.AdditionalContext)
+			}
+		})
+	}
+}
+
+// The layout from before profiles counts too: more keys, or a directory.
+func TestANewMachineHasNothingOfTheOldLayout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PARLEY_HOME", filepath.Join(t.TempDir(), "parley"))
+	conf := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("STATEFS_AI_CONFIG", conf)
+	t.Setenv("STATEFS_DIRECTORY", "https://container.example.com")
+	env := Env{IdentityPath: filepath.Join(t.TempDir(), "identity")}
+	if !newMachine(env) {
+		t.Fatal("an empty machine, with STATEFS_DIRECTORY of a container")
+	}
+
+	if err := os.WriteFile(conf, []byte(`{"directory":"https://d.example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if newMachine(env) {
+		t.Error("a directory of the old layout")
+	}
+
+	if err := os.Remove(conf); err != nil {
+		t.Fatal(err)
+	}
+
+	key := filepath.Join(legacyIdentitiesRoot(), "bot", "identity")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(key), 0o700), os.WriteFile(key, []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
+	if newMachine(env) {
+		t.Error("a key of the old layout")
+	}
 }

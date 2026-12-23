@@ -299,12 +299,6 @@ func (a markAuth) valid(id, member, right, until, sig string) bool {
 	return want != "" && sig != "" && hmac.Equal([]byte(want), []byte(sig))
 }
 
-// plainLine is a text that a client wrote, made safe to print on one line
-// of a list: no line break or control character, no invisible character, no
-// square bracket (so no mark), and no cap. Use it for names, descriptions,
-// tags, goals and error texts that hold a value of a row.
-func plainLine(s string) string { return cleanMax(s, 0) }
-
 // neutralizeMarks changes the opening bracket of every text in a body that a
 // reader takes for one of parley's marks (the verified mark, the not-verified
 // mark and the writer-not-checked mark) into "(". A reader does
@@ -327,17 +321,6 @@ func neutralizeMarks(s string) string {
 	}
 
 	return string(r)
-}
-
-// isOpener says whether a character opens a bracket: "[" and the other
-// opening brackets, but not "(" and "{" (what a mark is changed to).
-func isOpener(r rune) bool {
-	switch r {
-	case '(', '{', '（', '｛':
-		return false
-	}
-
-	return r == '[' || unicode.Is(unicode.Ps, r)
 }
 
 // markShape is how a mark starts, after the opening bracket, as a reader

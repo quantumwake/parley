@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/quantumwake/parley/pkg/clientver"
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
@@ -29,6 +30,7 @@ func TestMain(m *testing.M) {
 	// No test reads this machine's ~/.parley/scope (ui_test.go asks for
 	// the real answer where it needs one).
 	plugin.ScopeAt = alwaysOn
+	profile.SkipThisCheckout()
 	// Tests run as a terminal, whatever agent host runs `go test`: the
 	// agent session gate reads these (pkg/plugin/actas.go).
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
@@ -237,5 +239,25 @@ func TestProfileCreateDefaultsToOIDC(t *testing.T) {
 
 	if _, _, err := profile.Load("default"); err == nil {
 		t.Fatal("a failed create left a profile behind")
+	}
+}
+
+// A directory that refuses this parley as too old also lists no provider
+// for it. profile create stops there and makes no key profile: that
+// profile would only fail at enroll, and the person must upgrade first.
+func TestProfileCreateStopsWhenParleyIsTooOld(t *testing.T) {
+	isolatedProfiles(t)
+	clientver.Reset()
+	t.Cleanup(clientver.Reset)
+
+	dir, _ := providersDirectory(t, http.StatusUpgradeRequired,
+		`{"error":"client_too_old","client":"parley","version":"0.9.9","min":"0.10.0"}`)
+	err := cmdProfile([]string{"create", "floor", "--directory", dir.URL})
+	if e, ok := clientver.AsTooOld(err); !ok || e.Min != "0.10.0" {
+		t.Fatalf("create on a directory that refuses this parley: %v; want the too-old error, needs 0.10.0", err)
+	}
+
+	if _, _, err := profile.Load("floor"); err == nil {
+		t.Fatal("a refused create left a key profile behind")
 	}
 }
