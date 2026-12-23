@@ -199,7 +199,7 @@ func (h *held) Run() error {
 
 // endGrace is how long a command has to end by itself: another parley TUI
 // puts the terminal back as it was.
-const endGrace = 3 * time.Second
+var endGrace = 3 * time.Second // tests change it
 
 // end asks the command to end, and makes it end after endGrace. Where there
 // is no such signal (Windows) it ends at once.
