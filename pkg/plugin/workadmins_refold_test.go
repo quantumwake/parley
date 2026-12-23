@@ -410,29 +410,19 @@ func TestTheSetIsReadFromTheDirectoryWithTheActingToken(t *testing.T) {
 	}))
 	t.Cleanup(dir.Close)
 
-	self := filepath.Join(t.TempDir(), "parley")
-	if err := os.WriteFile(self, []byte("#!/bin/sh\necho x.y.z\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	signedIn := func() Env {
-		env := EnvFromProcess()
-		env.Self = self
-		return env
-	}
-
 	paths := oidcProfile(t, "sso", dir.URL)
-	if _, err := fetchChannelAdmins(context.Background(), signedIn(), "chan"); err == nil || asked != 0 {
+	if _, err := fetchChannelAdmins(context.Background(), EnvFromProcess(), "chan"); err == nil || asked != 0 {
 		t.Fatalf("with no sign-in: %v after %d requests", err, asked)
 	}
 
 	signIn(t, paths, "subject-1", "x.y.z", time.Now().Add(time.Hour), "r")
-	names, err := fetchChannelAdmins(context.Background(), signedIn(), "chan")
+	names, err := fetchChannelAdmins(context.Background(), EnvFromProcess(), "chan")
 	if err != nil || !slices.Equal(names, []string{adAdmin, adHolder}) {
 		t.Fatalf("%v %v", names, err)
 	}
 
 	for _, refuse = range []string{"/api/v1/tenant/members", "/api/v1/tenant/access/seat"} {
-		if names, err := fetchChannelAdmins(context.Background(), signedIn(), "chan"); err == nil || names != nil {
+		if names, err := fetchChannelAdmins(context.Background(), EnvFromProcess(), "chan"); err == nil || names != nil {
 			t.Fatalf("%s refused: %v %v", refuse, names, err)
 		}
 	}

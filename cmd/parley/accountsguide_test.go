@@ -15,15 +15,14 @@ import (
 )
 
 // action runs one action of the accounts guide with typed answers, as
-// numbered lines, and answers all it said. Its envs print the token with
-// world's fake (Self), never with the test binary.
-func action(t *testing.T, world plugin.Env, id, typed string) (said string, err error) {
+// numbered lines, and answers all it said.
+func action(t *testing.T, id, typed string) (said string, err error) {
 	t.Helper()
 	old := envFor
 	envFor = func(name string) plugin.Env {
 		plugin.SetProfileFlag(name)
 		env := plugin.EnvFromProcess()
-		env.Self = world.Self
+		env.Self = "/usr/bin/false" // never the test binary
 		return env
 	}
 	t.Cleanup(func() { envFor = old })
@@ -89,9 +88,9 @@ func TestTheArrowKeysAskTheSameQuestion(t *testing.T) {
 
 // Make an agent asks only its name and where: not who acts.
 func TestTheGuideMakesAnAgent(t *testing.T) {
-	world, d, shop := inShop(t)
+	_, d, shop := inShop(t)
 	d.keys = nil
-	said, err := action(t, world, tui.ActAgentNew, "\n1\n\n")
+	said, err := action(t, tui.ActAgentNew, "\n1\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
@@ -109,8 +108,8 @@ func TestTheGuideMakesAnAgent(t *testing.T) {
 // Use a profile: every profile is listed; the profile itself acts, where the
 // person says.
 func TestTheGuideUsesAProfile(t *testing.T) {
-	world, _, shop := inShop(t)
-	said, err := action(t, world, tui.ActUse, "1\n1\n\n")
+	_, _, shop := inShop(t)
+	said, err := action(t, tui.ActUse, "1\n1\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
@@ -124,9 +123,9 @@ func TestTheGuideUsesAProfile(t *testing.T) {
 // Who your agents act as: one question with the four ways, then the step of
 // the way chosen, which does not ask who again.
 func TestTheGuideAsksWhoOnce(t *testing.T) {
-	world, d, shop := inShop(t)
+	_, d, shop := inShop(t)
 	d.keys = nil
-	said, err := action(t, world, tui.ActWho, "1\n\n1\n\n")
+	said, err := action(t, tui.ActWho, "1\n\n1\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
@@ -141,8 +140,8 @@ func TestTheGuideAsksWhoOnce(t *testing.T) {
 		t.Errorf("the project acts as %s", chosenIn(t, "any", shop))
 	}
 
-	world, _, shop = inShop(t)
-	said, err = action(t, world, tui.ActWho, "3\n1\n1\n\n")
+	_, _, shop = inShop(t)
+	said, err = action(t, tui.ActWho, "3\n1\n1\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
@@ -153,7 +152,7 @@ func TestTheGuideAsksWhoOnce(t *testing.T) {
 // With no profile, who acts sends the person to the first step.
 func TestWhoActsNeedsAProfile(t *testing.T) {
 	isolatedProfiles(t)
-	said, err := action(t, plugin.Env{Self: "/usr/bin/false"}, tui.ActWho, "")
+	said, err := action(t, tui.ActWho, "")
 	if err != nil || !strings.Contains(said, "Choose Set up parley here first") {
 		t.Errorf("%v\n%s", err, said)
 	}
@@ -161,8 +160,8 @@ func TestWhoActsNeedsAProfile(t *testing.T) {
 
 // The roster: a name is added for a key of this machine, then taken away.
 func TestTheGuideChangesTheRoster(t *testing.T) {
-	world, _, _ := inShop(t)
-	said, err := action(t, world, tui.ActRoster, "1\nreviewer\n1\n")
+	inShop(t)
+	said, err := action(t, tui.ActRoster, "1\nreviewer\n1\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
@@ -172,7 +171,7 @@ func TestTheGuideChangesTheRoster(t *testing.T) {
 		t.Fatalf("the roster: %+v", r)
 	}
 
-	said, err = action(t, world, tui.ActRoster, "2\n1\n")
+	said, err = action(t, tui.ActRoster, "2\n1\n")
 	if r, _, _ := plugin.LoadRoster(); err != nil || len(r.Participants) != 0 {
 		t.Fatalf("%v %+v\n%s", err, r, said)
 	}
@@ -180,7 +179,7 @@ func TestTheGuideChangesTheRoster(t *testing.T) {
 
 // An action that the guide does not have, and Quit of the text hub.
 func TestTheGuideKnowsItsActions(t *testing.T) {
-	if _, err := action(t, plugin.Env{Self: "/usr/bin/false"}, "nope", ""); err == nil {
+	if _, err := action(t, "nope", ""); err == nil {
 		t.Error("an unknown action ran")
 	}
 

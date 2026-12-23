@@ -191,14 +191,7 @@ func accountsWorldAt(t *testing.T, f *fakeAccounts, h http.Handler, tenant strin
 	}
 
 	writeTokens(t, paths, issuer, f.idToken, time.Now().Add(time.Hour), "refresh-1")
-	script := filepath.Join(t.TempDir(), "parley")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '"+f.idToken+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	env := plugin.EnvFromProcess()
-	env.Self = script
-	return env
+	return plugin.EnvFromProcess()
 }
 
 func profileTenant(t *testing.T) string {
@@ -277,7 +270,7 @@ func TestLoginWithSeveralOrganizations(t *testing.T) {
 	}
 
 	// Remembered: no prompt needed (the prompt has nothing to read).
-	env = withSelf(t, plugin.EnvFromProcess(), f)
+	env = plugin.EnvFromProcess()
 	if err := settleOrg(ctx, env, "", answers(""), &out); err != nil || profileTenant(t) != "globex" {
 		t.Fatalf("remembered: %v, tenant %q", err, profileTenant(t))
 	}
@@ -287,7 +280,7 @@ func TestLoginWithSeveralOrganizations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env = withSelf(t, plugin.EnvFromProcess(), f)
+	env = plugin.EnvFromProcess()
 	p := answers("nope\n1\n")
 	if err := settleOrg(ctx, env, "", p, &out); err != nil || profileTenant(t) != "acme" {
 		t.Fatalf("asked: %v, tenant %q", err, profileTenant(t))
@@ -296,18 +289,6 @@ func TestLoginWithSeveralOrganizations(t *testing.T) {
 	if asked := p.out.(*bytes.Buffer).String(); !strings.Contains(asked, "1) acme") || !strings.Contains(asked, "2) globex") {
 		t.Fatalf("the prompt said %q", asked)
 	}
-}
-
-// withSelf points env's id-token command at a script printing f's token.
-func withSelf(t *testing.T, env plugin.Env, f *fakeAccounts) plugin.Env {
-	t.Helper()
-	script := filepath.Join(t.TempDir(), "parley")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '"+f.idToken+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	env.Self = script
-	return env
 }
 
 // A directory with no account routes (older statefs, or the scope-seated
@@ -376,7 +357,7 @@ func TestLoginWithSignupByInvitationSaysOrgJoin(t *testing.T) {
 		t.Fatalf("exchanges %v, tenant %q", f.exchanged, profileTenant(t))
 	}
 
-	env = withSelf(t, plugin.EnvFromProcess(), f)
+	env = plugin.EnvFromProcess()
 	if err := orgJoin(ctx, env, []string{"pi_good"}, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +441,7 @@ func TestOrgCreateAndJoin(t *testing.T) {
 		t.Fatalf("create: tenant %q, said %q", profileTenant(t), out.String())
 	}
 
-	env = withSelf(t, plugin.EnvFromProcess(), f)
+	env = plugin.EnvFromProcess()
 	if err := orgJoin(ctx, env, []string{"http://home.statefs.localhost:8497/join#pi_nope"}, &out); err == nil || !strings.Contains(err.Error(), "no such invitation") {
 		t.Fatalf("unknown invitation: %v", err)
 	}
@@ -474,7 +455,7 @@ func TestOrgCreateAndJoin(t *testing.T) {
 	}
 
 	out.Reset()
-	env = withSelf(t, plugin.EnvFromProcess(), f)
+	env = plugin.EnvFromProcess()
 	if err := orgList(ctx, env, nil, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +510,7 @@ func TestLoginWithoutAccountsRefusesAnUnprovenOrg(t *testing.T) {
 		t.Fatalf("--org typo: %v, tenant %q", err, profileTenant(t))
 	}
 
-	if err := orgUse(context.Background(), withSelf(t, plugin.EnvFromProcess(), f), []string{"typo"}, &out); err == nil || profileTenant(t) != "demo" {
+	if err := orgUse(context.Background(), plugin.EnvFromProcess(), []string{"typo"}, &out); err == nil || profileTenant(t) != "demo" {
 		t.Fatalf("org use typo: %v, tenant %q", err, profileTenant(t))
 	}
 }
@@ -550,7 +531,7 @@ func TestLoginUnderATenantOverride(t *testing.T) {
 	}
 
 	t.Setenv("STATEFS_TENANT", "acme")
-	env := withSelf(t, plugin.EnvFromProcess(), f)
+	env := plugin.EnvFromProcess()
 	var out bytes.Buffer
 	if err := settleOrg(context.Background(), env, "", nil, &out); err != nil || !strings.Contains(out.String(), "in tenant acme") {
 		t.Fatalf("override acme: %v, said %q", err, out.String())
@@ -574,7 +555,7 @@ func TestAnAgentChoosesTheOrganizationOfItsOwnSession(t *testing.T) {
 	var out bytes.Buffer
 	agent := func(sid string) plugin.Env {
 		t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
-		return withSelf(t, plugin.EnvFromProcess(), f)
+		return plugin.EnvFromProcess()
 	}
 
 	env = agent("s-own")
@@ -638,7 +619,7 @@ func TestAnAgentChoosesTheOrganizationOfItsOwnSession(t *testing.T) {
 	// A script changes the profile, and chooses for a session too.
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("PARLEY_SESSION", "s-script")
-	script := withSelf(t, plugin.EnvFromProcess(), f)
+	script := plugin.EnvFromProcess()
 	if err := orgUse(ctx, script, []string{"globex", "--session"}, &out); err != nil || profileTenant(t) != "acme" {
 		t.Errorf("a script, one session: %v", err)
 	}
@@ -680,7 +661,7 @@ func TestALoginOfAnAgentLeavesTheOrganization(t *testing.T) {
 	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}}}
 	accountsWorld(t, f, "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
-	env := withSelf(t, plugin.EnvFromProcess(), f)
+	env := plugin.EnvFromProcess()
 	if err := settleOrg(context.Background(), env, "", nil, &bytes.Buffer{}); !errors.Is(err, plugin.ErrActAsRefused) || profileTenant(t) != "" {
 		t.Errorf("%v, the profile is in %q", err, profileTenant(t))
 	}
@@ -716,7 +697,7 @@ func TestTheSessionPinHoldsOnlyWhatIsProved(t *testing.T) {
 	var out bytes.Buffer
 	agent := func(sid string) plugin.Env {
 		t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
-		return withSelf(t, plugin.EnvFromProcess(), f)
+		return plugin.EnvFromProcess()
 	}
 	in := func(sid string) string { a, _ := plugin.ActingEnvBy(agent(sid)); return a.Tenant }
 
@@ -743,7 +724,7 @@ func TestTheSessionPinHoldsOnlyWhatIsProved(t *testing.T) {
 	// A session id with folders in it.
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("PARLEY_SESSION", "../../escape")
-	if err := orgUse(ctx, withSelf(t, plugin.EnvFromProcess(), f), []string{"globex", "--session"}, &out); err == nil {
+	if err := orgUse(ctx, plugin.EnvFromProcess(), []string{"globex", "--session"}, &out); err == nil {
 		t.Error("a session id with folders")
 	}
 
@@ -766,7 +747,7 @@ func TestOrgInviteSeesThePinOfTheSession(t *testing.T) {
 	f := &fakeAccounts{accounts: true, orgs: []plugin.Org{{Slug: "acme"}, {Slug: "globex"}}}
 	accountsWorld(t, f, "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-own")
-	env := withSelf(t, plugin.EnvFromProcess(), f)
+	env := plugin.EnvFromProcess()
 	if err := runOrg(context.Background(), env, "invite", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "no organization yet") {
 		t.Fatalf("no organization: %v", err)
 	}
@@ -775,7 +756,7 @@ func TestOrgInviteSeesThePinOfTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runOrg(context.Background(), withSelf(t, plugin.EnvFromProcess(), f), "invite", nil, io.Discard); err == nil || strings.Contains(err.Error(), "no organization yet") {
+	if err := runOrg(context.Background(), plugin.EnvFromProcess(), "invite", nil, io.Discard); err == nil || strings.Contains(err.Error(), "no organization yet") {
 		t.Errorf("with the pin: %v", err)
 	}
 }

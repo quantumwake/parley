@@ -5,13 +5,13 @@ package plugin
 // statefs credentials, knows who it is, and says it is not signed in.
 //
 // In plain words: a keypair profile hands the statefs client its identity
-// file. An oidc profile has no file; it hands the client a command,
-// `parley auth id-token --profile <name>`, that the client runs on every
-// token exchange and that prints the profile's current id_token
-// (pkg/oidcauth refreshes it, under a lock, with the refresh token
-// `parley login` stored). The directory caps every acting token at that
-// id_token's exp, so a long `parley wait` keeps working for as long as the
-// refresh token does, and ends with "sign in again" when it stops.
+// file. An oidc profile has no file; it hands the client a tokenSource, which
+// the client asks on every token exchange, in this process, for the profile's
+// current id_token (pkg/oidcauth refreshes it, under a lock, with the refresh
+// token `parley login` stored). No other process is started and the token is
+// printed nowhere. The directory caps every acting token at that id_token's
+// exp, so a long `parley wait` keeps working for as long as the refresh token
+// does, and ends with "sign in again" when it stops.
 //
 // The username the directory gives an IdP identity is chosen by the
 // directory (acct-<who>-<hash> for an account, RFC-0031; <tenant>.<user>
@@ -36,7 +36,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -104,8 +103,8 @@ func OIDCClient(env Env, opts ...oidcauth.Option) (*oidcauth.Client, error) {
 }
 
 // Credentials is the authenticator the statefs client exchanges for env:
-// the identity file for a keypair profile, the id-token command for an
-// oidc one. It never falls back to the SDK's own environment ladder.
+// the identity file for a keypair profile, the sign-in for an oidc one. It
+// never falls back to the SDK's own environment ladder.
 func Credentials(env Env) sfs.Credentials {
 	if !UsesOIDC(env) {
 		return sfs.Credentials{KeyFile: env.IdentityPath, Tenant: env.Tenant}
@@ -115,22 +114,40 @@ func Credentials(env Env) sfs.Credentials {
 		return sfs.Credentials{IDTokenSource: env.once, Tenant: env.Tenant} // in this process only
 	}
 
-	return sfs.Credentials{IDTokenCommand: oidcauth.IDTokenCommand(selfPath(env), env.Profile.Name), Tenant: env.Tenant}
+	return sfs.Credentials{IDTokenSource: tokenSource{env}, Tenant: env.Tenant}
 }
+
+// tokenSource answers env's current id_token to the statefs client. It never
+// signs in: nobody is at the keyboard of a hook or a wait.
+type tokenSource struct{ env Env }
+
+func (s tokenSource) IDToken(ctx context.Context) (string, error) {
+	c, err := OIDCClient(s.env, oidcauth.WithPrompt(io.Discard), oidcauth.WithOpener(noBrowser))
+	if err != nil {
+		return "", err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, oidcauth.IDTokenTimeout)
+	defer cancel()
+	token, err := c.IDToken(ctx)
+	if errors.Is(err, oidcauth.ErrSignInRequired) {
+		return "", fmt.Errorf("%w; run: %s", err, LoginHint(s.env))
+	}
+
+	return token, err
+}
+
+// CacheKey names the sign-in for the client's ticket cache, which processes
+// share: the profile, and who is signed in to it now.
+func (s tokenSource) CacheKey() string {
+	return s.env.Profile.Paths.Root + "\x00" + cacheScope(s.env)
+}
+
+func noBrowser(string) error { return errors.New("only `parley login` opens a browser") }
 
 // HasCredential reports whether env names something to sign in with: an
 // identity file, or an oidc profile (SignedIn says whether it is).
 func HasCredential(env Env) bool { return UsesOIDC(env) || env.IdentityPath != "" }
-
-// selfPath is the parley binary the id-token command runs.
-func selfPath(env Env) string {
-	if env.Self != "" {
-		return env.Self
-	}
-
-	self, _ := os.Executable()
-	return self
-}
 
 // RequireSignIn refuses an oidc profile that holds no sign-in, before
 // anything is sent; nil for every other profile. It reads the profile's
@@ -168,21 +185,15 @@ func SignInNeeded(ctx context.Context, env Env) (bool, error) {
 	return false, err
 }
 
-// idTokenExit3 is how the statefs client reports `parley auth id-token`
-// exiting oidcauth.ExitSignInRequired: it keeps only the exit status and
-// the command's stderr, as text.
-var idTokenExit3 = regexp.MustCompile(`id token command failed: exit status 3(:|$)`)
-
 // SignInLost reports an error that only a new `parley login` fixes: the
 // profile holds no sign-in (never made, `parley logout`, or the provider
-// refused it), here or in the id-token command the statefs client ran.
+// refused it), also once the error was flattened to text.
 func SignInLost(err error) bool {
 	if err == nil {
 		return false
 	}
 
-	msg := err.Error()
-	return errors.Is(err, oidcauth.ErrSignInRequired) || strings.Contains(msg, oidcauth.ErrSignInRequired.Error()) || idTokenExit3.MatchString(msg)
+	return errors.Is(err, oidcauth.ErrSignInRequired) || strings.Contains(err.Error(), oidcauth.ErrSignInRequired.Error())
 }
 
 // ErrSignInChanged is a store built for one sign-in finding another in the
@@ -195,7 +206,7 @@ func SignInChanged(err error) bool {
 	return err != nil && (errors.Is(err, ErrSignInChanged) || strings.Contains(err.Error(), ErrSignInChanged.Error()))
 }
 
-// IDTokenTransient reports an id-token command that failed for a reason a
+// IDTokenTransient reports an id_token that was not there for a reason a
 // retry can fix: it ran out of time (a slow or unreachable provider during
 // a refresh), or another process held the refresh lock too long.
 func IDTokenTransient(err error) bool {
@@ -204,11 +215,7 @@ func IDTokenTransient(err error) bool {
 	}
 
 	msg := err.Error()
-	if strings.Contains(msg, "id token command did not finish") {
-		return true
-	}
-
-	return strings.Contains(msg, "id token command failed") &&
+	return strings.Contains(msg, "id token source: ") &&
 		(strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, oidcauth.ErrBusy.Error()))
 }
 
