@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/quantumwake/parley/pkg/event"
 )
@@ -413,49 +412,3 @@ var headerPrefix = regexp.MustCompile(`^(?:- )?(?:\[[^\[\]\n]*\] )?`)
 
 // markStart finds a mark of any kind at the start of a text.
 var markStart = regexp.MustCompile(`^\[(VERIFIED member|NOT VERIFIED|Slack writer not checked)`)
-
-// maxFieldRunes caps a client field that is shown in a header.
-const maxFieldRunes = 80
-
-// cleanField makes a piece of text that a client chose safe for the header
-// line of a post (a handle, an identity, a session, a stage, a channel
-// name): no control character, no line break of any kind (also U+0085,
-// U+2028 and U+2029), no invisible or bidi format character, no square
-// bracket (shown as a parenthesis, so a name such as dev[bot] stays
-// readable), and at most maxFieldRunes characters. A normal name is not
-// changed. A mark is made of square brackets, so no cleaned field can
-// imitate one.
-func cleanField(s string) string { return cleanMax(s, maxFieldRunes) }
-
-// cleanMax is cleanField with its own cap. max <= 0 means no cap: the list
-// of addressees of a post is never cut, because a cut could hide a name.
-func cleanMax(s string, max int) string {
-	if s == "" {
-		return s
-	}
-
-	var b strings.Builder
-	n := 0
-	for _, r := range s {
-		switch {
-		case isOpener(r):
-			r = '(' // "[" and its look-alikes: no mark can be made of them
-		case r == ']' || (unicode.Is(unicode.Pe, r) && r != ')' && r != '}'):
-			r = ')'
-		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
-			r = ' '
-		case unicode.Is(unicode.Cf, r):
-			continue
-		}
-
-		if max > 0 && n == max {
-			b.WriteString("…")
-			break
-		}
-
-		b.WriteRune(r)
-		n++
-	}
-
-	return b.String()
-}

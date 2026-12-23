@@ -106,8 +106,8 @@ func TestAReplyReachesTheAuthorByHandle(t *testing.T) {
 	s, _ := sessions(t, "aaaaaaaa-1111")
 	a := s["aaaaaaaa-1111"]
 	fold := newWorkLog()
-	fold.apply(event.Event{ID: "p1", Kind: event.KindPostComment, SessionID: "old-session", Participant: "reviewer"}, 1)
-	fold.apply(event.Event{ID: "p2", Kind: event.KindPostComment, SessionID: "bbbbbbbb-2222", Participant: "triager"}, 2)
+	fold.Apply(event.Event{ID: "p1", Kind: event.KindPostComment, SessionID: "old-session", Participant: "reviewer"}, 1)
+	fold.Apply(event.Event{ID: "p2", Kind: event.KindPostComment, SessionID: "bbbbbbbb-2222", Participant: "triager"}, 2)
 
 	sub := Subscription{Name: "issues", ID: "ns", Mode: "full", Participant: "reviewer"}
 	rows := []nsRow{

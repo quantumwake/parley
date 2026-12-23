@@ -35,7 +35,7 @@ func adContent(m map[string]any) json.RawMessage {
 // written by row, folded with the set names (read says it was read).
 func adBoard(names []string, read bool, row event.Event, outcome string, content map[string]any) (*workLog, *WorkItem) {
 	l := newWorkLog()
-	l.admins = func() ([]string, bool) { return names, read }
+	l.AdminLookup = func() ([]string, bool) { return names, read }
 	req := event.Event{ID: "01JREQ0000000000000000000D", Kind: event.KindPostRequest, Identity: adOther, By: adOther, Content: adContent(map[string]any{"text": "ship it"})}
 	claim := event.Event{ID: "01JCLM0000000000000000000D", Kind: event.KindPostClaim, Identity: adHolder, By: adHolder, ParentID: req.ID, ReplyTo: req.ID, Content: adContent(map[string]any{"text": "mine"})}
 	if content == nil {
@@ -44,7 +44,7 @@ func adBoard(names []string, read bool, row event.Event, outcome string, content
 	content["outcome"] = outcome
 	row.ID, row.Kind, row.ParentID, row.ReplyTo, row.Content = "01JCLS0000000000000000000D", event.KindPostClose, claim.ID, claim.ID, adContent(content)
 	for i, e := range []event.Event{req, claim, row} {
-		l.apply(e, int64(i+1))
+		l.Apply(e, int64(i+1))
 	}
 
 	return l, l.Items[req.ID]
@@ -125,11 +125,11 @@ func TestCloseForEdges(t *testing.T) {
 	}
 
 	l := newWorkLog()
-	l.admins = func() ([]string, bool) { return []string{adAdmin}, true }
+	l.AdminLookup = func() ([]string, bool) { return []string{adAdmin}, true }
 	req := event.Event{ID: "01JREQ0000000000000000000E", Kind: event.KindPostRequest, Identity: adOther, By: adOther, Content: adContent(map[string]any{"text": "x"})}
 	cls := event.Event{ID: "01JCLS0000000000000000000E", Kind: event.KindPostClose, Identity: adAdmin, By: adAdmin, ParentID: req.ID, ReplyTo: req.ID, Content: adContent(map[string]any{"text": "x", "for": adOther, "evidence": "e", "outcome": OutcomeResolved})}
-	l.apply(req, 1)
-	l.apply(cls, 2)
+	l.Apply(req, 1)
+	l.Apply(cls, 2)
 	if !strings.Contains(l.Effects[cls.ID], "replies to the claim, not the request") || l.Items[req.ID].State != WorkOpen {
 		t.Fatalf("a close for on a request: %q", l.Effects[cls.ID])
 	}
@@ -137,7 +137,7 @@ func TestCloseForEdges(t *testing.T) {
 	// A new claim after an admin gave the work back clears the marks.
 	l, item = adBoard([]string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin}, OutcomeHandedOver, nil)
 	again := event.Event{ID: "01JCLM0000000000000000000F", Kind: event.KindPostClaim, Identity: adOther, By: adOther, ParentID: item.ID, ReplyTo: item.ID, Content: adContent(map[string]any{"text": "mine now"})}
-	l.apply(again, 4)
+	l.Apply(again, 4)
 	if item.State != WorkClaimed || item.ClosedBy != "" || item.ClosedFor != "" || item.Evidence != "" || item.Refused != "" {
 		t.Fatalf("marks kept after a new claim: %+v", item)
 	}
@@ -145,7 +145,7 @@ func TestCloseForEdges(t *testing.T) {
 	// With no lookup, the set kept on the log is used.
 	l = newWorkLog()
 	l.Admins, l.AdminsRead = []string{adAdmin}, true
-	if names, read := l.adminSet(); !read || !slices.Equal(names, []string{adAdmin}) {
+	if names, read := l.AdminSet(); !read || !slices.Equal(names, []string{adAdmin}) {
 		t.Fatalf("kept set: %v %v", names, read)
 	}
 

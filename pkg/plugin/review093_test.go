@@ -265,8 +265,8 @@ func TestRV_AProfilePinThatAppearsLaterChangesNothing_Legacy(t *testing.T) {
 // end the holder's claimed work by closing the request instead of the claim.
 func TestRV_OtherSessionClosesTheRequestOfAClaimedItem(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
-	l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	if err := checkWork(l, event.KindPostClose, "bot", "s-cove", "cove", "c", OutcomeResolved, "", "", "", moveGate{}); err == nil {
 		t.Fatal("the close of the claim was not refused")
 	}

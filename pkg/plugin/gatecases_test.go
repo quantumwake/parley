@@ -72,7 +72,7 @@ func TestGateCases(t *testing.T) {
 				if r.Kind == "claim" && claim == "" {
 					claim = e.ID
 				}
-				l.apply(e, int64(i+1))
+				l.Apply(e, int64(i+1))
 			}
 
 			item := l.Items["row0"]
@@ -144,9 +144,9 @@ func gateReason(why string) string {
 // poster approves nothing, as on the board until v0.5.39 (a review).
 func TestAnUnstampedPosterApprovesNothing(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r1", Kind: event.KindPostRequest, Identity: "poster@example.com", SessionID: "s-post", Participant: "poster", Content: json.RawMessage(`{"text":"ship it"}`)}, 1)
-	l.apply(event.Event{ID: "c1", Kind: event.KindPostClaim, ParentID: "r1", Identity: "builder@example.com", By: "builder@example.com", SessionID: "s-build", Participant: "builder", Content: json.RawMessage(`{"text":"mine","stage":"design"}`)}, 2)
-	l.apply(event.Event{ID: "a1", Kind: event.KindPostAssessment, ParentID: "c1", Identity: "poster@example.com", By: "poster@example.com", SessionID: "s-post", Participant: "poster", Content: json.RawMessage(`{"mark":"verified","text":"ok"}`)}, 3)
+	l.Apply(event.Event{ID: "r1", Kind: event.KindPostRequest, Identity: "poster@example.com", SessionID: "s-post", Participant: "poster", Content: json.RawMessage(`{"text":"ship it"}`)}, 1)
+	l.Apply(event.Event{ID: "c1", Kind: event.KindPostClaim, ParentID: "r1", Identity: "builder@example.com", By: "builder@example.com", SessionID: "s-build", Participant: "builder", Content: json.RawMessage(`{"text":"mine","stage":"design"}`)}, 2)
+	l.Apply(event.Event{ID: "a1", Kind: event.KindPostAssessment, ParentID: "c1", Identity: "poster@example.com", By: "poster@example.com", SessionID: "s-post", Participant: "poster", Content: json.RawMessage(`{"mark":"verified","text":"ok"}`)}, 3)
 
 	item := l.Items["r1"]
 	if item == nil || item.ByStamped {

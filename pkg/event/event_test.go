@@ -154,6 +154,13 @@ func TestRecordRoundTrip(t *testing.T) {
 // TestGoldenFiles pins the wire encoding: every file under testdata/events
 // must validate and re-encode to itself (S1 seam).
 func TestGoldenFiles(t *testing.T) {
+	// Two goldens are work kinds: they validate once the work extension
+	// (pkg/work) has registered them, as it does in every parley process.
+	if err := RegisterKinds(KindRule{Kind: KindPostRequest}, KindRule{Kind: KindPostClaim}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ForgetKinds(KindPostRequest, KindPostClaim) })
+
 	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "events", "*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no golden files: %v", err)

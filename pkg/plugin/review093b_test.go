@@ -14,8 +14,8 @@ import (
 func TestRVB_F5_RequestWithNoName(t *testing.T) {
 	for _, c := range []struct{ sn, pt string }{{"s-term", ""}, {"", ""}, {"", "lead"}} {
 		l := newWorkLog()
-		l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: c.sn, Participant: c.pt, Content: []byte(`{"text":"Fix login"}`)}, 0)
-		l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+		l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: c.sn, Participant: c.pt, Content: []byte(`{"text":"Fix login"}`)}, 0)
+		l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 		if err := checkWork(l, event.KindPostClose, "bot", "s-cove", "cove", "c", OutcomeResolved, "", "", "", moveGate{}); err == nil {
 			t.Fatal("the close of the claim was not refused")
 		}
@@ -29,7 +29,7 @@ func TestRVB_F5_RequestWithNoName(t *testing.T) {
 func TestRVB_F5_OldCache(t *testing.T) {
 	env := Env{DataDir: t.TempDir()}
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "person", SessionID: "s-req", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
 	l.Next = 1
 	saveWorkCache(env, "conv", l)
 	b, _ := os.ReadFile(workCachePath(env, "conv"))
@@ -46,7 +46,7 @@ func TestRVB_F5_OldCache(t *testing.T) {
 	if why != "" {
 		t.Fatalf("the old cache was not used: %s", why)
 	}
-	l2.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	l2.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	if err := checkWork(l2, event.KindPostClose, "bot", "s-cove", "cove", "r", OutcomeResolved, "", "", "", moveGate{}); err == nil {
 		t.Errorf("a request folded before the upgrade: cove closed plumb's claimed work through the request")
 	}
