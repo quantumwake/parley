@@ -417,8 +417,8 @@ func UseOrg(env Env, slug string) (Env, error) {
 	return next, ForgetSignIn(next)
 }
 
-// reread is env with its profile read again, keeping the parley binary
-// the caller runs the id-token command with.
+// reread is env with its profile read again, keeping the caller's own
+// parley binary.
 func reread(env Env) Env {
 	next := EnvFromProcess()
 	next.Self = env.Self

@@ -60,9 +60,8 @@ func TestRunIDTokenMeetsTheStatefsClientContract(t *testing.T) {
 		t.Skip("the statefs client runs the command through /bin/sh")
 	}
 
-	// The command exactly as phase 2 will configure it, with the test
-	// binary standing in for parley (TestMain dispatches on the env).
-	command := IDTokenCommand(os.Args[0], "test")
+	// The test binary stands in for parley (TestMain dispatches on the env).
+	command := "exec '" + os.Args[0] + "' auth id-token --profile test"
 
 	t.Run("signed in", func(t *testing.T) {
 		f := newFakeIdP(t)
@@ -150,55 +149,6 @@ func TestRunIDTokenMeetsTheStatefsClientContract(t *testing.T) {
 			t.Fatalf("a network failure must keep the sign-in: %v", err)
 		}
 	})
-}
-
-func TestIDTokenCommandQuotesForTheShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("/bin/sh")
-	}
-
-	dir := filepath.Join(t.TempDir(), "my tools")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	// A stand-in that prints the arguments it was given, one per line.
-	argv := "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\"\n"
-	self := filepath.Join(dir, "it's parley")
-	if err := os.WriteFile(self, []byte(argv), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	run := func(path string) string {
-		cmd := exec.Command("/bin/sh", "-c", IDTokenCommand(self, "my profile"))
-		cmd.Env = []string{"PATH=" + path}
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-
-		return string(out)
-	}
-
-	want := strings.Join([]string{self, "auth", "id-token", "--profile", "my profile"}, "\n") + "\n"
-	if got := run("/usr/bin:/bin"); got != want {
-		t.Fatalf("argv = %q, want %q", got, want)
-	}
-
-	// The recorded binary is gone (an upgrade, a go run): parley from PATH.
-	onPath := t.TempDir()
-	if err := os.WriteFile(filepath.Join(onPath, "parley"), []byte(argv), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Remove(self); err != nil {
-		t.Fatal(err)
-	}
-
-	want = strings.Join([]string{filepath.Join(onPath, "parley"), "auth", "id-token", "--profile", "my profile"}, "\n") + "\n"
-	if got := run(onPath + ":/usr/bin:/bin"); got != want {
-		t.Fatalf("fallback argv = %q, want %q", got, want)
-	}
 }
 
 func TestRunIDTokenInProcess(t *testing.T) {

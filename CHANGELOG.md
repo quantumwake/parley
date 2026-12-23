@@ -31,6 +31,15 @@ its GitHub release.
   and stayed on the old binary until the next release. It now asks once
   more, 30 seconds later, with a longer limit. A file that answers
   something other than a parley version is still asked once.
+- `parley auth id-token` is refused in an agent session. It prints the sign-in
+  of a person, and what an agent prints goes into its transcript. parley does
+  not need it any more: it reads the sign-in in its own process. An agent that
+  gave this command to the statefs command line or a statefs client needs a key
+  of its own: a person runs `parley agent create <name>`, and the agent sets
+  `STATEFS_KEY_FILE` to the identity file that the command names, and unsets
+  `STATEFS_ID_TOKEN_COMMAND`, which wins over it.
+- A profile that signs in with `parley login` no longer starts a shell for each
+  token exchange.
 
 ## 0.11.0 — a channel owner or admin closes a claim for its holder
 
