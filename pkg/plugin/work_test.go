@@ -67,12 +67,12 @@ func listWork(t *testing.T, env Env, all bool) string {
 // is also who may move and close. (security review)
 func TestAFakedHolderIsNotVerifiedByTheirOwnStamp(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "c1", Kind: event.KindPostClaim, Identity: "x", By: "me",
 		SessionID: "s1", Participant: "builder",
 		Content: json.RawMessage(`{"text":"mine","subject":"faked","stage":"design"}`),
 	}, 1)
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "p1", Kind: event.KindPostAssessment, ParentID: "c1",
 		Identity: "rowan", By: "me", SessionID: "s2", Participant: "approver",
 		Content: json.RawMessage(`{"mark":"verified","text":"ok"}`),
@@ -92,13 +92,13 @@ func TestAFakedHolderIsNotVerifiedByTheirOwnStamp(t *testing.T) {
 		t.Fatal("their own stamp does not approve")
 	}
 
-	if got := l.clone().move(event.Event{ParentID: "c1", Identity: "x", By: "other"}, "build", "studio", 3); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Clone().Move(event.Event{ParentID: "c1", Identity: "x", By: "other"}, "build", "studio", 3); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("another stamp cannot move it: %q", got)
 	}
-	if got := l.clone().close(event.Event{ParentID: "c1", Identity: "x", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Clone().Close(event.Event{ParentID: "c1", Identity: "x", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("another stamp cannot close it: %q", got)
 	}
-	if got := l.move(event.Event{ParentID: "c1", Identity: "x", By: "me"}, "build", "studio", 3); got != "moved: build" {
+	if got := l.Move(event.Event{ParentID: "c1", Identity: "x", By: "me"}, "build", "studio", 3); got != "moved: build" {
 		t.Fatalf("the stamp may move the claim: %q", got)
 	}
 }
@@ -108,7 +108,7 @@ func TestAFakedHolderIsNotVerifiedByTheirOwnStamp(t *testing.T) {
 // the stamp can, whatever name it writes. (security review)
 func TestAFakedRequesterIsNotTheAuthor(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "r1", Kind: event.KindPostRequest, Identity: "x", By: "me",
 		SessionID: "s1", Participant: "builder",
 		Content: json.RawMessage(`{"text":"do it"}`),
@@ -116,26 +116,26 @@ func TestAFakedRequesterIsNotTheAuthor(t *testing.T) {
 	if item := l.Items["r1"]; item == nil || item.ByID != "me" {
 		t.Fatalf("the requester is the stamp: %+v", item)
 	}
-	if got := l.clone().close(event.Event{ParentID: "r1", Identity: "x", By: "other"}, OutcomeDropped); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Clone().Close(event.Event{ParentID: "r1", Identity: "x", By: "other"}, OutcomeDropped); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("claiming the author's name does not withdraw the request: %q", got)
 	}
-	if got := l.close(event.Event{ParentID: "r1", Identity: "other", By: "me"}, OutcomeDropped); got != "closed: withdrawn" {
+	if got := l.Close(event.Event{ParentID: "r1", Identity: "other", By: "me"}, OutcomeDropped); got != "closed: withdrawn" {
 		t.Fatalf("the stamp may withdraw the request: %q", got)
 	}
 
 	l = newWorkLog()
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "c1", Kind: event.KindPostClaim, Identity: "x", By: "me",
 		SessionID: "s1", Participant: "builder",
 		Content: json.RawMessage(`{"text":"mine","subject":"faked"}`),
 	}, 1)
-	if got := l.close(event.Event{ParentID: "c1", Identity: "x", By: "me"}, OutcomeHandedOver); got != "reopened: handed_over" {
+	if got := l.Close(event.Event{ParentID: "c1", Identity: "x", By: "me"}, OutcomeHandedOver); got != "reopened: handed_over" {
 		t.Fatalf("the stamp may hand it back: %q", got)
 	}
-	if got := l.clone().close(event.Event{ParentID: "c1", Identity: "x", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Clone().Close(event.Event{ParentID: "c1", Identity: "x", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("claiming the starter's name does not end it: %q", got)
 	}
-	if got := l.close(event.Event{ParentID: "c1", Identity: "nope", By: "me"}, OutcomeResolved); got != "closed: resolved" {
+	if got := l.Close(event.Event{ParentID: "c1", Identity: "nope", By: "me"}, OutcomeResolved); got != "closed: resolved" {
 		t.Fatalf("the stamp may end what it started: %q", got)
 	}
 }
@@ -144,12 +144,12 @@ func TestAFakedRequesterIsNotTheAuthor(t *testing.T) {
 // stamp does not close it. The holder check is the stamp. (review)
 func TestAFakedNameDoesNotCloseTheHoldersRequest(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "r1", Kind: event.KindPostRequest, Identity: "author", By: "author",
 		SessionID: "s0", Participant: "requester",
 		Content: json.RawMessage(`{"text":"do it"}`),
 	}, 1)
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "c1", Kind: event.KindPostClaim, ParentID: "r1",
 		Identity: "x", By: "me",
 		SessionID: "s1", Participant: "builder",
@@ -158,10 +158,10 @@ func TestAFakedNameDoesNotCloseTheHoldersRequest(t *testing.T) {
 	if item := l.Items["r1"]; item == nil || item.State != WorkClaimed || item.HoldID != "me" {
 		t.Fatalf("the holder is the stamp: %+v", item)
 	}
-	if got := l.clone().close(event.Event{ParentID: "r1", Identity: "me", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Clone().Close(event.Event{ParentID: "r1", Identity: "me", By: "other"}, OutcomeResolved); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("writing the holder's name does not close their request: %q", got)
 	}
-	if got := l.close(event.Event{ParentID: "r1", Identity: "x", By: "me"}, OutcomeResolved); got != "closed: resolved" {
+	if got := l.Close(event.Event{ParentID: "r1", Identity: "x", By: "me"}, OutcomeResolved); got != "closed: resolved" {
 		t.Fatalf("the stamp may close the request it holds: %q", got)
 	}
 }
@@ -170,12 +170,12 @@ func TestAFakedNameDoesNotCloseTheHoldersRequest(t *testing.T) {
 // answer. The name on the row is not who answered. (review)
 func TestAFakedNameDoesNotAnswerAsTheHolder(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "q1", Kind: event.KindPostQuestion, Identity: "holder", By: "holder",
 		SessionID: "s1", Participant: "builder",
 		Content: json.RawMessage(`{"text":"which one?"}`),
 	}, 1)
-	l.apply(event.Event{
+	l.Apply(event.Event{
 		ID: "a1", Kind: event.KindPostAnswer, ParentID: "q1",
 		Identity: "holder", By: "other",
 		SessionID: "s2", Participant: "someone",

@@ -1019,7 +1019,7 @@ type pendingPost struct {
 // its work stands, and whether to hold the turn for it. A repeat of an
 // earlier post's event id is shown for what it is, and never acted on.
 func (it *pendingPost) judge(l *workLog) {
-	if first, ok := l.repeatOf(it.e, it.pos-1); ok {
+	if first, ok := l.RepeatOf(it.e, it.pos-1); ok {
 		it.work, it.hold = fmt.Sprintf(" [ignored: it repeats the event id of @%d]", first), false
 		return
 	}
@@ -1058,7 +1058,7 @@ func holdsTurn(e event.Event, mine bool, l *workLog) bool {
 		return true
 	}
 
-	if l.givenBack(e) {
+	if l.GivenBack(e) {
 		return true
 	}
 
@@ -1395,7 +1395,7 @@ func markReplies(items []pendingPost, fold *workLog, s Subscription, session str
 			it.mine = true
 		}
 
-		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) && !fold.givenBack(it.e) {
+		if s.Mode == "digest" && !digestKeeps(it.e, it.mine) && !fold.GivenBack(it.e) {
 			continue
 		}
 
@@ -1761,22 +1761,6 @@ func participantOf(env Env, id string) string {
 	return ""
 }
 
-// recipients is every addressee on a post. An old row has only To.
-func recipients(e event.Event) []string {
-	var out []string
-	if to := strings.TrimSpace(e.To); to != "" {
-		out = append(out, to)
-	}
-
-	for _, c := range e.CC {
-		if c = strings.TrimSpace(c); c != "" {
-			out = append(out, c)
-		}
-	}
-
-	return out
-}
-
 // addressesAny is true when any addressee names this reader, including
 // @everyone.
 func addressesAny(e event.Event, identity, participant, session string) bool {
@@ -1906,28 +1890,6 @@ func stripSpans(s string) string {
 	return b.String()
 }
 
-// speakerOf renders who spoke: the handle when the writer declared one,
-// qualified by the identity and the session, since handles are
-// self-declared and sessions share an identity.
-func speakerOf(e event.Event) string {
-	who := cleanField(e.Identity)
-	if who != "" && e.SessionID != "" {
-		who += "#" + shortSession(cleanField(e.SessionID))
-	}
-
-	participant := cleanField(e.Participant)
-	switch {
-	case participant != "" && who != "":
-		return participant + " (" + who + ")"
-	case participant != "":
-		return participant
-	case who != "":
-		return who
-	default:
-		return "?"
-	}
-}
-
 // addressesMe answers whether a post's --to names this reader: by
 // identity, by the handle it speaks under, by the identity#session
 // form speakerOf prints, or by a prefix of this session id.
@@ -1954,11 +1916,6 @@ func addressesMe(to, identity, participant, session string) bool {
 	}
 	printed := speakerOf(event.Event{Identity: identity, SessionID: session, Participant: participant})
 	return printed != "?" && to == printed
-}
-
-// toEveryone is an explicit ping of every subscriber (@everyone, @*, --to everyone).
-func toEveryone(to string) bool {
-	return strings.EqualFold(strings.TrimSpace(to), "everyone")
 }
 
 // PostOption adjusts a post.

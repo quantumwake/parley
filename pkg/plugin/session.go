@@ -342,12 +342,3 @@ func fromMe(env Env, _ string, e event.Event) bool {
 
 	return e.SessionID == env.Session
 }
-
-// shortSession is the display form of a session id.
-func shortSession(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-
-	return id
-}

@@ -16,7 +16,7 @@ import (
 // check alone lets it close.
 func TestASessionWithANewNameClosesItsOwnClaim(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", Content: []byte(`{"text":"mine","subject":"x"}`)}, 0)
+	l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", Content: []byte(`{"text":"mine","subject":"x"}`)}, 0)
 	if err := checkWork(l, event.KindPostClose, "bot", "s-plumb", "tern", "c", OutcomeResolved, "", "", "", moveGate{}); err != nil {
 		t.Errorf("the holding session, with a new name: %v", err)
 	}
@@ -30,8 +30,8 @@ func TestASessionWithANewNameClosesItsOwnClaim(t *testing.T) {
 // third session may not.
 func TestTheWriterOfARequestClosesIt(t *testing.T) {
 	l := newWorkLog()
-	l.apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", SessionID: "s-lead", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
-	l.apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
+	l.Apply(event.Event{ID: "r", Kind: event.KindPostRequest, Identity: "bot", SessionID: "s-lead", Participant: "lead", Content: []byte(`{"text":"Fix login"}`)}, 0)
+	l.Apply(event.Event{ID: "c", Kind: event.KindPostClaim, Identity: "bot", SessionID: "s-plumb", Participant: "plumb", ParentID: "r", Content: []byte(`{"text":"mine"}`)}, 1)
 	for _, c := range []struct {
 		session, name string
 		ok            bool

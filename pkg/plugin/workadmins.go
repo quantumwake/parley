@@ -200,9 +200,3 @@ func channelOwner(get dirGet, env Env, id string) (string, error) {
 	logLine(env, "admins", "the access view is longer than parley reads: the channel owner is not counted")
 	return "", nil
 }
-
-// isChannelAdmin says name is in a set channelAdmins answered.
-func isChannelAdmin(names []string, name string) bool {
-	_, ok := slices.BinarySearch(names, strings.TrimSpace(name))
-	return ok && strings.TrimSpace(name) != ""
-}

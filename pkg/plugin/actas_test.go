@@ -357,7 +357,7 @@ func TestAViaStampedPersonApprovalDoesNotOpenAPersonGate(t *testing.T) {
 		claim := event.Event{ID: "01JCLM0000000000000000000A", Kind: event.KindPostClaim, Identity: "agent-builder", SessionID: "builder", ParentID: req.ID, ReplyTo: req.ID, Content: content(map[string]any{"text": "mine"})}
 		pass := event.Event{ID: "01JPAS0000000000000000000A", Kind: event.KindPostAssessment, Identity: rigPerson, By: rigPerson, SessionID: rigSession, ParentID: claim.ID, ReplyTo: claim.ID, Via: via, Content: content(map[string]any{"mark": "verified"})}
 		for i, e := range []event.Event{req, claim, pass} {
-			l.apply(e, int64(i+1))
+			l.Apply(e, int64(i+1))
 		}
 
 		return l.Items[req.ID]

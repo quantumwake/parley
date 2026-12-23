@@ -130,11 +130,11 @@ func TestAStageBelongsOnWork(t *testing.T) {
 // same way: only the holder's move on the holding claim counts.
 func TestTheFoldIgnoresAMoveThatDoesNotCount(t *testing.T) {
 	l := newWorkLog()
-	l.apply(ev("r1", "post.request", "alice", "", `{"text":"x","stage":"idea","project":"studio"}`), 1)
-	l.apply(ev("c1", "post.claim", "bob", "r1", `{"text":"mine"}`), 2)
-	l.apply(ev("m1", "post.move", "mallory", "c1", `{"text":"mine now","stage":"done","project":"studio"}`), 3)
-	l.apply(ev("m2", "post.move", "bob", "r1", `{"text":"wrong parent","stage":"done","project":"studio"}`), 4)
-	l.apply(ev("m3", "post.move", "bob", "c1", `{"text":"built","stage":"review","project":"studio"}`), 5)
+	l.Apply(ev("r1", "post.request", "alice", "", `{"text":"x","stage":"idea","project":"studio"}`), 1)
+	l.Apply(ev("c1", "post.claim", "bob", "r1", `{"text":"mine"}`), 2)
+	l.Apply(ev("m1", "post.move", "mallory", "c1", `{"text":"mine now","stage":"done","project":"studio"}`), 3)
+	l.Apply(ev("m2", "post.move", "bob", "r1", `{"text":"wrong parent","stage":"done","project":"studio"}`), 4)
+	l.Apply(ev("m3", "post.move", "bob", "c1", `{"text":"built","stage":"review","project":"studio"}`), 5)
 
 	if got := l.Items["r1"]; got.Stage != "review" || got.StageAt != 5 {
 		t.Fatalf("only the holder's move on the claim counts: %+v", got)

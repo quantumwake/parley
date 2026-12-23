@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,15 +33,29 @@ func stampFile(path string) (binaryStamp, error) {
 }
 
 // binaryWatch is one wait's view of its own executable. probed is the
-// stamp last handed to `version`. A hung or foreign file keeps that
-// stamp, so later rounds do not run the probe again until the file changes.
+// stamp last handed to `version`. A foreign file keeps that stamp, so later
+// rounds do not run the probe again until the file changes. A probe that
+// timed out is tried once more at retryAt, with a longer limit: on a loaded
+// machine a real parley can be slow to answer, and a wait that never asked
+// again would stay on the old binary until the next release.
 type binaryWatch struct {
 	path    string
 	started binaryStamp
 	ok      bool
 	probed  binaryStamp
 	seen    bool
+	retryAt time.Time // zero: no retry is due for probed
 }
+
+// The probe's limits: the first try, and the one retry after a time-out.
+var (
+	probeFirst      = 2 * time.Second
+	probeRetry      = 10 * time.Second
+	probeRetryDelay = 30 * time.Second
+)
+
+// errProbeTimedOut is a probe that did not answer within its limit.
+var errProbeTimedOut = errors.New("the version probe timed out")
 
 func newBinaryWatch() binaryWatch {
 	var w binaryWatch
@@ -62,7 +77,9 @@ func newBinaryWatch() binaryWatch {
 // replaced by a parley that answers `version`.
 //
 // A stat that fails, a file that does not answer `parley version`, or a
-// probe of a stamp we already tried, leaves the wait running.
+// probe of a stamp we already tried, leaves the wait running. A stamp whose
+// first probe timed out is probed once more, probeRetryDelay later, within
+// probeRetry; then it is tried no more until the file changes.
 func (b *binaryWatch) updated() (string, bool) {
 	if !b.ok {
 		return "", false
@@ -73,12 +90,21 @@ func (b *binaryWatch) updated() (string, bool) {
 		return "", false
 	}
 
+	within := probeFirst
 	if b.seen && now == b.probed {
-		return "", false
+		if b.retryAt.IsZero() || time.Now().Before(b.retryAt) {
+			return "", false
+		}
+
+		b.retryAt, within = time.Time{}, probeRetry
+	} else {
+		b.probed, b.seen, b.retryAt = now, true, time.Time{}
 	}
 
-	b.probed, b.seen = now, true
-	ver, err := versionAt(b.path)
+	ver, err := probeVersion(b.path, within)
+	if errors.Is(err, errProbeTimedOut) && within == probeFirst {
+		b.retryAt = time.Now().Add(probeRetryDelay)
+	}
 	if err != nil || ver == "" {
 		return "", false
 	}
@@ -149,14 +175,22 @@ func inheritedLifetime(lifetime time.Duration, now time.Time) time.Duration {
 	return lifetime
 }
 
-func versionAt(path string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+// probeVersion is how a wait asks a replaced file its version. A test whose
+// point is not the probe sets one that answers at once: under a loaded
+// machine a shell stand-in can take longer than the probe's timeout.
+var probeVersion = versionAt
+
+func versionAt(path string, within time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version")
 	// Kill grandchildren that keep stdout open after the timeout. Without
 	// this, Output waits on their pipe for the child's whole life.
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", errProbeTimedOut
+	}
 	if err != nil {
 		return "", err
 	}

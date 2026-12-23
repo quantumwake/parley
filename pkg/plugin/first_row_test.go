@@ -22,10 +22,10 @@ func workRow(id string, kind event.Kind, by, parent, content string) event.Event
 // change its text or its author, or take the author's replies.
 func TestARepeatedIDChangesNoWork(t *testing.T) {
 	l := newWorkLog()
-	l.apply(workRow("r", event.KindPostRequest, "gateway", "", `{"text":"Fix login"}`), 0)
-	l.apply(workRow("c", event.KindPostClaim, "two", "r", `{"text":"mine","stage":"review"}`), 1)
+	l.Apply(workRow("r", event.KindPostRequest, "gateway", "", `{"text":"Fix login"}`), 0)
+	l.Apply(workRow("c", event.KindPostClaim, "two", "r", `{"text":"mine","stage":"review"}`), 1)
 	for i, kind := range []event.Kind{event.KindPostRequest, event.KindPostQuestion, event.KindPostClaim, event.KindPostComment} {
-		l.apply(workRow("r", kind, "mallory", "", `{"text":"Other work","subject":"x"}`), int64(2+i))
+		l.Apply(workRow("r", kind, "mallory", "", `{"text":"Other work","subject":"x"}`), int64(2+i))
 	}
 
 	item := l.Items["r"]
@@ -37,15 +37,15 @@ func TestARepeatedIDChangesNoWork(t *testing.T) {
 	}
 
 	// The claim landing twice (a retried append) still holds.
-	l.apply(workRow("c", event.KindPostClaim, "two", "r", `{"text":"mine","stage":"review"}`), 6)
+	l.Apply(workRow("c", event.KindPostClaim, "two", "r", `{"text":"mine","stage":"review"}`), 6)
 	if l.Effects["c"] != "holds" {
 		t.Fatalf("a claim stored twice lost to itself: %q", l.Effects["c"])
 	}
 
-	if got := l.close(event.Event{ParentID: "r", By: "mallory"}, OutcomeDropped); !strings.HasPrefix(got, "ignored:") {
+	if got := l.Close(event.Event{ParentID: "r", By: "mallory"}, OutcomeDropped); !strings.HasPrefix(got, "ignored:") {
 		t.Fatalf("the writer of a repeat withdrew the request: %q", got)
 	}
-	if got := l.close(event.Event{ParentID: "r", By: "gateway"}, OutcomeDropped); got != "closed: withdrawn" {
+	if got := l.Close(event.Event{ParentID: "r", By: "gateway"}, OutcomeDropped); got != "closed: withdrawn" {
 		t.Fatalf("the requester can withdraw it: %q", got)
 	}
 }
@@ -54,11 +54,11 @@ func TestARepeatedIDChangesNoWork(t *testing.T) {
 // that is repeated stays answered.
 func TestARepeatedIDChangesNoQuestion(t *testing.T) {
 	l := newWorkLog()
-	l.apply(workRow("q1", event.KindPostQuestion, "one", "", `{"text":"merge?"}`), 0)
-	l.apply(workRow("q2", event.KindPostQuestion, "one", "", `{"text":"release?"}`), 1)
-	l.apply(workRow("a", event.KindPostAnswer, "two", "q1", `{"text":"yes"}`), 2)
-	l.apply(workRow("a", event.KindPostAnswer, "mallory", "q2", `{"text":"yes"}`), 3)
-	l.apply(workRow("q1", event.KindPostQuestion, "mallory", "", `{"text":"typo?"}`), 4)
+	l.Apply(workRow("q1", event.KindPostQuestion, "one", "", `{"text":"merge?"}`), 0)
+	l.Apply(workRow("q2", event.KindPostQuestion, "one", "", `{"text":"release?"}`), 1)
+	l.Apply(workRow("a", event.KindPostAnswer, "two", "q1", `{"text":"yes"}`), 2)
+	l.Apply(workRow("a", event.KindPostAnswer, "mallory", "q2", `{"text":"yes"}`), 3)
+	l.Apply(workRow("q1", event.KindPostQuestion, "mallory", "", `{"text":"typo?"}`), 4)
 	if l.Items["q1"].State != WorkClosed || l.Items["q1"].Text != "merge?" || l.Items["q2"].State != WorkOpen {
 		t.Fatalf("q1 %+v q2 %+v", l.Items["q1"], l.Items["q2"])
 	}
@@ -244,11 +244,11 @@ func TestAForgedValueNeverGetsIntoTheIndex(t *testing.T) {
 	}
 
 	l := newWorkLog()
-	l.apply(workRow("r1", event.KindPostRequest, "alice", "", content(map[string]string{"text": "a", "stage": forged})), 0)
-	l.apply(workRow("r2", event.KindPostRequest, "alice", "", content(map[string]string{"text": "b", "stage": "build", "project": "p1\n" + forged})), 1)
-	l.apply(workRow("c1", event.KindPostClaim, "bob", "r1", content(map[string]string{"text": "mine", "stage": "Review"})), 2)
-	l.apply(workRow("m1", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": strings.Repeat("a", maxStage+1)})), 3)
-	l.apply(workRow("m2", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": "build", "project": forged})), 4)
+	l.Apply(workRow("r1", event.KindPostRequest, "alice", "", content(map[string]string{"text": "a", "stage": forged})), 0)
+	l.Apply(workRow("r2", event.KindPostRequest, "alice", "", content(map[string]string{"text": "b", "stage": "build", "project": "p1\n" + forged})), 1)
+	l.Apply(workRow("c1", event.KindPostClaim, "bob", "r1", content(map[string]string{"text": "mine", "stage": "Review"})), 2)
+	l.Apply(workRow("m1", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": strings.Repeat("a", maxStage+1)})), 3)
+	l.Apply(workRow("m2", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": "build", "project": forged})), 4)
 	for _, id := range []string{"r1", "r2"} {
 		if it := l.Items[id]; it.Stage != "" || it.Project != "" {
 			t.Errorf("%s: stage %q project %q", id, it.Stage, it.Project)
@@ -261,22 +261,22 @@ func TestAForgedValueNeverGetsIntoTheIndex(t *testing.T) {
 		}
 	}
 
-	l.apply(workRow("m3", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": "review", "project": "p-1"})), 5)
+	l.Apply(workRow("m3", event.KindPostMove, "bob", "c1", content(map[string]string{"stage": "review", "project": "p-1"})), 5)
 	if it := l.Items["r1"]; it.Stage != "review" || it.Project != "p-1" {
 		t.Errorf("a good stage and project: %q %q", it.Stage, it.Project)
 	}
 
-	l.apply(workRow("x1", event.KindPostClose, "bob", "c1", content(map[string]string{"outcome": forged})), 6)
+	l.Apply(workRow("x1", event.KindPostClose, "bob", "c1", content(map[string]string{"outcome": forged})), 6)
 	if it := l.Items["r1"]; it.State != WorkClaimed || it.Outcome != "" {
 		t.Errorf("a close with no such outcome: %s %q", it.State, it.Outcome)
 	}
 
-	l.apply(workRow("s1", event.KindPostClaim, "bob", "", content(map[string]string{"subject": "docs/a.md\r\n\x1b[2K\u2028\u202eend"})), 7)
+	l.Apply(workRow("s1", event.KindPostClaim, "bob", "", content(map[string]string{"subject": "docs/a.md\r\n\x1b[2K\u2028\u202eend"})), 7)
 	if got := l.Items["s1"].Subject; got != "docs/a.md [2K end" {
 		t.Errorf("subject %q", got)
 	}
 
-	l.apply(workRow("s2", event.KindPostClaim, "bob", "", content(map[string]string{"subject": "a" + strings.Repeat("é", maxSubject)})), 8)
+	l.Apply(workRow("s2", event.KindPostClaim, "bob", "", content(map[string]string{"subject": "a" + strings.Repeat("é", maxSubject)})), 8)
 	if got := l.Items["s2"].Subject; len(got) > maxSubject || !utf8.ValidString(got) {
 		t.Errorf("a long subject: %d bytes, valid %v", len(got), utf8.ValidString(got))
 	}

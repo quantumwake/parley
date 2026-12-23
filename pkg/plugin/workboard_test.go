@@ -71,12 +71,12 @@ func TestParleyWorkFilters(t *testing.T) {
 // A claim keeps the objective its request named, and can name one itself.
 func TestTheObjectiveFollowsTheWork(t *testing.T) {
 	l := newWorkLog()
-	l.apply(ev("r1", "post.request", "alice", "", `{"text":"x","objective":"obj1"}`), 1)
-	l.apply(ev("c1", "post.claim", "bob", "r1", `{"text":"mine"}`), 2)
+	l.Apply(ev("r1", "post.request", "alice", "", `{"text":"x","objective":"obj1"}`), 1)
+	l.Apply(ev("c1", "post.claim", "bob", "r1", `{"text":"mine"}`), 2)
 	if l.Items["r1"].Objective != "obj1" {
 		t.Fatalf("a claim naming none keeps the request's: %+v", l.Items["r1"])
 	}
-	l.apply(ev("c2", "post.claim", "carol", "", `{"text":"unprompted","objective":"obj9"}`), 3)
+	l.Apply(ev("c2", "post.claim", "carol", "", `{"text":"unprompted","objective":"obj9"}`), 3)
 	if l.Items["c2"].Objective != "obj9" {
 		t.Fatalf("an unprompted claim names its own: %+v", l.Items["c2"])
 	}
