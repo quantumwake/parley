@@ -165,3 +165,18 @@ func TestTheTitleFitsANarrowTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The status bar counts the rows that the stream could not read, over all
+// its reads.
+func TestTheStreamSaysHowManyRowsItCouldNotRead(t *testing.T) {
+	m := streamModel("platform", posts(1, 1))
+	if s := m.streamStatus(); strings.Contains(s, "not readable") {
+		t.Fatalf("no row was skipped: %q", s)
+	}
+
+	next, _ := m.streamLoaded(streamMsg{name: "platform", next: 3, skipped: 1})
+	next, _ = next.(model).streamLoaded(streamMsg{name: "platform", posts: posts(3, 1), next: 5, skipped: 1})
+	if s := next.(model).streamStatus(); !strings.Contains(s, "2 not readable") {
+		t.Fatalf("two rows were skipped: %q", s)
+	}
+}

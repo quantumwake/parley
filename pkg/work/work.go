@@ -205,7 +205,7 @@ func sameSession(a, b RowSeat) bool {
 
 // WorkFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const WorkFoldVersion = 18
+const WorkFoldVersion = 20
 
 // WorkLog is a conversation's work, folded from its rows up to Next.
 type WorkLog struct {
@@ -233,6 +233,41 @@ type WorkLog struct {
 	AdminsRead bool     `json:"admins_read,omitempty"`
 	// AdminLookup reads the set when a fold first needs it; nil reads none.
 	AdminLookup func() ([]string, bool) `json:"-"`
+	// Unread is the positions of the rows that would not decode (Skip).
+	Unread []int64 `json:"unread,omitempty"`
+}
+
+// Skip records a row at pos that would not decode. What it said is not on
+// the board, and it may have ended a claim or moved a card, so a check
+// before a write refuses for each card older than it (unproven). The row
+// keeps its event id, when that can be read: a later row with the same id is
+// a repeat, as it is for a row that decodes.
+func (l *WorkLog) Skip(id string, pos int64) {
+	l.Unread = append(l.Unread, pos)
+	if _, known := l.Authors[id]; id != "" && !known {
+		l.Authors[id] = postAuthor{Pos: pos}
+	}
+}
+
+// unproven refuses a claim, a move or a close that replies to a card with a
+// row after it that would not decode.
+func (l *WorkLog) unproven(replyTo string) error {
+	item := l.Items[replyTo]
+	if itemID, onClaim := l.Claims[replyTo]; onClaim {
+		item = l.Items[itemID]
+	}
+
+	if item == nil {
+		return nil
+	}
+
+	for _, pos := range l.Unread {
+		if pos > item.Pos {
+			return fmt.Errorf("the row at @%d, after this card, cannot be read: the board cannot prove the card's state", pos)
+		}
+	}
+
+	return nil
 }
 
 // postAuthor is the session and handle a post was written under, and the
@@ -1048,6 +1083,10 @@ func CheckCloseFor(l *WorkLog, e event.Event, replyTo, outcome string) error {
 		return fmt.Errorf("a close needs an outcome: %s, %s or %s", OutcomeResolved, OutcomeHandedOver, OutcomeDropped)
 	}
 
+	if err := l.unproven(replyTo); err != nil {
+		return err
+	}
+
 	row := e
 	row.ParentID, row.By = replyTo, e.Identity
 	effect := l.Clone().Close(row, outcome)
@@ -1179,6 +1218,13 @@ func CheckWork(l *WorkLog, kind event.Kind, actor, session, participant, replyTo
 
 	if subject != "" && (kind != event.KindPostClaim || replyTo != "") {
 		return errors.New("a subject names work nobody requested: it belongs on a claim with no reply, which is how you say what you are starting")
+	}
+
+	switch kind {
+	case event.KindPostClaim, event.KindPostMove, event.KindPostClose:
+		if err := l.unproven(replyTo); err != nil {
+			return err
+		}
 	}
 
 	switch kind {
@@ -1338,6 +1384,7 @@ func (l *WorkLog) Clone() *WorkLog {
 
 	c.Order = append(c.Order, l.Order...)
 	c.Authors = l.Authors
+	c.Unread = l.Unread
 	c.Admins, c.AdminsRead, c.AdminLookup = l.Admins, l.AdminsRead, l.AdminLookup
 	return c
 }
