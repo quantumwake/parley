@@ -532,6 +532,17 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 		content["outcome"] = o.outcome
 	}
 
+	if o.forHolder != "" {
+		if k != event.KindPostClose {
+			return fmt.Errorf("post %s: --for belongs on a close", strings.TrimPrefix(string(k), "post."))
+		}
+
+		content["for"] = o.forHolder
+		if ev := strings.TrimSpace(o.evidence); ev != "" {
+			content["evidence"] = ev
+		}
+	}
+
 	subject := strings.TrimSpace(o.subject)
 	if subject != "" && k == event.KindPostClaim && replyTo == "" {
 		content["subject"] = subject
@@ -599,7 +610,14 @@ func Post(ctx context.Context, env Env, name, kind, text, to, replyTo string, ta
 			}
 		}
 
-		if err := checkWorkAs(work, k, e, replyTo, o.outcome, subject, stage, project, gate); err != nil {
+		var err error
+		if o.forHolder != "" {
+			err = checkCloseFor(work, e, replyTo, o.outcome)
+		} else {
+			err = checkWorkAs(work, k, e, replyTo, o.outcome, subject, stage, project, gate)
+		}
+
+		if err != nil {
 			return fmt.Errorf("post %s: %w", strings.TrimPrefix(string(k), "post."), err)
 		}
 	}
@@ -1972,6 +1990,7 @@ type postOptions struct {
 	partOf       string
 	labels       []string
 	action       string // --action key=value,... of an ask (postaction.go)
+	forHolder    string // --for: the holder a close by a channel owner or tenant admin is for (R83)
 	usedApproval string // the gate's record of a used approval (gateevidence.go)
 }
 
@@ -2034,6 +2053,12 @@ func kindRefusal(err error, k event.Kind, channel string) error {
 var ErrKindNotAllowed = errors.New("kind not allowed")
 
 // WithOutcome sets a close's outcome: resolved, handed_over or dropped.
+// WithFor names the holder whose claim a close is for, when a channel owner
+// or tenant admin closes it for them.
+func WithFor(holder string) PostOption {
+	return func(o *postOptions) { o.forHolder = strings.TrimSpace(holder) }
+}
+
 func WithOutcome(outcome string) PostOption {
 	return func(o *postOptions) { o.outcome = outcome }
 }

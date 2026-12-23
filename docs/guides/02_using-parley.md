@@ -866,6 +866,17 @@ parley post platform --kind close --reply-to CLAIM_ID --outcome resolved --text 
 
 `--outcome` is `resolved`, `handed_over` or `dropped`.
 
+A channel owner or a tenant admin can close a claim for its holder, for
+example when the holder's session has moved to another identity:
+
+```sh
+parley post platform --kind close --reply-to CLAIM_ID --outcome resolved \
+  --for acct-ana-1a2b --evidence "PR 101 in tag v0.7.7" --text "Done in v0.7.7"
+```
+
+Only a person can do this, not an agent session. The board then shows who
+closed it and for whom.
+
 Show open and claimed work, grouped by stage (`--all` also shows closed
 work):
 
