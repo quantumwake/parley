@@ -37,8 +37,8 @@ func adFor(outcome string) map[string]any {
 
 // Work that its holder finished stays finished with the holder's own
 // outcome, whether an admin's close of the claim counts or not: the closer
-// is an admin or not, the set was read or not, the admin's close came
-// before or after, and someone else claimed the work in between or not.
+// is an admin or not, the set was read or not, and the admin's close came
+// before or after. Nobody has claimed the work in between.
 func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 	sets := []struct {
 		name  string
@@ -52,7 +52,7 @@ func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 
 	for _, unprompted := range []bool{false, true} {
 		for _, adminOutcome := range []string{OutcomeResolved, OutcomeHandedOver, OutcomeDropped} {
-			for _, order := range []string{"before", "after", "before, with a claim between"} {
+			for _, order := range []string{"before", "after"} {
 				for _, set := range sets {
 					t.Run(fmt.Sprintf("unprompted %v/%s/%s/%s", unprompted, adminOutcome, order, set.name), func(t *testing.T) {
 						l := adLog(set.names, set.read)
@@ -67,11 +67,8 @@ func TestTheHoldersCloseDecidesWhetherOrNotTheAdminsCounts(t *testing.T) {
 						admin := adEvent("ADM", event.KindPostClose, adAdmin, claim, adFor(adminOutcome))
 						own := adEvent("OWN", event.KindPostClose, adHolder, claim, map[string]any{"outcome": OutcomeResolved, "shipped_in": "v1.2.3"})
 						rows := []event.Event{admin, own}
-						switch order {
-						case "after":
+						if order == "after" {
 							rows = []event.Event{own, admin}
-						case "before, with a claim between":
-							rows = []event.Event{admin, adEvent("NXT", event.KindPostClaim, adNext, root, map[string]any{}), own}
 						}
 						for i, e := range rows {
 							l.apply(e, int64(3+i))
@@ -125,11 +122,26 @@ func TestAnEndedClaimGivesItsHolderOnlyTheResult(t *testing.T) {
 		t.Fatalf("dropped by its holder: %+v", item)
 	}
 
-	// After another claim, a give-back does not take the work from its holder.
-	for _, outcome := range []string{OutcomeHandedOver, OutcomeDropped} {
-		if _, item = board(OutcomeHandedOver, next, own("O1", outcome)); item.State != WorkClaimed || item.HoldID != adNext {
-			t.Fatalf("%s took the work from its next holder: %+v", outcome, item)
+	// After another claim, no outcome takes the work from its next holder,
+	// and none closes it once that holder gave it back.
+	back := adEvent("BCK", event.KindPostClose, adNext, "NXT", map[string]any{"outcome": OutcomeHandedOver})
+	for _, outcome := range []string{OutcomeResolved, OutcomeHandedOver, OutcomeDropped} {
+		if l, item = board(OutcomeHandedOver, next, own("O1", outcome)); item.State != WorkClaimed || item.HoldID != adNext || !strings.Contains(l.Effects["O1"], "no longer holds") {
+			t.Fatalf("%s took the work from its next holder: %+v %q", outcome, item, l.Effects["O1"])
 		}
+		if _, item = board(OutcomeHandedOver, next, back, own("O1", outcome)); item.State != WorkOpen {
+			t.Fatalf("%s after the next holder gave it back: %+v", outcome, item)
+		}
+	}
+
+	// An admin who gave back unprompted work: its next holder keeps it too.
+	l = adLog([]string{adAdmin}, true)
+	l.apply(adEvent("CLM", event.KindPostClaim, adHolder, "", map[string]any{}), 1)
+	l.apply(adEvent("ADM", event.KindPostClose, adAdmin, "CLM", adFor(OutcomeHandedOver)), 2)
+	l.apply(adEvent("NXT", event.KindPostClaim, adNext, "CLM", map[string]any{}), 3)
+	l.apply(own("O1", OutcomeDropped), 4)
+	if item := l.Items["CLM"]; item.State != WorkClaimed || item.HoldID != adNext {
+		t.Fatalf("unprompted work was taken from its next holder: %+v", item)
 	}
 
 	// Work the next holder finished keeps that holder's result.
@@ -351,7 +363,7 @@ func TestTheOwnerIsReadFromTheFirstPagesOnly(t *testing.T) {
 			}
 			return json.Unmarshal([]byte(fmt.Sprintf(`{"items":[{"namespace":%q,"owner":%q}],"next":"c%d"}`, ns, adHolder, n)), out)
 		}
-		names, err := adminsFrom(get, Env{}, "chan")
+		names, err := adminsFrom(get, Env{DataDir: t.TempDir()}, "chan")
 		if err != nil || !slices.Equal(names, c.want) || n > 20 {
 			t.Errorf("owner on page %d: %v %v after %d pages, want %v", c.page, names, err, n, c.want)
 		}

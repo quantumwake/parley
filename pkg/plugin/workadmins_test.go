@@ -267,7 +267,7 @@ func TestTheAdminSetIsLivePersonAdminsAndTheOwner(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		got, err := adminsFrom(c.get, Env{}, "chan")
+		got, err := adminsFrom(c.get, Env{DataDir: t.TempDir()}, "chan")
 		if (err != nil) != c.error || !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v %v, want %v", c.name, got, err, c.want)
 		}
@@ -280,7 +280,7 @@ func TestTheAdminSetIsLivePersonAdminsAndTheOwner(t *testing.T) {
 		}
 		return json.Unmarshal([]byte(`{"items":[{"namespace":"x","owner":"`+adHolder+`"}],"next":"more"}`), out)
 	}
-	if got, err := adminsFrom(endless, Env{}, "chan"); err != nil || !slices.Equal(got, []string{adAdmin}) {
+	if got, err := adminsFrom(endless, Env{DataDir: t.TempDir()}, "chan"); err != nil || !slices.Equal(got, []string{adAdmin}) {
 		t.Errorf("endless view: %v %v", got, err)
 	}
 }

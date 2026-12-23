@@ -16,7 +16,8 @@ its GitHub release.
   changes, the board is folded again, so the closes of a person who is no
   longer an owner or admin stop counting.
 - **Work that its holder finished stays finished.** When the holder closes a
-  claim after an admin's close for them, the holder's close decides the result.
+  claim after an admin's close for them, the holder's close decides the
+  result, until someone else claims the work.
 - **Update parley in every session that uses the board.** An older parley
   ignores a close for a holder: it still shows the claim as held, to its
   holder too.

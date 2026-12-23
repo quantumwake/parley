@@ -1028,7 +1028,7 @@ func (l *workLog) close(e event.Event, outcome string) string {
 			return "closed: " + outcome
 		}
 
-		if holderDecides(item, e, outcome) {
+		if holderDecides(item, e) {
 			return closeClaim(item, outcome)
 		}
 
@@ -1069,19 +1069,15 @@ func finishes(item *WorkItem, outcome string) bool {
 // admin's close counts or not: who is an admin can change, and the
 // directory can be read later than the row was written.
 //
-// Until another claim or close the holder's outcome stands, whatever it is.
-// After that only one that finishes the work does: giving back a claim that
-// has ended does not take the work from its next holder.
+// It decides only while the admin's close is the last word on the card.
+// Once someone has claimed the work again, or closed it, the holder of the
+// ended claim has no say: the next holder's work is never taken from them.
 //
-// This is the fold. The check before a write still refuses such a close
-// (checkWork).
-func holderDecides(item *WorkItem, e event.Event, outcome string) bool {
+// This is the fold, so it holds for a row from any client. The check before
+// a write refuses such a close earlier (checkWork).
+func holderDecides(item *WorkItem, e event.Event) bool {
 	was := item.Ended
-	if was == nil || was.ClaimID != e.ParentID || postedBy(e) != was.HoldID {
-		return false
-	}
-
-	if item.ClosedBy == "" && (item.State == WorkClosed || !finishes(item, outcome)) {
+	if was == nil || item.ClosedBy == "" || was.ClaimID != e.ParentID || postedBy(e) != was.HoldID {
 		return false
 	}
 

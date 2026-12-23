@@ -72,11 +72,19 @@ it takes.
   written counts later, because its writer became an owner or an admin, or
   because the directory could not be read then. So a later close by the
   holder of that claim decides the result, whether the admin's close counts
-  or not: work that its holder finished stays finished. After someone else
-  has claimed the work, only a close that finishes it (`resolved`, or
-  `dropped` on work nobody requested) does this; a give-back is ignored.
-  This rule is for rows that exist. `parley post` still refuses a close on a
-  claim that no longer holds the work.
+  or not: work that its holder finished stays finished. This is so only
+  until someone else claims the work. From then on the holder of the ended
+  claim has no say, whatever the outcome, so nobody takes work from its next
+  holder. `parley post` also refuses such a close before it is written.
+
+  Three results follow from this, and are accepted:
+  - With a claim in between, the result can depend on whether the admin's
+    close counts. To protect the next holder is more important.
+  - When the closer stops being an admin after someone else finished the
+    work, the first claim holds again. The opposite rule would let a person
+    who is not an admin take work with a close that was refused.
+  - A move by the holder after the admin's close does not count while that
+    close counts. The holder's close decides the state, not the stage.
 - A close that breaks these rules, or has no valid outcome, changes nothing
   in the fold. Another client can still write one, so the rule lives in the
   fold as well as in the post check.
