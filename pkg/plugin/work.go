@@ -94,10 +94,14 @@ type WorkItem struct {
 	State     WorkState `json:"state"`
 	Holder    string    `json:"holder,omitempty"`
 	HoldID    string    `json:"holder_id,omitempty"`
-	HoldSn    string    `json:"holder_session,omitempty"`
-	ClaimID   string    `json:"claim_id,omitempty"` // the holding claim
-	ClaimAt   int64     `json:"claim_pos,omitempty"`
-	Outcome   string    `json:"outcome,omitempty"` // the last effective close's outcome
+	// HoldBy is the member's stamp (_by) on the holding claim, "" for a
+	// claim with none: one credential is one participant, whatever name its
+	// rows count as (passTier).
+	HoldBy  string `json:"holder_by,omitempty"`
+	HoldSn  string `json:"holder_session,omitempty"`
+	ClaimID string `json:"claim_id,omitempty"` // the holding claim
+	ClaimAt int64  `json:"claim_pos,omitempty"`
+	Outcome string `json:"outcome,omitempty"` // the last effective close's outcome
 	// Stage is where the work stands on the project's board: named on the
 	// request or the claim, and advanced by a move. Empty is the project's
 	// first stage.
@@ -121,6 +125,10 @@ type WorkItem struct {
 	// HoldPt is the holder's handle, so a pass can be told apart from the
 	// holder when every seat on a machine shares one identity.
 	HoldPt string `json:"holder_participant,omitempty"`
+	// BySeat and HoldSeat are the client's own words on who wrote the card
+	// and the holding claim. They only ever refuse (passTier).
+	BySeat   rowSeat `json:"by_seat"`
+	HoldSeat rowSeat `json:"holder_seat"`
 	// Passes are the assessments posted on the work while a claim held it.
 	Passes []WorkPass `json:"passes,omitempty"`
 }
@@ -129,18 +137,57 @@ type WorkItem struct {
 // claim it was posted on. A pass on an earlier claim does not count for a
 // new holder.
 type WorkPass struct {
-	ClaimID     string `json:"claim_id"`
-	Identity    string `json:"identity"`
-	By          string `json:"by,omitempty"`  // the row's _by stamp; empty means the gate reads identity
-	Via         string `json:"via,omitempty"` // an agent session wrote it as another identity: who counts (viaAuthor)
-	Session     string `json:"session,omitempty"`
-	Participant string `json:"participant,omitempty"`
-	Pos         int64  `json:"pos"`
+	ClaimID     string  `json:"claim_id"`
+	Identity    string  `json:"identity"`
+	By          string  `json:"by,omitempty"`  // the row's _by stamp; empty means the gate reads identity
+	Via         string  `json:"via,omitempty"` // an agent session wrote it as another identity: who counts (viaAuthor)
+	Session     string  `json:"session,omitempty"`
+	Participant string  `json:"participant,omitempty"`
+	Pos         int64   `json:"pos"`
+	Seat        rowSeat `json:"seat"` // the raw via; only ever refuses (passTier)
+}
+
+// rowSeat is who a row says wrote it, raw: the credential, the session, and
+// the agent and session its via names. The client writes the via, so a match
+// between two seats may refuse a pass or an approval and never allows one.
+type rowSeat struct {
+	Name       string `json:"name,omitempty"` // the _by stamp, or the identity with no stamp
+	Session    string `json:"session,omitempty"`
+	Agent      string `json:"via_agent,omitempty"`
+	ViaSession string `json:"via_session,omitempty"`
+}
+
+func rowSeatOf(e event.Event) rowSeat {
+	s := rowSeat{Name: strings.TrimSpace(e.By), Session: strings.TrimSpace(e.SessionID)}
+	if s.Name == "" {
+		s.Name = strings.TrimSpace(e.Identity)
+	}
+
+	if e.Via != nil {
+		s.Agent, s.ViaSession = strings.TrimSpace(e.Via.Agent), strings.TrimSpace(e.Via.Session)
+	}
+
+	return s
+}
+
+// sameAgent says the via of one row names the other row's identity or the
+// agent on its via.
+func sameAgent(a, b rowSeat) bool {
+	names := func(a, b rowSeat) bool { return sameText(a.Agent, b.Name) || sameText(a.Agent, b.Agent) }
+	return names(a, b) || names(b, a)
+}
+
+// sameViaSession says the via of one row names the session of the other.
+func sameViaSession(a, b rowSeat) bool {
+	names := func(a, b rowSeat) bool {
+		return sameText(a.ViaSession, b.Session) || sameText(a.ViaSession, b.ViaSession)
+	}
+	return names(a, b) || names(b, a)
 }
 
 // workFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const workFoldVersion = 14
+const workFoldVersion = 16
 
 // workLog is a conversation's work, folded from its rows up to Next.
 type workLog struct {
@@ -293,7 +340,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 		// A question is folded so it can be claimed and so an answer
 		// silences it, but it is not listed as work: Order is what
 		// `parley work` walks, and a question is talk, not a task.
-		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
+		l.Items[e.ID] = &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySeat: rowSeatOf(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Decide: postString(e, "decide"), Addressed: namesSeats(e)}
 		return
 	case event.KindPostAnswer:
 		// The first answer ends the question for everyone else. A later
@@ -309,7 +356,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 	objective := postObjective(e)
 	switch e.Kind {
 	case event.KindPostRequest:
-		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
+		item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySeat: rowSeatOf(e), ByStamped: strings.TrimSpace(e.By) != "", BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), AtMs: e.TSMs, State: WorkOpen, Addressed: namesSeats(e)}
 		l.add(item)
 		item.setStage(stage, project, pos)
 		item.setObjective(objective)
@@ -327,7 +374,7 @@ func (l *workLog) apply(e event.Event, pos int64) {
 				return
 			}
 
-			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
+			item := &WorkItem{ID: e.ID, Pos: pos, Kind: e.Kind, By: speakerOf(e), ByID: postedBy(e), BySeat: rowSeatOf(e), BySn: e.SessionID, ByPt: e.Participant, Text: firstLine(text, 140), Subject: subject, AtMs: e.TSMs}
 			l.add(item)
 			l.hold(item, e, pos)
 			item.setStage(stage, project, pos)
@@ -416,7 +463,7 @@ func (l *workLog) pass(e event.Event, pos int64) {
 		return
 	}
 
-	p := WorkPass{ClaimID: item.ClaimID, Identity: e.Identity, By: strings.TrimSpace(e.By), Via: viaAuthor(e.Via), Session: e.SessionID, Participant: e.Participant, Pos: pos}
+	p := WorkPass{ClaimID: item.ClaimID, Identity: e.Identity, By: strings.TrimSpace(e.By), Via: viaAuthor(e.Via, e.By), Session: e.SessionID, Participant: e.Participant, Pos: pos, Seat: rowSeatOf(e)}
 	item.Passes = append(item.Passes, p)
 	switch passTier(item, p) {
 	case passVerified:
@@ -457,22 +504,26 @@ var memberStamp func(Env) string
 // decides. The member's _by stamp wins. A row without one is the identity
 // the client wrote, as before. (security review)
 //
-// A row an agent session wrote as another identity (Via) counts as the
-// agent's, never as that identity's: a person's approval needs the person,
-// and the member's _by only proves whose credential was used (design 11).
+// A row an agent session wrote as another identity (Via) never counts as
+// that identity's: a person's approval needs the person, and the member's
+// _by only proves whose credential was used (design 11). On a stamped row
+// it counts as "via:<_by>:<agent>" (viaAuthor), a name no holder check and
+// no approver list matches unless that same pair wrote it.
 func postedBy(e event.Event) string {
-	if via := viaAuthor(e.Via); via != "" {
+	by := strings.TrimSpace(e.By)
+	if via := viaAuthor(e.Via, by); via != "" {
 		return via
 	}
 
-	if by := strings.TrimSpace(e.By); by != "" {
+	if by != "" {
 		return by
 	}
 
 	return e.Identity
 }
 
-// passAuthor is who a gate says passed: the same rule as postedBy.
+// passAuthor is who a gate says passed: the same rule as postedBy. The fold
+// keeps a pass's via name as viaAuthor gave it, with the row's stamp.
 func passAuthor(p WorkPass) string {
 	if p.Via != "" {
 		return p.Via
@@ -481,34 +532,98 @@ func passAuthor(p WorkPass) string {
 	return postedBy(event.Event{By: p.By, Identity: p.Identity})
 }
 
-// viaAuthor is who a row written through an agent session counts as: the
-// session's own identity, or, when it has none that is not a person, a
-// name no approver list holds. "" for a row with no via.
-func viaAuthor(v *event.Via) string {
-	switch {
-	case v == nil || strings.TrimSpace(v.Host) == "":
+// viaAuthor is who a row written through an agent session counts as, ""
+// for a row with no via. The agent is the session's own identity, or, when
+// it has none that is not a person, its host and session.
+//
+// by is the row's _by stamp. The client writes via, so on a stamped row
+// the name holds the stamp too: "via:<_by>:<agent>". A row with no stamp
+// counts as the agent, as the identity it names is the client's word too.
+func viaAuthor(v *event.Via, by string) string {
+	if v == nil || strings.TrimSpace(v.Host) == "" {
 		return ""
-	case strings.TrimSpace(v.Agent) != "":
-		return strings.TrimSpace(v.Agent)
 	}
 
-	return "via:" + strings.TrimSpace(v.Host) + ":" + strings.TrimSpace(v.Session)
+	agent := strings.TrimSpace(v.Agent)
+	if agent == "" {
+		agent = "via:" + strings.TrimSpace(v.Host) + ":" + strings.TrimSpace(v.Session)
+	}
+
+	if by = strings.TrimSpace(by); by == "" {
+		return agent
+	}
+
+	return "via:" + by + ":" + agent
+}
+
+// checkWorkAs is checkWork for post e, under the author the fold will name.
+// A member that stamps names a via row via:<_by>:<agent> (writtenAs); a
+// store that does not stamp (the file store, a member with tickets off or
+// older than the stamp) names it by its via alone. The writer cannot tell
+// which it writes to, so the post is let through when either name passes,
+// and the fold decides.
+func checkWorkAs(l *workLog, kind event.Kind, e event.Event, replyTo, outcome, subject, stage, project string, gate moveGate) error {
+	stamped := postedBy(writtenAs(e))
+	err := checkWork(l, kind, stamped, e.SessionID, e.Participant, replyTo, outcome, subject, stage, project, gate)
+	if err == nil || e.Via == nil {
+		return err
+	}
+
+	if plain := postedBy(event.Event{Identity: e.Identity, Via: e.Via}); plain != stamped && checkWork(l, kind, plain, e.SessionID, e.Participant, replyTo, outcome, subject, stage, project, gate) == nil {
+		return nil
+	}
+
+	return err
+}
+
+// writtenAs is the author of a post about to be written, as the fold will
+// read it back, so the check before the write names the author the fold
+// will. The member stamps _by with the username of the credential the row
+// is written with, which is the row's identity. A client never writes the
+// stamp, so a stamp already on the post is not read.
+func writtenAs(e event.Event) event.Event {
+	w := event.Event{Identity: e.Identity, Via: e.Via}
+	if e.Via != nil {
+		w.By = e.Identity
+	}
+
+	return w
 }
 
 // passTier is the one rule statefs.ai's Board fold applies too. A pass on
 // an earlier claim is none. Attested counts, so seats sharing one machine's
 // identity are not blocked, and is shown as not proven.
+//
+// A pass is from another identity only when it counts as another name and,
+// where both rows have the member's stamp, the stamps differ too: one
+// credential writes as X and as via:X:<agent>, and those are one
+// participant. Under one identity or one stamp, a pass from another session
+// under another handle is attested; the same session is the holder's own.
+//
+// The via counts too, in both directions. Where it names the other row's
+// session, the pass is the holder's own seat. Where it names the other
+// row's agent, the two are one identity.
 func passTier(item *WorkItem, p WorkPass) string {
 	switch {
-	case p.ClaimID != item.ClaimID:
+	case p.ClaimID != item.ClaimID, sameViaSession(p.Seat, item.HoldSeat):
 		return passNone
-	case passAuthor(p) != item.HoldID:
+	case passAuthor(p) != item.HoldID && !sameStamp(p.By, item.HoldBy) && !sameAgent(p.Seat, item.HoldSeat):
 		return passVerified
 	case differs(p.Session, item.HoldSn) && differs(p.Participant, item.HoldPt):
 		return passAttested
 	}
 
 	return passNone
+}
+
+// sameStamp says two rows carry the member's stamp of one credential.
+func sameStamp(a, b string) bool { return sameText(a, b) }
+
+// sameText says two values are both present and the same once trimmed and
+// case-folded.
+func sameText(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
 }
 
 // differs says two client-written values are both present and not the same
@@ -640,7 +755,7 @@ func gateRefusal(item *WorkItem, g moveGate) string {
 				return "move out of " + stage + " refused: no approver (the card's poster can approve only once statefs stamps who wrote it)"
 			}
 			approvers = []string{}
-			if item.ByID != "" && item.ByID != item.HoldID {
+			if !posterHolds(item) {
 				approvers = []string{item.ByID}
 			}
 			if !hasPass(item, approvers, true) {
@@ -666,10 +781,17 @@ func gateRefusal(item *WorkItem, g moveGate) string {
 	return ""
 }
 
+// posterHolds says the card names no poster, or its poster is its holder:
+// by name, or by the agent or the session that the via of either row names.
+func posterHolds(item *WorkItem) bool {
+	return item.ByID == "" || item.ByID == item.HoldID ||
+		sameAgent(item.BySeat, item.HoldSeat) || sameViaSession(item.BySeat, item.HoldSeat)
+}
+
 // posterName is ", <author>" for a card someone posted, or "" for work its
 // own holder posted.
 func posterName(item *WorkItem) string {
-	if item.ByID == "" || item.ByID == item.HoldID {
+	if posterHolds(item) {
 		return ""
 	}
 
@@ -811,7 +933,7 @@ func (l *workLog) add(item *WorkItem) {
 
 func (l *workLog) hold(item *WorkItem, e event.Event, pos int64) {
 	item.State, item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = WorkClaimed, speakerOf(e), postedBy(e), e.SessionID, e.ID, pos
-	item.HoldPt = e.Participant
+	item.HoldPt, item.HoldBy, item.HoldSeat = e.Participant, strings.TrimSpace(e.By), rowSeatOf(e)
 	l.Claims[e.ID] = item.ID
 	l.Effects[e.ID] = "holds"
 }
@@ -851,6 +973,7 @@ func (l *workLog) close(e event.Event, outcome string) string {
 
 		item.State, item.Outcome = WorkOpen, outcome
 		item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = "", "", "", "", 0
+		item.HoldBy, item.HoldSeat = "", rowSeat{}
 		return "reopened: " + outcome
 	}
 

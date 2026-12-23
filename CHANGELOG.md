@@ -3,6 +3,26 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## 0.10.1 — who a row on the work board counts as
+
+- **A row that an agent session writes through another identity counts as
+  `via:<stamp>:<agent>` on the work board**, where the stamp is the member's
+  `_by`. Its claims, closes and passes are that name. The same agent through
+  the same identity keeps the claims it made that way. A row with no stamp
+  counts as before. The board's cache is folded again once.
+- **An agent that claimed through a person closes and moves that claim only
+  through the same person.** It cannot close it as itself. After the
+  delegation ends, the claim stays held until the person allows the session
+  again.
+- **Rows with one member stamp are one participant**, whatever their `via`
+  says. A pass between them is not from another identity: it is attested
+  from another session under another handle, and the holder's own seat
+  otherwise.
+- **An agent session is one participant through every identity it writes as.**
+  A pass is not from another identity when the `via` of the pass or of the
+  claim names the other's agent. When it names the other's session, it is
+  the holder's own seat. The poster of a card is its holder by the same rule.
+
 ## 0.10.0 — one place to sign in, and an install that you can read
 
 - **`parley accounts` shows what signs in on this machine, as a tree.** Each

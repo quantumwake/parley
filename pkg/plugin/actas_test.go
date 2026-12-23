@@ -423,7 +423,7 @@ func TestViaRendering(t *testing.T) {
 	}
 
 	got, err = event.FromRecord(map[string]any{"event_id": e.ID, "kind": "post.comment", "source": "claude-code", "ts_ms": 1, "via": 42})
-	if err != nil || viaAuthor(got.Via) != "" {
+	if err != nil || viaAuthor(got.Via, got.By) != "" {
 		t.Fatalf("garbage via: %+v %v", got.Via, err)
 	}
 }
