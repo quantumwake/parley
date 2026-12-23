@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +118,49 @@ func TestSubscribeFollowsHead(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("subscriber did not see the new row")
+	}
+}
+
+// badSecond is a store whose second row will not decode.
+type badSecond struct{ *store.Fake }
+
+func (b badSecond) Scan(ctx context.Context, ns string, from, to store.Position) iter.Seq2[event.Event, error] {
+	return func(yield func(event.Event, error) bool) {
+		for e, err := range b.Fake.Scan(ctx, ns, from, to) {
+			if e.Seq == 2 {
+				e, err = event.Event{}, event.ErrBadRow
+			}
+
+			if !yield(e, err) {
+				return
+			}
+		}
+	}
+}
+
+// A row that will not decode is yielded once, and the feed goes past it.
+func TestSubscribeGoesPastARowThatWillNotDecode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _ := Open(ctx, badSecond{store.NewFake()}, "conv", nil)
+	_, _ = c.Append(ctx, false, ev(1), ev(2), ev(3))
+	var got []int64
+	for e, err := range c.Subscribe(ctx, 0, time.Millisecond) {
+		if err != nil && !errors.Is(err, event.ErrBadRow) {
+			t.Fatal(err)
+		}
+
+		if got = append(got, e.Seq); len(got) == 3 {
+			_, _ = c.Append(ctx, false, ev(4))
+		}
+
+		if len(got) == 4 {
+			break
+		}
+	}
+
+	if !slices.Equal(got, []int64{1, 0, 3, 4}) {
+		t.Fatalf("got %v, want 1, the bad row, 3 and 4", got)
 	}
 }
 

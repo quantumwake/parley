@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/quantumwake/parley/pkg/conversation"
+	"github.com/quantumwake/parley/pkg/event"
 	"github.com/quantumwake/parley/pkg/store"
 )
 
@@ -66,6 +67,13 @@ func foldWork(ctx context.Context, env Env, st store.Store, id, name string) (*w
 	folded := l.Next
 	pos := l.Next - 1
 	for e, err := range conversation.Attach(st, id).Scan(ctx, store.Position(l.Next), 0) {
+		if errors.Is(err, event.ErrBadRow) {
+			pos++ // the row has a position, and one row does not close the board
+			l.Unread++
+			run.row()
+			continue
+		}
+
 		if err != nil {
 			if pos+1 != folded {
 				l.Next = pos + 1
@@ -198,12 +206,17 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 	}
 
 	shown, failed := 0, 0
+	var unread []string
 	for _, s := range subs {
 		l, err := foldWork(ctx, env, st, s.ID, s.Shown())
 		if err != nil {
 			fmt.Fprintf(w, "[%s] cannot read: %s\n", s.Shown(), plainLine(err.Error()))
 			failed++
 			continue
+		}
+
+		if l.Unread > 0 {
+			unread = append(unread, fmt.Sprintf("[%s] %s will not decode; the board does not have what they say", s.Shown(), plural(l.Unread, "row")))
 		}
 
 		items := make([]*WorkItem, 0, len(l.Order))
@@ -240,6 +253,10 @@ func ListWork(ctx context.Context, env Env, names []string, f WorkFilter, w io.W
 				age(time.UnixMilli(item.AtMs)), workField(item.By, 0), whose(env, item.ByID, item.BySn), describeItem(env, item), flag, workText(item.Text))
 			shown++
 		}
+	}
+
+	for _, line := range unread {
+		fmt.Fprintln(w, line)
 	}
 
 	if failed > 0 {

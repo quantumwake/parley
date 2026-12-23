@@ -225,3 +225,48 @@ func TestTagsAcceptEveryStoredShape(t *testing.T) {
 		t.Fatalf("written as a list: %s", b)
 	}
 }
+
+// A key counts only as the contract writes it, alone or beside the right one.
+func TestFromRecordReadsAKeyOnlyInItsOwnCase(t *testing.T) {
+	row := func(more map[string]any) map[string]any {
+		m := map[string]any{"event_id": "E", "kind": "post.comment"}
+		for k, v := range more {
+			m[k] = v
+		}
+		return m
+	}
+	e, err := FromRecord(row(map[string]any{"SESSION_ID": "s1", "Via": map[string]any{"host": "codex"}, "Identity": 5, "extra": "kept out"}))
+	if err != nil || e.SessionID != "" || e.Via != nil || e.Identity != "" {
+		t.Errorf("other case only: %+v, %v", e, err)
+	}
+
+	e, err = FromRecord(row(map[string]any{"session_id": "s1", "Session_Id": "s2", "zession_id": "s3"}))
+	if err != nil || e.SessionID != "s1" {
+		t.Errorf("both: %+v, %v", e, err)
+	}
+}
+
+// A post answers one post, whichever of the two keys names it. The parent of
+// a row that is not a post is something else, and stays.
+func TestFromRecordAPostAnswersOnePost(t *testing.T) {
+	for _, c := range []struct{ kind, reply, parent, want string }{
+		{"post.claim", "R", "", "R"},
+		{"post.claim", "", "R", "R"},
+		{"post.claim", "R", "Q", "R"},
+		{"post.claim", "", "", ""},
+		{"tool.result", "R", "T", "T"},
+	} {
+		m := map[string]any{"event_id": "E", "kind": c.kind}
+		if c.reply != "" {
+			m["reply_to"] = c.reply
+		}
+		if c.parent != "" {
+			m["parent_event_id"] = c.parent
+		}
+
+		e, err := FromRecord(m)
+		if err != nil || e.ParentID != c.want || e.ReplyTo != c.reply {
+			t.Errorf("%+v: parent %q, reply %q, %v", c, e.ParentID, e.ReplyTo, err)
+		}
+	}
+}

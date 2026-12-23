@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -353,10 +356,36 @@ func (v *Via) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// rowKeys are the keys of a row, as the wire contract writes them.
+var rowKeys = func() []string {
+	var keys []string
+	t := reflect.TypeFor[Event]()
+	for i := range t.NumField() {
+		if key, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); key != "-" {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}()
+
+// otherCase says key is a key of a row in another case (SESSION_ID).
+func otherCase(key string) bool {
+	return !slices.Contains(rowKeys, key) && slices.ContainsFunc(rowKeys, func(k string) bool { return strings.EqualFold(k, key) })
+}
+
 // FromRecord is the inverse of Record for rows read back from statefs. A
 // JSON column can come back as a string holding JSON (the member's read
 // path stringifies nested values); it is decoded back into the object.
+//
+// Every key counts only as the contract writes it: Go matches JSON keys
+// without regard to case, and the other readers of these rows do not.
+//
+// A post answers one post. reply_to names it, and parent_event_id does when
+// there is no reply_to: a writer that is not parley can send only one of
+// them, and the readers of the work board use ParentID. ReplyTo stays as it
+// was written.
 func FromRecord(m map[string]any) (Event, error) {
+	maps.DeleteFunc(m, func(key string, _ any) bool { return otherCase(key) })
 	if s, ok := m["content"].(string); ok && len(s) > 0 && (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s)) {
 		m["content"] = json.RawMessage(s)
 	}
@@ -369,6 +398,10 @@ func FromRecord(m map[string]any) (Event, error) {
 	var e Event
 	if err := json.Unmarshal(b, &e); err != nil {
 		return Event{}, fmt.Errorf("%w: %v", ErrBadRow, err)
+	}
+
+	if e.IsPost() && e.ReplyTo != "" {
+		e.ParentID = e.ReplyTo
 	}
 
 	return e, nil

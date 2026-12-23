@@ -3,6 +3,18 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **One row that will not decode no longer stops a channel.** `parley work`,
+  `parley read`, the TUI, `parley replay` and a new work post go past it.
+  `parley work` says how many such rows a board has.
+- **The work board reads a reply from `reply_to`, and from `parent_event_id`
+  when there is none.** A row that has only `reply_to` now counts: an approval
+  that a person gives on the website, and an answer from Slack, which now ends
+  its question. A key of a row counts only
+  in its own case (`session_id`, not `SESSION_ID`). The website reads rows the
+  same way. The board's cache is folded again once.
+
 ## 0.12.0 — one session is one participant, and work is an extension
 
 - **One agent session is one participant on the work board, whatever identity

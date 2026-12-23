@@ -205,7 +205,7 @@ func sameSession(a, b RowSeat) bool {
 
 // WorkFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const WorkFoldVersion = 18
+const WorkFoldVersion = 19
 
 // WorkLog is a conversation's work, folded from its rows up to Next.
 type WorkLog struct {
@@ -233,6 +233,9 @@ type WorkLog struct {
 	AdminsRead bool     `json:"admins_read,omitempty"`
 	// AdminLookup reads the set when a fold first needs it; nil reads none.
 	AdminLookup func() ([]string, bool) `json:"-"`
+	// Unread counts the rows that would not decode. What they said is not on
+	// the board, so the board says how many there are.
+	Unread int `json:"unread,omitempty"`
 }
 
 // postAuthor is the session and handle a post was written under, and the

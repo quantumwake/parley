@@ -12,6 +12,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -74,6 +75,11 @@ func ReadPosts(ctx context.Context, env Env, name string, from int64, tail int) 
 	judge := newPostJudge(env)
 	next := from
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
+		if errors.Is(err, event.ErrBadRow) {
+			next++ // not said here: a screen draws these rows, and stderr is that screen
+			continue
+		}
+
 		if err != nil {
 			return rows, next, err
 		}

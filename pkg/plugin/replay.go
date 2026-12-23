@@ -3,8 +3,10 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/quantumwake/parley/pkg/capture"
@@ -41,6 +43,12 @@ func Replay(ctx context.Context, env Env, ref string, from int64, asJSON bool, d
 	seen := map[string]int{}
 	var n int
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
+		if errors.Is(err, event.ErrBadRow) {
+			n++
+			fmt.Fprintf(os.Stderr, "parley: skipped a row that will not decode in %s at %d: %v\n", id, from+int64(n), err)
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
