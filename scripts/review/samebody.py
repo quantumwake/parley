@@ -11,7 +11,7 @@ The renames come from the bridge files (lines such as `x = work.X` and
 `func x(...) { return posttext.X(...) }`) plus --rename old=new pairs for
 methods, fields and types.
 
-  scripts/review/samebody.py --base 2df9658 \
+  scripts/review/samebody.py --base 6455f54 \
     --old pkg/plugin/work.go,pkg/plugin/workadmins.go,pkg/plugin/postline.go,pkg/plugin/verified.go,pkg/plugin/session.go,pkg/plugin/shared.go \
     --new pkg/work/work.go,pkg/posttext/posttext.go \
     --bridge pkg/plugin/workbridge.go,pkg/plugin/posttext.go \
