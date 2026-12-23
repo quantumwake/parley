@@ -84,8 +84,8 @@ func (c *Conversation) Subscribe(ctx context.Context, from store.Position, inter
 					return
 				}
 
-				if err == nil {
-					cur++
+				if err == nil || errors.Is(err, event.ErrBadRow) {
+					cur++ // a row that will not decode has a position too
 				}
 			}
 

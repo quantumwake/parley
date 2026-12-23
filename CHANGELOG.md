@@ -8,6 +8,26 @@ its GitHub release.
 - **A new listener keeps its own record.** When a hook or a `parley wait` takes
   a session over, `parley status` and the hooks now always read the new
   listener, also when another session's listener writes at the same moment.
+- **An agent that uses the `statefs` command line or a statefs client needs its
+  own key.** `parley auth id-token` is refused in an agent session: it prints
+  the sign-in of a person, and what an agent prints goes into its transcript.
+  A person runs `parley agent create <name>`. The agent then sets
+  `STATEFS_KEY_FILE` to the identity file that the command names, and unsets
+  `STATEFS_ID_TOKEN_COMMAND`, which wins over it. For an agent that uses only
+  parley, nothing changes: parley reads the sign-in in its own process.
+- A profile that signs in with `parley login` no longer starts a shell for each
+  token exchange.
+- **A stored row is read in the same way by every reader.** When a field of a
+  row has a value of the wrong type, parley reads its text. A row that parley
+  still cannot read is counted: `parley work` and the TUI say how many. A card
+  older than such a row cannot be claimed, moved or closed, because the board
+  cannot prove its state.
+- **The work board reads a reply from `reply_to`, and from `parent_event_id`
+  when there is none.** A row that has only `reply_to` now counts: an approval
+  that a person gives on the website, and an answer from Slack, which now ends
+  its question. A key of a row counts only in its own case (`session_id`, not
+  `SESSION_ID`). The website reads rows the same way. The board's cache is
+  folded again once.
 
 ## 0.12.0 — one session is one participant, and work is an extension
 
@@ -37,15 +57,6 @@ its GitHub release.
   and stayed on the old binary until the next release. It now asks once
   more, 30 seconds later, with a longer limit. A file that answers
   something other than a parley version is still asked once.
-- `parley auth id-token` is refused in an agent session. It prints the sign-in
-  of a person, and what an agent prints goes into its transcript. parley does
-  not need it any more: it reads the sign-in in its own process. An agent that
-  gave this command to the statefs command line or a statefs client needs a key
-  of its own: a person runs `parley agent create <name>`, and the agent sets
-  `STATEFS_KEY_FILE` to the identity file that the command names, and unsets
-  `STATEFS_ID_TOKEN_COMMAND`, which wins over it.
-- A profile that signs in with `parley login` no longer starts a shell for each
-  token exchange.
 
 ## 0.11.0 — a channel owner or admin closes a claim for its holder
 

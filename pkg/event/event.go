@@ -9,7 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -332,33 +336,207 @@ type Via struct {
 	Agent   string `json:"agent,omitempty"`   // the session's own identity, when it is not a person
 }
 
+// ViaUnknown is the host of a via that does not say in text who wrote the
+// row. An agent session wrote it, and it names nobody.
+const ViaUnknown = "?"
+
 // UnmarshalJSON accepts the object, and the object stored as a JSON
 // string (the member's read path stringifies nested values). Anything
-// else drops the field, never the row.
+// else drops the field, never the row. A key counts only in its own case. A
+// host, a session or an agent that is not text makes the via ViaUnknown: the
+// row must not read as the person's own.
 func (v *Via) UnmarshalJSON(b []byte) error {
-	type plain Via
-	var p plain
-	if err := json.Unmarshal(b, &p); err == nil {
-		*v = Via(p)
-		return nil
-	}
-
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil && json.Unmarshal([]byte(s), &p) == nil {
-		*v = Via(p)
-		return nil
-	}
-
 	*v = Via{}
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		b = []byte(s)
+	}
+
+	var keys map[string]any
+	if json.Unmarshal(b, &keys) != nil {
+		return nil
+	}
+
+	for key, to := range map[string]*string{"host": &v.Host, "session": &v.Session, "agent": &v.Agent} {
+		switch said := keys[key].(type) {
+		case nil:
+		case string:
+			*to = said
+		default:
+			*v = Via{Host: ViaUnknown}
+			return nil
+		}
+	}
+
 	return nil
+}
+
+// rowKinds are the keys of a row, as the wire contract writes them, and the
+// kind of value that each one has.
+var rowKinds = func() map[string]reflect.Kind {
+	kinds := map[string]reflect.Kind{}
+	t := reflect.TypeFor[Event]()
+	for i := range t.NumField() {
+		if key, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); key != "-" {
+			kinds[key] = t.Field(i).Type.Kind()
+		}
+	}
+	return kinds
+}()
+
+// otherCase says key is a key of a row in another case (SESSION_ID).
+func otherCase(key string) bool {
+	if _, ok := rowKinds[key]; ok {
+		return false
+	}
+
+	for k := range rowKinds {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// asKind is v as the kind of value its key holds. Rows come from more than
+// one client and through more than one store, and every reader must read the
+// same row in the same way. So:
+//
+//   - A text key reads another value as its JSON text; null is empty.
+//   - A number key reads a whole number, or the text of one. Anything else
+//     is 0; for a time, 0 is "not known".
+//   - A bool key reads true and false, or the text of one. Anything else is
+//     false.
+//
+// A list or an object key has its own decoder.
+func asKind(kind reflect.Kind, v any) any {
+	if n, ok := v.(json.Number); ok {
+		v = number(n)
+	}
+
+	switch kind {
+	case reflect.String:
+		return asText(v)
+	case reflect.Int64:
+		return asInt(v)
+	case reflect.Bool:
+		b, ok := v.(bool)
+		return b || (!ok && v == "true")
+	}
+
+	return v
+}
+
+// number is n as statefs keeps a number: a whole one as an int64.
+func number(n json.Number) any {
+	if i, err := n.Int64(); err == nil {
+		return i
+	}
+
+	if f, err := n.Float64(); err == nil {
+		return f
+	}
+
+	return n.String()
+}
+
+func asText(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	}
+
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+
+	return string(b)
+}
+
+func asInt(v any) int64 {
+	switch v := v.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		if v == math.Trunc(v) && v >= -1<<63 && v < 1<<63 {
+			return int64(v)
+		}
+	case string:
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return n
+		}
+	}
+
+	return 0
+}
+
+// asBody is a row's content: an object or a list as it is, and any other value
+// as its text. A row with none has no content.
+func asBody(v any) any {
+	switch v := v.(type) {
+	case nil, json.RawMessage, map[string]any, []any:
+		return v
+	case json.Number:
+		return asText(number(v))
+	}
+
+	return asText(v)
+}
+
+// stamp refuses a member's stamp that is not text. The member always writes
+// text: anything else is not a stamp, and must not read as a row with none.
+func stamp(m map[string]any, key string) error {
+	switch m[key].(type) {
+	case nil, string:
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s is not text", ErrBadRow, key)
 }
 
 // FromRecord is the inverse of Record for rows read back from statefs. A
 // JSON column can come back as a string holding JSON (the member's read
 // path stringifies nested values); it is decoded back into the object.
+//
+// Every key counts only as the contract writes it: Go matches JSON keys
+// without regard to case, and the other readers of these rows do not.
+//
+// A post answers one post. reply_to names it, and parent_event_id does when
+// there is no reply_to: a writer that is not parley can send only one of
+// them, and the readers of the work board use ParentID. ReplyTo stays as it
+// was written.
+//
+// A row that will not decode answers ErrBadRow, with its event id when it has
+// one: the first row with an id is the post, also when nobody can read it.
 func FromRecord(m map[string]any) (Event, error) {
+	maps.DeleteFunc(m, func(key string, _ any) bool { return otherCase(key) })
+	if err := errors.Join(stamp(m, "_by"), stamp(m, "_act")); err != nil {
+		return Event{ID: asText(m["event_id"])}, err
+	}
+
+	for key, v := range m {
+		switch key {
+		case "content":
+			m[key] = asBody(v)
+		case "cc", "tags":
+			m[key] = asText(v) // each reads a list from its text (listOf)
+		default:
+			m[key] = asKind(rowKinds[key], v)
+		}
+	}
+
 	if s, ok := m["content"].(string); ok && len(s) > 0 && (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s)) {
 		m["content"] = json.RawMessage(s)
+	}
+
+	if m["content"] == nil {
+		delete(m, "content") // null is no content
 	}
 
 	b, err := json.Marshal(m)
@@ -368,7 +546,11 @@ func FromRecord(m map[string]any) (Event, error) {
 
 	var e Event
 	if err := json.Unmarshal(b, &e); err != nil {
-		return Event{}, fmt.Errorf("%w: %v", ErrBadRow, err)
+		return Event{ID: asText(m["event_id"])}, fmt.Errorf("%w: %v", ErrBadRow, err)
+	}
+
+	if e.IsPost() && e.ReplyTo != "" {
+		e.ParentID = e.ReplyTo
 	}
 
 	return e, nil
@@ -429,9 +611,16 @@ func (l *Labels) UnmarshalJSON(b []byte) error {
 // is while a row is new, and as the text of its JSON (`["a","b"]`) when the
 // row is in a sealed block. An older form is "a, b".
 func listOf(one string) []string {
-	var list []string
-	if strings.HasPrefix(strings.TrimSpace(one), "[") && json.Unmarshal([]byte(one), &list) == nil {
-		return list
+	one = strings.TrimSpace(one)
+	if strings.HasPrefix(one, "[") || strings.HasPrefix(one, "{") {
+		var list []string
+		if json.Unmarshal([]byte(one), &list) == nil {
+			return list
+		}
+
+		if json.Valid([]byte(one)) {
+			return nil // a list or an object of something else names nothing
+		}
 	}
 
 	var out []string

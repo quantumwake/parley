@@ -704,6 +704,11 @@ func Read(ctx context.Context, env Env, name string, from int64, peek bool, wait
 
 			others := false
 			for e, err := range conv.Scan(ctx, store.Position(checked), head) {
+				if errors.Is(err, event.ErrBadRow) {
+					checked++ // the read below says it
+					continue
+				}
+
 				if err != nil {
 					return err
 				}
@@ -727,6 +732,12 @@ func Read(ctx context.Context, env Env, name string, from int64, peek bool, wait
 	var rows []nsRow
 	last := from
 	for e, err := range conv.Scan(ctx, store.Position(from), 0) {
+		if errors.Is(err, event.ErrBadRow) {
+			last++
+			fmt.Fprintf(os.Stderr, "parley: skipped a row that will not decode in %s at %d: %v\n", name, last, err)
+			continue
+		}
+
 		if err != nil {
 			return err
 		}

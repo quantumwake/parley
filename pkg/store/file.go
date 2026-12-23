@@ -2,9 +2,11 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
@@ -155,7 +157,7 @@ func (f *File) Scan(_ context.Context, ns string, from, to Position) iter.Seq2[e
 		}
 
 		for i := from; i < to; i++ {
-			if !yield(rows[i], nil) {
+			if !yield(rows[i].e, rows[i].err) {
 				return
 			}
 		}
@@ -221,7 +223,13 @@ func (f *File) countLocked(id string) Position {
 	return n
 }
 
-func (f *File) readAllLocked(id string) ([]event.Event, error) {
+// fileRow is one line of a conversation's file: a row, or why it is none.
+type fileRow struct {
+	e   event.Event
+	err error
+}
+
+func (f *File) readAllLocked(id string) ([]fileRow, error) {
 	fh, err := os.Open(f.rowsPath(id))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -232,19 +240,43 @@ func (f *File) readAllLocked(id string) ([]event.Event, error) {
 	}
 
 	defer fh.Close()
-	var out []event.Event
+	var out []fileRow
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	for sc.Scan() {
-		var e event.Event
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			return nil, err
-		}
-
-		out = append(out, e)
+		e, err := readLine(sc.Bytes())
+		out = append(out, fileRow{e, err})
 	}
 
 	return out, sc.Err()
+}
+
+// readLine reads one line as the statefs store reads a row
+// (event.FromRecord), with its content as it was written.
+func readLine(line []byte) (event.Event, error) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(line, &keys); err != nil {
+		return event.Event{}, fmt.Errorf("%w: %v", event.ErrBadRow, err)
+	}
+
+	row := make(map[string]any, len(keys))
+	for key, raw := range keys {
+		if key == "content" && len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') {
+			row[key] = raw
+			continue
+		}
+
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return event.Event{}, fmt.Errorf("%w: %v", event.ErrBadRow, err)
+		}
+
+		row[key] = v
+	}
+
+	return event.FromRecord(row)
 }
 
 func numOf(id string) int {
