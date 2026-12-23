@@ -89,6 +89,10 @@ func TestACloseForTheHolderThatFailsTheRuleLeavesTheClaim(t *testing.T) {
 		{"no member stamp", []string{adAdmin}, true, event.Event{Identity: adAdmin}, nil, "no member stamp"},
 		{"the identity says admin, the stamp does not", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adOther}, nil, adOther + " is not a channel owner"},
 		{"an agent session through the admin", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin, Via: &event.Via{Host: "claude-code", Session: "s", Agent: "agent-mac"}}, nil, "an agent session wrote it"},
+		{"a via with no host", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin, Via: &event.Via{Session: "s", Agent: "agent-mac"}}, nil, "an agent session wrote it"},
+		{"an empty via", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin, Via: &event.Via{}}, nil, "an agent session wrote it"},
+		{"blank evidence", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin}, map[string]any{"text": "x", "for": adHolder, "evidence": " \t\n"}, "needs --evidence"},
+		{"a stamp in another case", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: strings.ToUpper(adAdmin)}, nil, "is not a channel owner or tenant admin"},
 		{"--for names someone else", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin}, map[string]any{"text": "x", "for": adOther, "evidence": "e"}, "--for names " + adOther + ", but " + adHolder + " holds the claim"},
 		{"no evidence", []string{adAdmin}, true, event.Event{Identity: adAdmin, By: adAdmin}, map[string]any{"text": "x", "for": adHolder}, "needs --evidence"},
 	}

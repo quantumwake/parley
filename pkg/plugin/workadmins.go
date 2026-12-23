@@ -65,6 +65,9 @@ func readChannelAdmins(ctx context.Context, env Env, id string) ([]string, bool)
 			have = c.ReadMs > 0
 		}
 	}
+	if !have {
+		c.Names = nil // names with no read time are not a set
+	}
 
 	if have && time.Since(time.UnixMilli(c.ReadMs)) < adminTTL {
 		return c.Names, true

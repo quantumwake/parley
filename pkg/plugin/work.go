@@ -139,6 +139,27 @@ type WorkItem struct {
 	ClosedFor string `json:"closed_for,omitempty"`
 	Evidence  string `json:"evidence,omitempty"`
 	Refused   string `json:"refused,omitempty"`
+	// Ended is the claim that a close for its holder ended. A later close by
+	// that holder decides the result (holderDecides).
+	Ended *endedClaim `json:"ended,omitempty"`
+}
+
+// endedClaim is a claim as it held the work when an admin closed it.
+type endedClaim struct {
+	ClaimID string  `json:"claim_id"`
+	ClaimAt int64   `json:"claim_pos"`
+	Holder  string  `json:"holder"`
+	HoldID  string  `json:"holder_id"`
+	HoldBy  string  `json:"holder_by,omitempty"`
+	HoldSn  string  `json:"holder_session,omitempty"`
+	HoldPt  string  `json:"holder_participant,omitempty"`
+	Seat    rowSeat `json:"holder_seat"`
+}
+
+// clearMarks removes what an admin's close, or a refused one, left on the
+// board: they are that close's, not the next one's.
+func (item *WorkItem) clearMarks() {
+	item.ClosedBy, item.ClosedFor, item.Evidence, item.Refused = "", "", "", ""
 }
 
 // WorkPass is one assessment on a piece of work: who posted it, and the
@@ -980,7 +1001,7 @@ func (l *workLog) add(item *WorkItem) {
 func (l *workLog) hold(item *WorkItem, e event.Event, pos int64) {
 	item.State, item.Holder, item.HoldID, item.HoldSn, item.ClaimID, item.ClaimAt = WorkClaimed, speakerOf(e), postedBy(e), e.SessionID, e.ID, pos
 	item.HoldPt, item.HoldBy, item.HoldSeat = e.Participant, strings.TrimSpace(e.By), rowSeatOf(e)
-	item.ClosedBy, item.ClosedFor, item.Evidence, item.Refused = "", "", "", ""
+	item.clearMarks()
 	l.Claims[e.ID] = item.ID
 	l.Effects[e.ID] = "holds"
 }
@@ -1002,8 +1023,13 @@ func (l *workLog) close(e event.Event, outcome string) string {
 				return "ignored: it is already open for someone to claim"
 			}
 
+			item.clearMarks()
 			item.State, item.Outcome = WorkClosed, outcome
 			return "closed: " + outcome
+		}
+
+		if holderDecides(item, e, outcome) {
+			return closeClaim(item, outcome)
 		}
 
 		forHolder := postString(e, "for")
@@ -1031,10 +1057,46 @@ func (l *workLog) close(e event.Event, outcome string) string {
 	return closeRequest(item, e, outcome)
 }
 
-// closeClaim ends the claim that holds item with outcome: resolved, or
-// dropped on unprompted work, closes it; the rest open it again.
+// finishes says outcome closes item: resolved, or dropped on unprompted
+// work. The rest open it again.
+func finishes(item *WorkItem, outcome string) bool {
+	return outcome == OutcomeResolved || (outcome == OutcomeDropped && item.Kind == event.KindPostClaim)
+}
+
+// holderDecides says e is a close by the holder of the claim that an admin
+// ended, and that it decides the result; the claim then holds again, for e
+// to end it. So work that its holder finished stays finished, whether the
+// admin's close counts or not: who is an admin can change, and the
+// directory can be read later than the row was written.
+//
+// Until another claim or close the holder's outcome stands, whatever it is.
+// After that only one that finishes the work does: giving back a claim that
+// has ended does not take the work from its next holder.
+//
+// This is the fold. The check before a write still refuses such a close
+// (checkWork).
+func holderDecides(item *WorkItem, e event.Event, outcome string) bool {
+	was := item.Ended
+	if was == nil || was.ClaimID != e.ParentID || postedBy(e) != was.HoldID {
+		return false
+	}
+
+	if item.ClosedBy == "" && (item.State == WorkClosed || !finishes(item, outcome)) {
+		return false
+	}
+
+	item.State, item.ClaimID, item.ClaimAt, item.ShippedIn = WorkClaimed, was.ClaimID, was.ClaimAt, ""
+	item.Holder, item.HoldID, item.HoldBy = was.Holder, was.HoldID, was.HoldBy
+	item.HoldSn, item.HoldPt, item.HoldSeat = was.HoldSn, was.HoldPt, was.Seat
+	item.Ended = nil
+	return true
+}
+
+// closeClaim ends the claim that holds item with outcome: it closes the
+// work, or opens it again.
 func closeClaim(item *WorkItem, outcome string) string {
-	if outcome == OutcomeResolved || (outcome == OutcomeDropped && item.Kind == event.KindPostClaim) {
+	item.clearMarks()
+	if finishes(item, outcome) {
 		item.State, item.Outcome = WorkClosed, outcome
 		return "closed: " + outcome
 	}
@@ -1050,7 +1112,10 @@ func closeClaim(item *WorkItem, outcome string) string {
 // reason against it; a refused one leaves the claim as it was and says why
 // on the board.
 func (l *workLog) closeFor(e event.Event, item *WorkItem, outcome, holder string) string {
+	// The set is read for every close that is counted, also one refused for
+	// another reason: the next fold compares the set (foldWork).
 	l.ForCloses++
+	l.adminSet()
 	if why := l.mayCloseFor(e, item, holder); why != "" {
 		item.Refused = "a close for the holder was refused: " + why
 		if a, ok := l.Authors[e.ID]; ok && a.Pos > 0 {
@@ -1061,8 +1126,10 @@ func (l *workLog) closeFor(e event.Event, item *WorkItem, outcome, holder string
 	}
 
 	admin := strings.TrimSpace(e.By)
+	ended := &endedClaim{ClaimID: item.ClaimID, ClaimAt: item.ClaimAt, Holder: item.Holder, HoldID: item.HoldID, HoldBy: item.HoldBy, HoldSn: item.HoldSn, HoldPt: item.HoldPt, Seat: item.HoldSeat}
+	holder = item.HoldID
 	effect := closeClaim(item, outcome)
-	item.ClosedBy, item.ClosedFor, item.Evidence, item.Refused = admin, holder, postString(e, "evidence"), ""
+	item.ClosedBy, item.ClosedFor, item.Evidence, item.Ended = admin, holder, postString(e, "evidence"), ended
 	return effect + " (by " + admin + " for " + holder + ")"
 }
 
@@ -1074,12 +1141,12 @@ func (l *workLog) mayCloseFor(e event.Event, item *WorkItem, holder string) stri
 	by := strings.TrimSpace(e.By)
 	switch {
 	case !strings.EqualFold(holder, item.HoldID):
-		return "--for names " + holder + ", but " + item.HoldID + " holds the claim"
+		return "--for names " + workField(holder, maxFieldRunes) + ", but " + item.HoldID + " holds the claim"
 	case postString(e, "evidence") == "":
 		return "a close for the holder needs --evidence"
 	case by == "":
 		return "the close has no member stamp, so who wrote it is not proven"
-	case viaAuthor(e.Via, "") != "":
+	case e.Via != nil:
 		return "an agent session wrote it through " + by
 	}
 
@@ -1151,6 +1218,7 @@ func closeRequest(item *WorkItem, e event.Event, outcome string) string {
 		outcome = "withdrawn"
 	}
 
+	item.clearMarks()
 	item.State, item.Outcome = WorkClosed, outcome
 	return "closed: " + outcome
 }
@@ -1313,6 +1381,12 @@ func checkWork(l *workLog, kind event.Kind, actor, session, participant, replyTo
 
 		if !validOutcome(outcome) {
 			return fmt.Errorf("a close needs an outcome: %s, %s or %s", OutcomeResolved, OutcomeHandedOver, OutcomeDropped)
+		}
+
+		// The fold lets the holder of a claim that an admin ended decide the
+		// result. A new close is not such a case: the holder sees the board.
+		if item := l.Items[l.Claims[replyTo]]; item != nil && item.Ended != nil && item.Ended.ClaimID == replyTo && (item.State != WorkOpen || item.ID != replyTo) {
+			return errors.New("that claim no longer holds the work: a channel owner or tenant admin closed it for its holder")
 		}
 
 		if effect := l.clone().close(event.Event{ParentID: replyTo, Identity: actor}, outcome); strings.HasPrefix(effect, "ignored: ") {

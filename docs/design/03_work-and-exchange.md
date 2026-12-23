@@ -48,8 +48,8 @@ it takes.
 - A channel owner or a tenant admin may close a claim for its holder, with
   any outcome: `--for <holder> --evidence <why>`. The close counts only when
   all of these are true:
-  - the member stamped the row (`_by`), and no agent session wrote it
-    (`via`);
+  - the member stamped the row (`_by`), and the row has no `via`, not even
+    an empty one: no agent session wrote it through that person;
   - the stamp names a live member of kind person who owns the channel or is
     a tenant admin;
   - `--for` names the holder, and `--evidence` is given.
@@ -67,6 +67,16 @@ it takes.
   the new set and folds the board again from the start. The closes that
   person made for others then no longer count, and those claims hold again.
   This is accepted: the board shows what the directory says now.
+
+  **The reverse can happen too**: a close that did not count when it was
+  written counts later, because its writer became an owner or an admin, or
+  because the directory could not be read then. So a later close by the
+  holder of that claim decides the result, whether the admin's close counts
+  or not: work that its holder finished stays finished. After someone else
+  has claimed the work, only a close that finishes it (`resolved`, or
+  `dropped` on work nobody requested) does this; a give-back is ignored.
+  This rule is for rows that exist. `parley post` still refuses a close on a
+  claim that no longer holds the work.
 - A close that breaks these rules, or has no valid outcome, changes nothing
   in the fold. Another client can still write one, so the rule lives in the
   fold as well as in the post check.
