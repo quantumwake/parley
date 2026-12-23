@@ -289,8 +289,10 @@ func TestOneCredentialIsOneParticipantWhateverItsVia(t *testing.T) {
 		{"claim with a via, pass plain, same session", mxVia("x"), nil, nil, mxHolder, "s1", "p1", "does not pass", false, false, false},
 		{"request and pass with a via, claim plain", nil, mxVia("x"), mxVia("x"), mxHolder, "s1", "p1", "does not pass", false, false, false},
 		{"one credential, another session and handle", nil, mxVia("x"), nil, mxHolder, "s2", "p2", "passes: attested", true, false, false},
-		{"another credential, with a via", nil, mxVia("x"), nil, mxOther, "s1", "p1", "passes: verified", true, false, false},
-		{"another credential, plain", nil, nil, nil, mxOther, "s1", "p1", "passes: verified", true, false, false},
+		{"another credential, with a via", nil, mxVia("x"), nil, mxOther, "s2", "p1", "passes: verified", true, false, false},
+		{"another credential, with a via, in the holder's session", nil, mxVia("x"), nil, mxOther, "s1", "p2", "does not pass", false, false, false},
+		{"another credential, plain", nil, nil, nil, mxOther, "s2", "p1", "passes: verified", true, false, false},
+		{"another credential, plain, in the holder's session", nil, nil, nil, mxOther, "s1", "p2", "does not pass", false, false, false},
 		{"no via anywhere, same session", nil, nil, nil, mxHolder, "s1", "p1", "does not pass", false, false, false},
 	}
 
@@ -368,6 +370,12 @@ func TestOneAgentSessionIsOneParticipantWhateverItsCredential(t *testing.T) {
 			row{mxApprover, "s2", "p2", via(mxAgent, "s2")}, "passes: attested", true, false, false},
 		{"two people, one session, on the vias only", plain(mxOther, "s9", "p9"), row{mxHolder, "", "p1", via("", "s1")},
 			row{mxApprover, "", "p2", via("", "s1")}, "does not pass", false, false, false},
+		{"a subagent, as another agent identity, in the holder's session", plain(mxOther, "s9", "p9"), plain(mxAgent, "s1", "p1"),
+			plain("agent-two", " S1 ", "reviewer"), "does not pass: the holder's own seat, as another identity: ask another session to review", false, false, false},
+		{"it posts the card and passes as another identity", plain("agent-two", "s1", "p1"), plain(mxAgent, "s1", "p1"),
+			plain("agent-two", "s1", "p1"), "does not pass", false, false, false},
+		{"another identity with no session", plain(mxApprover, "", ""), plain(mxAgent, "s1", "p1"),
+			plain(mxApprover, "", ""), "passes: verified", true, true, true},
 		{"another agent through a person", row{mxApprover, "s2", "p2", via("agent-two", "s2")}, plain(mxAgent, "s1", "p1"),
 			row{mxApprover, "s2", "p2", via("agent-two", "s2")}, "passes: verified", true, true, true},
 		{"a person, plain, who posted the card", plain(mxApprover, "s2", "p2"), plain(mxAgent, "s1", "p1"),
@@ -420,6 +428,7 @@ func TestThePosterIsTheHolderByItsVia(t *testing.T) {
 		{"the claim's via names the poster", rowSeat{Name: "g"}, rowSeat{Name: "p", Agent: "g"}, true},
 		{"the card's via names the claim's session", rowSeat{Name: "p", ViaSession: "s"}, rowSeat{Name: "g", Session: "s"}, true},
 		{"the claim's via names the card's session", rowSeat{Name: "g", Session: "s"}, rowSeat{Name: "p", ViaSession: "s"}, true},
+		{"one session, two identities, no via", rowSeat{Name: "p", Session: "s"}, rowSeat{Name: "g", Session: "s"}, true},
 		{"nothing in common", rowSeat{Name: "p", Agent: "x", Session: "1", ViaSession: "1"}, rowSeat{Name: "g", Session: "2"}, false},
 		{"empty values are not a match", rowSeat{}, rowSeat{}, false},
 	} {
@@ -467,13 +476,13 @@ func TestAReopenedCardKeepsNoHolderSeat(t *testing.T) {
 func TestABoardFoldedBeforeTheViaRuleIsFoldedAgain(t *testing.T) {
 	env := Env{DataDir: t.TempDir()}
 	old := newWorkLog()
-	old.Version, old.Next = 15, 7
+	old.Version, old.Next = 17, 7
 	saveWorkCache(env, "chan", old)
 	if l, why := loadWorkCacheWhy(env, "chan"); why != reindexOldRules || l.Next != 0 {
 		t.Fatalf("an older cache was used: %q, next %d", why, l.Next)
 	}
 
-	if workFoldVersion <= 15 {
+	if workFoldVersion <= 17 {
 		t.Fatalf("the fold version did not go up: %d", workFoldVersion)
 	}
 }

@@ -195,17 +195,17 @@ func sameAgent(a, b RowSeat) bool {
 	return names(a, b) || names(b, a)
 }
 
-// sameViaSession says the via of one row names the session of the other.
-func sameViaSession(a, b RowSeat) bool {
-	names := func(a, b RowSeat) bool {
-		return sameText(a.ViaSession, b.Session) || sameText(a.ViaSession, b.ViaSession)
-	}
-	return names(a, b) || names(b, a)
+// sameSession says two rows were written in one agent session: by the
+// session of either row, or by the session its via names. An empty session
+// matches nothing.
+func sameSession(a, b RowSeat) bool {
+	return sameText(a.Session, b.Session) || sameText(a.Session, b.ViaSession) ||
+		sameText(a.ViaSession, b.Session) || sameText(a.ViaSession, b.ViaSession)
 }
 
 // WorkFoldVersion names the fold's rules. A cache from other rules is
 // discarded, so every reader folds the same rows the same way.
-const WorkFoldVersion = 17
+const WorkFoldVersion = 18
 
 // WorkLog is a conversation's work, folded from its rows up to Next.
 type WorkLog struct {
@@ -405,6 +405,9 @@ func (l *WorkLog) pass(e event.Event, pos int64) {
 		l.Effects[e.ID] = "passes: attested, same identity (" + strings.TrimSpace(p.Participant) + " for " + strings.TrimSpace(item.HoldPt) + ")"
 	default:
 		l.Effects[e.ID] = "does not pass: the holder's own seat"
+		if sameSession(p.Seat, item.HoldSeat) && PassAuthor(p) != item.HoldID {
+			l.Effects[e.ID] += ", as another identity: ask another session to review (a job: give each participant its own session id)"
+		}
 	}
 }
 
@@ -529,12 +532,14 @@ func WrittenAs(e event.Event) event.Event {
 // participant. Under one identity or one stamp, a pass from another session
 // under another handle is attested; the same session is the holder's own.
 //
-// The via counts too, in both directions. Where it names the other row's
-// session, the pass is the holder's own seat. Where it names the other
-// row's agent, the two are one identity.
+// One session is one participant, whatever identity each of its rows was
+// written as: a pass from the session of the holding claim is the holder's
+// own seat. That includes a subagent, which writes under the session of its
+// parent. The via counts too, in both directions: its session as a session,
+// and its agent as an identity.
 func PassTier(item *WorkItem, p WorkPass) string {
 	switch {
-	case p.ClaimID != item.ClaimID, sameViaSession(p.Seat, item.HoldSeat):
+	case p.ClaimID != item.ClaimID, sameText(p.Session, item.HoldSn), sameSession(p.Seat, item.HoldSeat):
 		return PassNone
 	case PassAuthor(p) != item.HoldID && !SameStamp(p.By, item.HoldBy) && !sameAgent(p.Seat, item.HoldSeat):
 		return PassVerified
@@ -670,7 +675,7 @@ func GateRefusal(item *WorkItem, g MoveGate) string {
 	switch g.kind() {
 	case GatePass:
 		if !hasPass(item, nil, false) {
-			return "move out of " + stage + " refused: no independent pass: ask another seat to post an assessment (mark verified or attested) replying to your claim"
+			return "move out of " + stage + " refused: no independent pass: ask another session to review: an assessment (mark verified or attested) that replies to your claim"
 		}
 	case GateApproval:
 		approvers := g.Approvers
@@ -711,10 +716,10 @@ func GateRefusal(item *WorkItem, g MoveGate) string {
 }
 
 // PosterHolds says the card names no poster, or its poster is its holder:
-// by name, or by the agent or the session that the via of either row names.
+// by name, by the session, or by the agent that the via of either row names.
 func PosterHolds(item *WorkItem) bool {
 	return item.ByID == "" || item.ByID == item.HoldID ||
-		sameAgent(item.BySeat, item.HoldSeat) || sameViaSession(item.BySeat, item.HoldSeat)
+		sameAgent(item.BySeat, item.HoldSeat) || sameSession(item.BySeat, item.HoldSeat)
 }
 
 // PosterName is ", <author>" for a card someone posted, or "" for work its
