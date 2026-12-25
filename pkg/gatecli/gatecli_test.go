@@ -267,9 +267,9 @@ func TestGateWithTheGitHubPartOff(t *testing.T) {
 	}
 }
 
-// kas sends the text of bash_send_input, which goes to a shell that runs
-// already, as the command. The gate reads no other field: text alone is a
-// tool call with no command, and is allowed.
+// A host must send the text of a tool such as kas's bash_send_input, which
+// goes to a shell that runs already, as the command. The gate reads no other
+// field: text alone is a tool call with no command, and is allowed.
 func TestGateHookReadsTheInputOfARunningKasShell(t *testing.T) {
 	const at = `{"hook_event_name":"PreToolUse","session_id":"k-1","cwd":"/work","tool_name":"bash_send_input","tool_input":`
 	for _, c := range []struct {
