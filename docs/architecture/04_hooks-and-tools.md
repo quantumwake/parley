@@ -292,7 +292,7 @@ wait that can no longer read and looks exactly like a quiet channel.
 - **One wait per session.** A wait holds
   `subscriptions/.sessions/<session>/wait.lock`. A new wait writes its
   token to `wait.claim` and waits up to 15 s. The old wait checks for a
-  claim every round and every 100 ms while it sleeps. It lets the lock go,
+  claim every round, and at least every 500 ms while it sleeps. It lets the lock go,
   and exits saying it was replaced once the claimer has it. A claimer that
   dies before taking the lock (none takes it within 2 s) leaves no gap: the
   old wait takes the lock back, clears that claim and carries on. A claimer
@@ -304,7 +304,7 @@ wait that can no longer read and looks exactly like a quiet channel.
   clock passes the holder's start: it ends after 15 s and says that the other
   one did not hand over. Stop that one and run it again.
 - **Recorded liveness.** Every round writes `wait.json`: pid, started,
-  last_ok, last_error, each conversation's position, the conversations it
+  since_ns (when the wait began), last_ok, last_error, each conversation's position, the conversations it
   could not read, and those already reported. `parley status` prints it.
 - **Stop hook.** A wait is live when it holds the lock, reached the
   directory within 30 s, and covers every conversation the session follows.
