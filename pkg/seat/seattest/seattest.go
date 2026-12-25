@@ -22,6 +22,7 @@ type Fake struct {
 	made     int
 	sessions map[string][]string // the prompts that each one got
 	running  int
+	Tools    int // that ran and needed a person: always 0
 }
 
 // The prompts of the Script, which Conformance gives. To any other the agent
@@ -207,7 +208,7 @@ func Script(prompt string) seat.Turn {
 	case Fail:
 		return seat.Turn{Failure: "not logged in"}
 	case AskUser:
-		return seat.Turn{Text: "I may not.", Refused: []string{"rm -r x"}}
+		return seat.Turn{Text: "I may not.", Refused: []string{"Bash"}}
 	}
 
 	return seat.Turn{Text: "got " + prompt}

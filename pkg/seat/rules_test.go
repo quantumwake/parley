@@ -23,6 +23,8 @@ func TestWhichPostWakesAnAgent(t *testing.T) {
 		{"to everyone and to it", Post{To: []string{"everyone", "rook"}}, true},
 		{"to nobody", Post{}, false},
 		{"to an empty name", Post{To: []string{"", "@"}}, false},
+		{"to the start of its name", Post{To: []string{"roo"}}, false},
+		{"with spaces", Post{To: []string{" rook "}}, true},
 		{"to a name that starts the same", Post{To: []string{"rook2"}}, false},
 		{"only in the text", Post{Text: "@rook do it"}, false},
 		{"from itself", Post{To: []string{"rook"}, Session: "s-1"}, false},
@@ -43,6 +45,11 @@ func TestWhichPostWakesAnAgent(t *testing.T) {
 		if wakes, _ := r.Wakes(Post{ID: id, Member: true, To: []string{"rook"}}); wakes {
 			t.Errorf("the id %q", id)
 		}
+	}
+
+	// Neither has a session: they are not the same one.
+	if wakes, why := (Rules{Name: "rook"}).Wakes(Post{ID: "01A", Member: true, From: "kite", To: []string{"rook"}}); !wakes {
+		t.Errorf("no sessions: %s", why)
 	}
 
 	// An agent with no session yet, or no name, is not the one that a post

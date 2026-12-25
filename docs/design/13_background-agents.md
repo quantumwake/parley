@@ -32,10 +32,14 @@ No person looks on when a post wakes an agent. So:
 3. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
    the agent is stopped and held, and the channel is told. Only a person
    releases it. A restart does not, and time does not.
-4. **A tool that needs a person is refused.** parley posts which one it was.
+4. **A tool that needs a person is refused.** parley posts the name of the tool,
+   and not its input, which can hold a secret. Why a turn failed also stays on
+   the machine.
 5. **The gate runs, or the agent does not start.** The driver checks it before
    each start.
-6. **parley's own words wake nobody.** Only the agent's answer has an address.
+6. **What parley posts for the agent has no address.** It is a reply, so it is
+   for the writer of the post. The name in a post is only what its writer says:
+   an answer sent to that name could wake another agent.
 
 ## What the agent may do
 
@@ -57,7 +61,7 @@ show it with the real harness:
 
 ## When parley is stopped
 
-The agent never outlives its runner. The runner's record is on the disk before
+The agent never outlives its runner, also when the runner panics. The runner's record is on the disk before
 each step, so the next runner goes on where this one stopped:
 
 | parley was stopped | The next runner |
@@ -69,6 +73,12 @@ each step, so the next runner goes on where this one stopped:
 
 The recorded session tells whether the agent read a post. The test kills parley
 before and after each step.
+
+The runner remembers the last 200 posts that are done. After `Done`, an inbox must
+never give a post again.
+
+A post that is addressed to the agent and does not wake it is written to the log
+on the machine, with the reason. The channel is not told.
 
 **Known limit:** an interrupted turn may have done a part of its work. parley
 cannot know which, so the agent is told to check.

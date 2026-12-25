@@ -11,21 +11,31 @@ import (
 	"github.com/quantumwake/parley/pkg/seat"
 )
 
-// Conformance is what every Driver does. on gives the Driver, whose agent
-// follows the Script, and a Spec in a new folder; ungated gives the same with
-// parley's gate off.
-func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat.Spec)) {
+// Rig is a Driver on a harness whose agent follows the Script. It looks at the
+// harness itself, and not at what the Driver says of it.
+type Rig struct {
+	Driver seat.Driver
+	Spec   seat.Spec // in a new folder
+	// Running is how many of its processes run, with all that they started.
+	Running func() int
+	// ToolRan says that the tool of AskUser did its work.
+	ToolRan func() bool
+}
+
+// Conformance is what every Driver does. on gives a new Rig, and ungated one
+// where parley's gate is off.
+func Conformance(t *testing.T, on, ungated func(t *testing.T) Rig) {
 	ctx := context.Background()
-	start := func(t *testing.T) (seat.Driver, seat.Spec, seat.Run) {
+	start := func(t *testing.T) (Rig, seat.Run) {
 		t.Helper()
-		d, spec := on(t)
-		r, err := d.Start(ctx, spec)
+		rig := on(t)
+		r, err := rig.Driver.Start(ctx, rig.Spec)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		t.Cleanup(func() { _ = r.Stop() })
-		return d, spec, r
+		return rig, r
 	}
 	says := func(t *testing.T, r seat.Run, prompt, want string) {
 		t.Helper()
@@ -33,19 +43,28 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 			t.Fatalf("%q: %+v, %v; want %q", prompt, turn, err, want)
 		}
 	}
-	gone := func(t *testing.T, r seat.Run) {
+	gone := func(t *testing.T, rig Rig, r seat.Run) {
 		t.Helper()
 		select {
 		case <-r.Done():
 		default:
-			t.Error("the agent runs on")
+			t.Error("Done is open")
+		}
+
+		if n := rig.Running(); n != 0 {
+			t.Errorf("%d processes run on", n)
 		}
 	}
 
 	t.Run("it wakes, stops and resumes with its context", func(t *testing.T) {
-		d, spec, r := start(t)
+		rig, r := start(t)
+		spec := rig.Spec
 		if spec.SessionID != "" && r.SessionID() == "" {
 			t.Error("no session id")
+		}
+
+		if rig.Running() == 0 {
+			t.Error("the rig sees no process")
 		}
 
 		says(t, r, "one", "got one")
@@ -55,7 +74,7 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 			t.Fatal(err)
 		}
 
-		gone(t, r)
+		gone(t, rig, r)
 		if err := r.Err(); err != nil {
 			t.Errorf("a stop is no failure: %v", err)
 		}
@@ -65,7 +84,7 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 		}
 
 		spec.SessionID = r.SessionID()
-		again, err := d.Resume(ctx, spec)
+		again, err := rig.Driver.Resume(ctx, spec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,8 +97,34 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 		says(t, again, History, "one two")
 	})
 
+	t.Run("it resumes the session that it is asked for", func(t *testing.T) {
+		rig, first := start(t)
+		says(t, first, "one", "got one")
+		_ = first.Stop()
+		spec := rig.Spec
+		if spec.SessionID != "" {
+			spec.SessionID = "22222222-0000-4000-8000-000000000000"
+		}
+
+		second, err := rig.Driver.Start(ctx, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		says(t, second, "two", "got two")
+		_ = second.Stop()
+		spec.SessionID = first.SessionID()
+		again, err := rig.Driver.Resume(ctx, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		t.Cleanup(func() { _ = again.Stop() })
+		says(t, again, History, "one")
+	})
+
 	t.Run("one prompt at a time, and an interrupt ends a turn", func(t *testing.T) {
-		_, _, r := start(t)
+		_, r := start(t)
 		hung, cancel := context.WithCancel(ctx)
 		defer cancel()
 		first := make(chan error, 1)
@@ -98,18 +143,18 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 	})
 
 	t.Run("one that ignores an interrupt is stopped", func(t *testing.T) {
-		_, _, r := start(t)
+		rig, r := start(t)
 		short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
 		if _, err := r.Prompt(short, Deaf); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("it says %v", err)
 		}
 
-		gone(t, r)
+		gone(t, rig, r)
 	})
 
 	t.Run("a turn that fails says why, and the next one goes on", func(t *testing.T) {
-		_, _, r := start(t)
+		_, r := start(t)
 		if turn, err := r.Prompt(ctx, Fail); err != nil || !strings.Contains(turn.Failure, "not logged in") || turn.Text != "" {
 			t.Errorf("%+v, %v", turn, err)
 		}
@@ -118,7 +163,7 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 	})
 
 	t.Run("one that ends in a turn says why", func(t *testing.T) {
-		_, _, r := start(t)
+		_, r := start(t)
 		if _, err := r.Prompt(ctx, Crash); !errors.Is(err, seat.ErrEnded) || !strings.Contains(err.Error(), "out of luck") {
 			t.Errorf("it says %v", err)
 		}
@@ -127,9 +172,13 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 	})
 
 	t.Run("nobody allows a tool", func(t *testing.T) {
-		_, _, r := start(t)
-		if turn, err := r.Prompt(ctx, AskUser); err != nil || !slices.Equal(turn.Refused, []string{"rm -r x"}) {
+		rig, r := start(t)
+		if turn, err := r.Prompt(ctx, AskUser); err != nil || !slices.Equal(turn.Refused, []string{"Bash"}) {
 			t.Errorf("%+v, %v", turn, err)
+		}
+
+		if rig.ToolRan() {
+			t.Error("the tool ran, whatever the driver says")
 		}
 
 		if turn, _ := r.Prompt(ctx, "one"); len(turn.Refused) != 0 {
@@ -138,7 +187,8 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 	})
 
 	t.Run("no session to resume", func(t *testing.T) {
-		d, spec := on(t)
+		rig := on(t)
+		d, spec := rig.Driver, rig.Spec
 		for _, id := range []string{"", "11111111-0000-4000-8000-000000000000"} {
 			spec.SessionID = id
 			r, err := d.Resume(ctx, spec)
@@ -154,13 +204,13 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) (seat.Driver, seat
 	})
 
 	t.Run("it sees whether the gate runs", func(t *testing.T) {
-		d, spec := on(t)
-		if err := d.CheckGate(ctx, spec); err != nil {
+		rig := on(t)
+		if err := rig.Driver.CheckGate(ctx, rig.Spec); err != nil {
 			t.Errorf("the gate runs: %v", err)
 		}
 
-		d, spec = ungated(t)
-		if err := d.CheckGate(ctx, spec); !errors.Is(err, seat.ErrNoGate) {
+		rig = ungated(t)
+		if err := rig.Driver.CheckGate(ctx, rig.Spec); !errors.Is(err, seat.ErrNoGate) {
 			t.Errorf("no gate runs: %v", err)
 		}
 	})

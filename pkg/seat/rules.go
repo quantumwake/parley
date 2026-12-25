@@ -41,8 +41,16 @@ type Rules struct {
 	WakesPerHour int // 0 is DefaultWakesPerHour
 }
 
+// notAddressed is the usual reason not to wake, and the only one that is not
+// worth a line in the log.
+const notAddressed = "it is not addressed to the agent"
+
 // Wakes says whether p wakes the agent, and why not when it does not.
 func (r Rules) Wakes(p Post) (bool, string) {
+	if !r.addressed(p) {
+		return false, notAddressed
+	}
+
 	switch {
 	case !postID.MatchString(p.ID):
 		return false, "its id is not one"
@@ -52,17 +60,21 @@ func (r Rules) Wakes(p Post) (bool, string) {
 		return false, "its writer is not a member that the service vouches for"
 	}
 
+	return true, ""
+}
+
+func (r Rules) addressed(p Post) bool {
 	for _, to := range p.To {
-		if to = strings.TrimPrefix(to, "@"); to == "" || strings.EqualFold(to, everyone) {
+		if to = strings.TrimPrefix(strings.TrimSpace(to), "@"); to == "" || strings.EqualFold(to, everyone) {
 			continue
 		}
 
 		if strings.EqualFold(to, r.Name) || to == r.Session {
-			return true, ""
+			return true
 		}
 	}
 
-	return false, "it is not addressed to the agent"
+	return false
 }
 
 func (r Rules) limit() int {

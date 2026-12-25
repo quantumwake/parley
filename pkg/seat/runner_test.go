@@ -22,11 +22,34 @@ type world struct {
 	channel []seat.Message
 	now     time.Time
 	ids     int
+	log     []string
+	early   bool   // the inbox was told of a post that the disk has as open
 	drained func() // the inbox has no more
 
 	steps   int // the calls of parley so far
 	stopAt  int // parley is killed at this one
 	stopped bool
+	writes  int // to the disk, the inbox and the channel
+	failAt  int // this one fails, and does nothing
+	failed  bool
+}
+
+var errWrite = errors.New("no space left")
+
+// write is a step that can also fail.
+func (w *world) write(do func()) error {
+	if w.stopped {
+		return nil // a parley that was killed writes nothing
+	}
+
+	w.writes++
+	if w.writes == w.failAt {
+		w.failed = true
+		return errWrite
+	}
+
+	w.step(do)
+	return nil
 }
 
 type killed struct{}
@@ -56,8 +79,7 @@ func (w *world) Load(context.Context) (rec seat.Record, err error) {
 }
 
 func (w *world) Save(_ context.Context, rec seat.Record) error {
-	w.step(func() { w.disk, _ = json.Marshal(rec) })
-	return nil
+	return w.write(func() { w.disk, _ = json.Marshal(rec) })
 }
 
 func (w *world) Next(ctx context.Context) (seat.Post, error) {
@@ -70,17 +92,16 @@ func (w *world) Next(ctx context.Context) (seat.Post, error) {
 }
 
 func (w *world) Done(_ context.Context, id string) error {
-	w.step(func() { w.inbox = slices.DeleteFunc(w.inbox, func(p seat.Post) bool { return p.ID == id }) })
-	return nil
+	w.early = w.early || strings.Contains(string(w.disk), `"working":{"ID":"`+id)
+	return w.write(func() { w.inbox = slices.DeleteFunc(w.inbox, func(p seat.Post) bool { return p.ID == id }) })
 }
 
 func (w *world) Post(_ context.Context, m seat.Message) error {
-	w.step(func() {
+	return w.write(func() {
 		if !slices.ContainsFunc(w.channel, func(o seat.Message) bool { return o.ID == m.ID }) {
 			w.channel = append(w.channel, m)
 		}
 	})
-	return nil
 }
 
 // killable kills parley also around the turns of the agent.
@@ -114,7 +135,7 @@ func (w *world) live(t *testing.T, rules seat.Rules) (err error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w.drained = cancel
+	w.drained, w.stopped = cancel, false
 	defer func() {
 		if p := recover(); p != nil && p != (killed{}) {
 			panic(p)
@@ -125,6 +146,7 @@ func (w *world) live(t *testing.T, rules seat.Rules) (err error) {
 		Driver: killable{w.Fake, w}, Rules: rules, Inbox: w, Outbox: w, Store: w, Transcript: w.Fake,
 		NewID: func() string { w.ids++; return fmt.Sprintf("m%d", w.ids) },
 		Now:   func() time.Time { return w.now },
+		Log:   func(l string) { w.log = append(w.log, l) },
 	}
 	return r.Run(ctx)
 }
@@ -180,11 +202,15 @@ func TestARunnerWakesItsAgentForItsPosts(t *testing.T) {
 	}
 
 	want := []seat.Message{
-		{ID: "m1", ReplyTo: "p1", Channel: "issues", To: "kite", Kind: seat.Answer, Text: "done"},
-		{ID: "m2", ReplyTo: "p3", Channel: "issues", To: "kite", Kind: seat.Answer, Text: "done"},
+		{ID: "m1", ReplyTo: "p1", Channel: "issues", Kind: seat.Answer, Text: "done"},
+		{ID: "m2", ReplyTo: "p3", Channel: "issues", Kind: seat.Answer, Text: "done"},
 	}
 	if !slices.Equal(w.channel, want) {
 		t.Errorf("the channel: %+v", w.channel)
+	}
+
+	if w.early {
+		t.Error("the inbox forgot a post before the disk had its answer")
 	}
 
 	if rec := w.record(t); rec.State != seat.Stopped || rec.Reason != "" || w.Running() != 0 || len(w.inbox) != 0 {
@@ -232,6 +258,36 @@ func TestNoPostIsLostOrGivenTwiceWhenParleyIsKilled(t *testing.T) {
 	}
 }
 
+// Each write fails one time: the disk, the inbox or the channel.
+func TestNoPostIsLostOrGivenTwiceWhenAWriteFails(t *testing.T) {
+	for at := 1; ; at++ {
+		w := newWorld(to("p1", "rook"), to("x", "everyone"), to("p2", "rook"))
+		w.failAt = at
+		err := w.live(t, seat.Rules{})
+		if !w.failed {
+			if err != nil || at < 10 {
+				t.Fatalf("%d writes, %v", at-1, err)
+			}
+
+			break
+		}
+
+		if !errors.Is(err, errWrite) || w.Running() != 0 {
+			t.Errorf("write %d failed: it says %v, and %d run", at, err, w.Running())
+		}
+
+		if err := w.live(t, seat.Rules{}); err != nil {
+			t.Fatalf("after write %d failed: %v", at, err)
+		}
+
+		for _, id := range []string{"p1", "p2"} {
+			if g, a := w.given(t, id), w.answers(id); g != 1 || a != 1 {
+				t.Errorf("write %d failed: %s was given %d times and answered %d times", at, id, g, a)
+			}
+		}
+	}
+}
+
 // A second kill while it takes up what the first one left.
 func TestParleyIsKilledTwice(t *testing.T) {
 	for first := 1; first < 16; first++ {
@@ -261,7 +317,7 @@ func TestAnAgentThatIsWokenTooOftenIsHeld(t *testing.T) {
 	}
 
 	last := w.channel[len(w.channel)-1]
-	if last.Kind != seat.Trouble || last.To != "" || !strings.Contains(last.Text, "held") {
+	if last.Kind != seat.OnHold || !strings.Contains(last.Text, "held") {
 		t.Errorf("the channel is told %+v", last)
 	}
 
@@ -334,8 +390,8 @@ func TestAnAgentWithNoGateDoesNotStart(t *testing.T) {
 }
 
 // What the turn came to is posted: the refused tool and the failure too, and
-// nothing when the agent has nothing to say. parley's own words are addressed
-// to nobody, so they wake nobody.
+// nothing when the agent has nothing to say. The input of a tool and the reason
+// of a failure can hold a secret: they stay on this machine.
 func TestWhatATurnPosts(t *testing.T) {
 	for _, c := range []struct {
 		turn seat.Turn
@@ -344,8 +400,8 @@ func TestWhatATurnPosts(t *testing.T) {
 		{seat.Turn{Text: " done\n"}, "answer:done"},
 		{seat.Turn{Text: seat.NoReply}, ""},
 		{seat.Turn{Text: "\n"}, ""},
-		{seat.Turn{Text: "no", Refused: []string{"rm x", "ls"}}, "answer:no refused:parley refused this agent a tool that needs a person: rm x; ls"},
-		{seat.Turn{Failure: "a limit"}, "trouble:the turn of this agent failed: a limit"},
+		{seat.Turn{Text: "no", Refused: []string{"Bash", "curl -H secret", "Bash"}}, "answer:no refused:parley refused this agent a tool that needs a person: Bash, a tool"},
+		{seat.Turn{Failure: "secret"}, "trouble:the turn of this agent failed. The reason is on its machine."},
 	} {
 		w := newWorld(to("p1", "rook"))
 		w.Reply = func(string) seat.Turn { return c.turn }
@@ -356,9 +412,13 @@ func TestWhatATurnPosts(t *testing.T) {
 		var got []string
 		for _, m := range w.channel {
 			got = append(got, m.Kind+":"+m.Text)
-			if (m.To != "") != (m.Kind == seat.Answer) || m.ReplyTo != "p1" || m.Channel != "issues" {
+			if m.ReplyTo != "p1" || m.Channel != "issues" {
 				t.Errorf("%+v", m)
 			}
+		}
+
+		if rec := w.record(t); rec.Trouble != c.turn.Failure {
+			t.Errorf("the record says %q, want %q", rec.Trouble, c.turn.Failure)
 		}
 
 		if strings.Join(got, " ") != c.want {
@@ -403,3 +463,173 @@ type failingRun struct {
 }
 
 func (r failingRun) Prompt(context.Context, string) (seat.Turn, error) { return seat.Turn{}, r.err }
+
+// An agent that ends while it waits for a post does not stay "idle".
+func TestAnAgentThatEndsWhileItIsIdle(t *testing.T) {
+	w := newWorld()
+	ended := errors.New("the harness was updated")
+	r := &seat.Runner{Driver: ending{w.Fake, ended}, Rules: seat.Rules{Name: "rook"}, Inbox: empty{w}, Outbox: w, Store: w, Transcript: w.Fake,
+		NewID: func() string { return "m" }, Now: func() time.Time { return w.now }}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(context.Background()) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ended) {
+			t.Errorf("it says %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("parley waits for a post, and the agent is gone")
+	}
+
+	if rec := w.record(t); rec.State != seat.Failed || !strings.Contains(rec.Reason, "updated") {
+		t.Errorf("%+v", rec)
+	}
+}
+
+// empty is an inbox that never has a post.
+type empty struct{ *world }
+
+func (empty) Next(ctx context.Context) (seat.Post, error) {
+	<-ctx.Done()
+	return seat.Post{}, ctx.Err()
+}
+
+type ending struct {
+	*seattest.Fake
+	err error
+}
+
+func (e ending) Start(ctx context.Context, s seat.Spec) (seat.Run, error) {
+	r, err := e.Fake.Start(ctx, s)
+	done := make(chan struct{})
+	time.AfterFunc(20*time.Millisecond, func() { close(done) })
+	return endingRun{r, done, e.err}, err
+}
+
+type endingRun struct {
+	seat.Run
+	done chan struct{}
+	err  error
+}
+
+func (r endingRun) Done() <-chan struct{} { return r.done }
+func (r endingRun) Err() error            { return r.err }
+
+func TestARunnerThatPanicsEndsItsAgent(t *testing.T) {
+	w := newWorld(to("p1", "rook"))
+	w.Reply = func(string) seat.Turn { panic("a fault in parley") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic is hidden")
+			}
+		}()
+		_ = w.live(t, seat.Rules{})
+	}()
+	if rec := w.record(t); w.Running() != 0 || rec.State != seat.Failed || rec.Reason == "" || rec.Working == nil {
+		t.Errorf("%d run, %+v", w.Running(), rec)
+	}
+}
+
+func TestARunnerNeedsItsParts(t *testing.T) {
+	w := newWorld()
+	whole := func() *seat.Runner {
+		return &seat.Runner{Driver: w.Fake, Rules: seat.Rules{Name: "rook"}, Inbox: w, Outbox: w, Store: w, Transcript: w.Fake,
+			NewID: func() string { return "m" }, Now: time.Now}
+	}
+	for name, without := range map[string]func(*seat.Runner){
+		"name": func(r *seat.Runner) { r.Rules.Name = "" }, "driver": func(r *seat.Runner) { r.Driver = nil },
+		"inbox": func(r *seat.Runner) { r.Inbox = nil }, "outbox": func(r *seat.Runner) { r.Outbox = nil },
+		"store": func(r *seat.Runner) { r.Store = nil }, "transcript": func(r *seat.Runner) { r.Transcript = nil },
+		"ids": func(r *seat.Runner) { r.NewID = nil }, "clock": func(r *seat.Runner) { r.Now = nil },
+	} {
+		r := whole()
+		without(r)
+		if err := r.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "needs") {
+			t.Errorf("with no %s: %v", name, err)
+		}
+	}
+}
+
+// parley is killed at each step until the agent is held. The channel is told
+// once, also when only the next run can do it.
+func TestTheChannelIsToldOnceThatAnAgentIsHeld(t *testing.T) {
+	rules := seat.Rules{WakesPerHour: 1}
+	for at := 1; ; at++ {
+		w := newWorld(to("p1", "rook"), to("p2", "rook"))
+		w.stopAt = at
+		_ = w.live(t, rules)
+		killed := w.stopped
+		if killed {
+			_ = w.live(t, rules)
+		}
+
+		told := 0
+		for _, m := range w.channel {
+			if m.Kind == seat.OnHold {
+				told++
+			}
+		}
+
+		if rec := w.record(t); rec.State != seat.Held || told != 1 || len(rec.Out) != 0 {
+			t.Errorf("killed at %d: %s, told %d times, left %v", at, rec.State, told, rec.Out)
+		}
+
+		if !killed {
+			return
+		}
+	}
+}
+
+// A person who releases it first makes that message untrue.
+func TestAReleaseDropsTheWordThatItIsHeld(t *testing.T) {
+	w := newWorld()
+	answer := seat.Message{ID: "m1", Kind: seat.Answer, Text: "done"}
+	if err := w.Save(context.Background(), seat.Record{State: seat.Held, Out: []seat.Message{answer, {ID: "m2", Kind: seat.OnHold}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := seat.Release(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := w.record(t); !slices.Equal(rec.Out, []seat.Message{answer}) || rec.State != seat.Stopped {
+		t.Errorf("%+v", rec)
+	}
+}
+
+// A post for the agent that does not wake it is in the log of the machine.
+// One for others is not.
+func TestAnAddressedPostThatDoesNotWakeIsLogged(t *testing.T) {
+	stranger := to("p1", "rook")
+	stranger.Member = false
+	w := newWorld(stranger, to("p2", "everyone"))
+	if err := w.live(t, seat.Rules{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(w.log) != 1 || !strings.Contains(w.log[0], `"p1"`) || !strings.Contains(w.log[0], "not a member") || len(w.channel) != 0 {
+		t.Errorf("the log %q, the channel %v", w.log, w.channel)
+	}
+}
+
+// The runner knows the session of its agent, which the harness may choose.
+func TestAPostToTheSessionWakes(t *testing.T) {
+	w := newWorld(to("p1", "fake-1"))
+	if err := w.live(t, seat.Rules{}); err != nil || w.answers("p1") != 1 {
+		t.Errorf("%v, answered %d", err, w.answers("p1"))
+	}
+}
+
+// parley was killed before the inbox had the word on some posts back.
+func TestAPostOfSomeTimeAgoIsNotGivenAgain(t *testing.T) {
+	w := newWorld(to("p1", "rook"), to("p2", "rook"), to("p3", "rook"))
+	if err := w.live(t, seat.Rules{}); err != nil {
+		t.Fatal(err)
+	}
+
+	w.inbox = []seat.Post{to("p1", "rook")}
+	if err := w.live(t, seat.Rules{}); err != nil || w.given(t, "p1") != 1 {
+		t.Errorf("%v, given %d times", err, w.given(t, "p1"))
+	}
+}

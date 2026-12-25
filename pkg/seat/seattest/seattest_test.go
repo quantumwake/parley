@@ -7,7 +7,10 @@ import (
 )
 
 func TestTheFakeIsADriver(t *testing.T) {
+	rig := func(f *Fake) Rig {
+		return Rig{Driver: f, Spec: seat.Spec{}, Running: f.Running, ToolRan: func() bool { return f.Tools > 0 }}
+	}
 	Conformance(t,
-		func(*testing.T) (seat.Driver, seat.Spec) { return &Fake{}, seat.Spec{} },
-		func(*testing.T) (seat.Driver, seat.Spec) { return &Fake{NoGate: true}, seat.Spec{} })
+		func(*testing.T) Rig { return rig(&Fake{}) },
+		func(*testing.T) Rig { return rig(&Fake{NoGate: true}) })
 }

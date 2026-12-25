@@ -49,7 +49,8 @@ type Turn struct {
 	// Failure is why the turn did not end as the agent meant it to, in the
 	// harness's words: a refusal, a limit, a login. "" is a turn that did.
 	Failure string
-	// Refused are the tools that the agent wanted and that need a person.
+	// Refused are the names of the tools that the agent wanted and that need a
+	// person. The input of a tool stays out: it can hold a secret.
 	Refused []string
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,16 +43,20 @@ type Record struct {
 	// Working is the post whose turn has begun and is not known to have ended.
 	Working *Post `json:"working,omitempty"`
 	// Out is what is still to be posted. Handled are the posts that are done.
-	Out     []Message `json:"out,omitempty"`
-	Handled []string  `json:"handled,omitempty"`
+	Out []Message `json:"out,omitempty"`
+	// Trouble is why the last turn that failed did, for a person on this
+	// machine. The channel is told only that it failed.
+	Trouble string   `json:"trouble,omitempty"`
+	Handled []string `json:"handled,omitempty"`
 }
 
-// Message is a post that parley makes for the agent.
+// Message is a post that parley makes for the agent. It answers a post and has
+// no address: a reply is for the writer of the post it answers, and the name
+// in that post is only what its writer says. So it wakes no other agent.
 type Message struct {
 	ID      string `json:"id"` // of the new post; the channel keeps one of each
 	ReplyTo string `json:"reply_to,omitempty"`
 	Channel string `json:"channel,omitempty"`
-	To      string `json:"to,omitempty"`
 	Kind    string `json:"kind"`
 	Text    string `json:"text"`
 }
@@ -60,13 +65,14 @@ type Message struct {
 const (
 	Answer  = "answer"  // the agent's own words
 	Refused = "refused" // parley: a tool needed a person
-	Trouble = "trouble" // parley: a turn failed, or the agent is held
+	Trouble = "trouble" // parley: a turn failed
+	OnHold  = "on hold" // parley: the agent is held
 )
 
 // Inbox gives the posts of the channels that the agent follows, in order.
 type Inbox interface {
 	// Next waits for a post. It gives the same one until Done has it, also to
-	// another Runner after a stop.
+	// another Runner after a stop. After Done it never gives that one again.
 	Next(ctx context.Context) (Post, error)
 	Done(ctx context.Context, id string) error
 }
@@ -101,6 +107,7 @@ type Runner struct {
 	Transcript Transcript
 	NewID      func() string // of a Message
 	Now        func() time.Time
+	Log        func(line string) // on this machine; nil drops it
 
 	rec   Record
 	agent Run
@@ -108,8 +115,12 @@ type Runner struct {
 
 // Run starts the agent, or resumes it, and wakes it for each post that is for
 // it. It comes back when ctx ends, when the harness fails, or with ErrHeld.
-// The agent's process never outlives it.
+// The agent's process never outlives it, also when it panics.
 func (r *Runner) Run(ctx context.Context) error {
+	if r.Rules.Name == "" || r.Driver == nil || r.Inbox == nil || r.Outbox == nil || r.Store == nil || r.Transcript == nil || r.NewID == nil || r.Now == nil {
+		return errors.New("seat: the runner needs the name of its agent, and each of its parts")
+	}
+
 	rec, err := r.Store.Load(ctx)
 	if err != nil {
 		return err
@@ -117,15 +128,24 @@ func (r *Runner) Run(ctx context.Context) error {
 
 	r.rec = rec
 	if r.rec.State == Held {
-		return fmt.Errorf("%w: %s", ErrHeld, r.rec.Reason)
+		// parley may have been stopped before it told the channel.
+		return errors.Join(fmt.Errorf("%w: %s", ErrHeld, r.rec.Reason), r.flush(ctx))
 	}
 
-	err = r.run(ctx)
-	if r.agent != nil {
-		err = errors.Join(err, r.agent.Stop())
-	}
+	return r.own(ctx)
+}
 
-	return r.end(ctx, err)
+// own runs the agent, and ends it on every way out.
+func (r *Runner) own(ctx context.Context) (err error) {
+	err = errors.New("seat: the runner broke") // what a panic leaves
+	defer func() {
+		if r.agent != nil {
+			err = errors.Join(err, r.agent.Stop())
+		}
+
+		err = r.end(ctx, err)
+	}()
+	return r.run(ctx)
 }
 
 // Release lets a held agent run again. Only a person asks for it.
@@ -136,6 +156,7 @@ func Release(ctx context.Context, s Store) error {
 	}
 
 	rec.State, rec.Reason, rec.Wakes = Stopped, "", nil
+	rec.Out = slices.DeleteFunc(rec.Out, func(m Message) bool { return m.Kind == OnHold }) // no longer true
 	return s.Save(ctx, rec)
 }
 
@@ -234,14 +255,19 @@ func (r *Runner) takeUp(ctx context.Context) error {
 // next is the next post that wakes the agent. The others are done with.
 func (r *Runner) next(ctx context.Context) (Post, error) {
 	for {
-		post, err := r.Inbox.Next(ctx)
+		post, err := r.nextOrEnd(ctx)
 		if err != nil {
 			return Post{}, err
 		}
 
 		if !slices.Contains(r.rec.Handled, post.ID) {
-			if wakes, _ := r.Rules.Wakes(post); wakes {
+			wakes, why := r.Rules.Wakes(post)
+			if wakes {
 				return post, nil
+			}
+
+			if why != notAddressed && r.Log != nil {
+				r.Log(fmt.Sprintf("the post %q is addressed to %s and does not wake it: %s", post.ID, r.Rules.Name, why))
 			}
 		}
 
@@ -249,6 +275,29 @@ func (r *Runner) next(ctx context.Context) (Post, error) {
 			return Post{}, err
 		}
 	}
+}
+
+// nextOrEnd is the next post, or why the agent ended while it was idle.
+func (r *Runner) nextOrEnd(ctx context.Context) (Post, error) {
+	waiting, cancel := context.WithCancelCause(ctx)
+	seen := make(chan struct{})
+	defer func() { cancel(nil); <-seen }()
+	go func() {
+		defer close(seen)
+		select {
+		case <-r.agent.Done():
+			cancel(ErrEnded)
+		case <-waiting.Done():
+		}
+	}()
+	post, err := r.Inbox.Next(waiting)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(waiting), ErrEnded) {
+		if err = r.agent.Err(); err == nil {
+			err = ErrEnded
+		}
+	}
+
+	return post, err
 }
 
 // wake gives the agent post, as prompt or in its frame, and posts what comes
@@ -306,24 +355,35 @@ func (r *Runner) settle(post Post, turn Turn) {
 	}
 
 	if len(turn.Refused) > 0 {
-		r.say(post, Refused, "parley refused this agent a tool that needs a person: "+strings.Join(turn.Refused, "; "))
+		r.say(post, Refused, "parley refused this agent a tool that needs a person: "+toolNames(turn.Refused))
 	}
 
 	if turn.Failure != "" {
-		r.say(post, Trouble, "the turn of this agent failed: "+turn.Failure)
+		r.rec.Trouble = turn.Failure
+		r.say(post, Trouble, "the turn of this agent failed. The reason is on its machine.")
 	}
 }
 
 func (r *Runner) say(post Post, kind, text string) {
-	m := Message{ID: r.NewID(), ReplyTo: post.ID, Channel: post.Channel, Kind: kind, Text: text}
-	if kind == Answer {
-		m.To = post.From // parley's own words wake nobody
-		if m.To == "" {
-			m.To = post.Session
+	r.rec.Out = append(r.rec.Out, Message{ID: r.NewID(), ReplyTo: post.ID, Channel: post.Channel, Kind: kind, Text: text})
+}
+
+// toolName is a name and nothing more: a harness may give a command line.
+var toolName = regexp.MustCompile(`^[A-Za-z][0-9A-Za-z_-]{0,63}$`)
+
+func toolNames(tools []string) string {
+	var names []string
+	for _, t := range tools {
+		if !toolName.MatchString(t) {
+			t = "a tool"
+		}
+
+		if !slices.Contains(names, t) {
+			names = append(names, t)
 		}
 	}
 
-	r.rec.Out = append(r.rec.Out, m)
+	return strings.Join(names, ", ")
 }
 
 // flush posts what the record still has.
@@ -346,7 +406,7 @@ func (r *Runner) flush(ctx context.Context) error {
 // inbox, and the channel is told.
 func (r *Runner) hold(ctx context.Context, post Post, why string) error {
 	r.rec.Reason = why
-	r.say(post, Trouble, fmt.Sprintf("this agent is held: %s. A person must resume it.", why))
+	r.say(post, OnHold, fmt.Sprintf("this agent is held: %s. A person must resume it.", why))
 	if err := r.save(ctx, Held); err != nil {
 		return err
 	}
