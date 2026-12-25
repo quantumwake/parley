@@ -2320,6 +2320,10 @@ func readClaim(env Env) string {
 // one's claim can come late, from a process that was stopped: it is cleared,
 // and that one ends at its limit. A token that does not say when it began is
 // answered.
+//
+// Known limit: the time is the machine's clock. When that goes back, a new
+// wait looks older than the holder until the clock passes the holder's start:
+// it ends at its limit and says so. To stop the holder is the way out.
 func claimToAnswer(env Env, token string) string {
 	claim := readClaim(env)
 	if claim == "" || claim == token {

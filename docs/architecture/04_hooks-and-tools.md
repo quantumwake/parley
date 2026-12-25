@@ -295,8 +295,14 @@ wait that can no longer read and looks exactly like a quiet channel.
   claim every round and every 100 ms while it sleeps. It lets the lock go,
   and exits saying it was replaced once the claimer has it. A claimer that
   dies before taking the lock (none takes it within 2 s) leaves no gap: the
-  old wait takes the lock back, clears that claim and carries on. A claim
-  is only cleared by its writer or by the wait that found its writer gone.
+  old wait takes the lock back, clears that claim and carries on. A claimer
+  that was only slow claims again. A wait gives way to a newer one only: it
+  clears the claim of one that began before it, and keeps the lock. A claim
+  is otherwise cleared by its writer or by the wait that found its writer
+  gone. **Known limit:** when a wait began is read from the machine's clock.
+  After that goes back, a new wait looks older than the holder until the
+  clock passes the holder's start: it ends after 15 s and says that the other
+  one did not hand over. Stop that one and run it again.
 - **Recorded liveness.** Every round writes `wait.json`: pid, started,
   last_ok, last_error, each conversation's position, the conversations it
   could not read, and those already reported. `parley status` prints it.

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -133,6 +134,7 @@ func TestWhichHolderIsNewer(t *testing.T) {
 		newer bool
 	}{
 		{"newer", WaitState{StartedMs: 2500, SinceNs: 2000000001}, true},
+		{"the same time", WaitState{StartedMs: 2500, SinceNs: 2000000000}, false},
 		{"older, had the session late", WaitState{StartedMs: 9000, SinceNs: 1999999999}, false},
 		{"0.13.0, later", WaitState{StartedMs: 2001}, true},
 		{"0.13.0, earlier", WaitState{StartedMs: 1999}, false},
@@ -184,10 +186,12 @@ func TestWhichClaimAWaitAnswers(t *testing.T) {
 		{"older", "7-2000", "8-1000", false, false},
 		{"older, a hook", "7-2000", "rewake-8-1000", false, false},
 		{"older than a hook", "rewake-7-2000", "8-1000", false, false},
+		{"the same time", "7-2000", "8-2000", true, true},
 		{"a longer number is newer", "7-999", "8-1000", true, true},
 		{"its own", "7-2000", "7-2000", false, true},
 		{"cannot be read", "7-2000", "claim", true, true},
 		{"no time", "7-2000", "8-", true, true},
+		{"a time of zero", "7-2000", "8-0", true, true},
 	} {
 		if err := os.WriteFile(claimFile(env), []byte(c.claim), 0o600); err != nil {
 			t.Fatal(err)
@@ -201,6 +205,54 @@ func TestWhichClaimAWaitAnswers(t *testing.T) {
 			t.Errorf("%s: the claim is there: %v", c.name, left)
 		}
 	}
+}
+
+// A wait clears the claim of an older one and keeps its lock all the time: a
+// claim that is there when it starts, and one that comes while it is idle.
+func TestAWaitKeepsItsLockWhenAnOlderOneClaims(t *testing.T) {
+	clearHosts(t)
+	a := followIssues(t)
+	withBellStore(t, a, time.Minute) // one round, then idle
+	if err := os.MkdirAll(waitDir(a), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	claim := func() {
+		if err := os.WriteFile(claimFile(a), []byte("8-1000"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim()
+	var out bytes.Buffer
+	done := goWait(t, a, time.Hour, &out)
+	waitUntil(t, func() bool { return waitRecorded(a) }, "the wait has the session")
+	for _, when := range []string{"at its start", "while it is idle"} {
+		for end := time.Now().Add(30 * time.Second); readClaim(a) != ""; time.Sleep(5 * time.Millisecond) {
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the wait ended: %v", when, err)
+			default:
+			}
+
+			if !waitHeld(waitDir(a)) {
+				t.Fatalf("%s: it let its lock go for an older claim", when)
+			}
+
+			if time.Now().After(end) {
+				t.Fatalf("%s: the claim is left", when)
+			}
+		}
+
+		time.Sleep(300 * time.Millisecond) // the first round is over
+		if when == "at its start" {
+			claim()
+		}
+	}
+}
+
+func waitRecorded(env Env) bool {
+	w, ok := readWaitState(waitFile(env))
+	return ok && w.SinceNs != 0
 }
 
 // A wait that goes on in a new binary is the same wait: a listener that
