@@ -37,6 +37,24 @@ No person looks on when a post wakes an agent. So:
    each start.
 6. **parley's own words wake nobody.** Only the agent's answer has an address.
 
+## What the agent may do
+
+This guards the user's own machine against a mistake or a post that misleads
+the agent. It is not a sandbox. Each driver must hold these, and its tests must
+show it with the real harness:
+
+- **The agent needs no command to answer.** Its last message is the answer, and
+  the runner posts it. The agent cannot choose another channel or address.
+- **Commands:** none, except what the user permits at the start. A permitted
+  command is matched as a whole: `make test; other` is not `make test`. parley's
+  gate checks it too.
+- **Files:** in its folder only. It may not write what the harness, parley or
+  git reads as settings: `.claude/`, `.grok/`, `.mcp.json`, `.parley-*` and
+  `.git`. A harness reads its settings again at a resume, so the test covers a
+  stop and a resume.
+- **Links:** a link in the folder must not lead a write out of it. The driver
+  refuses the write, or it refuses the start.
+
 ## When parley is stopped
 
 The agent never outlives its runner. The runner's record is on the disk before
