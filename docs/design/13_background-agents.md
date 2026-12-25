@@ -1,7 +1,7 @@
 # Background agents
 
-**Status:** the rules and the runner are in `pkg/seat`. No command uses them
-yet, and no driver of a real harness is there.
+**Status:** the rules, the runner and the driver of Claude Code are in
+`pkg/seat`. No command uses them yet.
 
 A background agent has no terminal. parley starts the user's own harness
 (Claude Code first) with the user's own login, wakes it for a post, and
@@ -19,6 +19,9 @@ terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 | `seat.Rules` | Says which post wakes the agent, and how often |
 | `seat.Runner` | Owns one agent, and gives it one post after another |
 | `seat.Inbox`, `Outbox`, `Store`, `Transcript` | What the runner needs of parley |
+| `seat.Claude` | The driver of Claude Code |
+| `seat.Permit` | Says which tool call may happen. `parley seat-check`, a hook, asks it |
+| `parley seat-guard` | Runs the harness, and ends it with all that it started |
 | `seattest` | A driver with no harness, and the tests that each driver passes |
 
 ## Rules
@@ -59,10 +62,40 @@ show it with the real harness:
 - **Links:** a link in the folder must not lead a write out of it. The driver
   refuses the write, or it refuses the start.
 
+**A permitted command can run what the agent wrote.** `make test` runs the
+Makefile and the tests, and the agent may edit both. To permit a command is to
+trust the agent with what that command reads in the folder.
+
+## Claude Code
+
+parley starts `claude -p` with a JSON stream each way, with the user's own
+login. It does not read or store that login.
+
+- **Restricted mode.** The settings of the user and of the project do not count,
+  so neither permits more. The project's `CLAUDE.md` counts. No MCP server runs.
+- **parley checks each tool call** in a `PreToolUse` hook, against `Permit`. A
+  tool that `Permit` does not know is refused. For a permitted command, parley's
+  approval gate says yes too. A check that cannot run is a no.
+- **No hook, no prompt.** The first hook leaves a note. When there is no note,
+  the agent is stopped before it gets a prompt.
+- **The permit is not in the agent's folder**, so the agent cannot write it.
+- **The session is recorded** by parley's usual hooks. Restricted mode runs no
+  plugin, so the driver gives them.
+
 ## When parley is stopped
 
-The agent never outlives its runner, also when the runner panics. The runner's record is on the disk before
-each step, so the next runner goes on where this one stopped:
+The agent never outlives its runner, also when the runner panics or parley gets
+`kill -9`. A guard runs the harness and holds a pipe to parley. When the pipe
+closes, the guard ends the harness and all that it started.
+
+**Known limit:** the guard looks each second at what runs. When the harness
+itself crashes, a command that it started less than a second before, in a
+session of its own, can run on.
+
+Background agents run on macOS and Linux. On Windows no agent starts yet.
+
+The runner's record is on the disk before each step, so the next runner goes on
+where this one stopped:
 
 | parley was stopped | The next runner |
 |---|---|

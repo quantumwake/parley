@@ -101,9 +101,17 @@ func recent(wakes []time.Time, now time.Time) []time.Time {
 // NoReply is what an agent says when it has nothing to answer.
 const NoReply = "NO_REPLY"
 
+// maxPostText is how much of a post an agent gets: its writer chooses the
+// length, and the user pays for it.
+const maxPostText = 32 << 10
+
 // frame is the prompt that gives an agent a post. The post is one JSON
 // object: no text in it can end it and go on as something else.
 func frame(p Post) (string, error) {
+	if len(p.Text) > maxPostText {
+		p.Text = strings.ToValidUTF8(p.Text[:maxPostText], "") + "\n[parley cut the rest of this post]"
+	}
+
 	b, err := json.Marshal(map[string]string{
 		"post": p.ID, "channel": p.Channel, "kind": p.Kind, "from": p.From, "identity": p.Identity, "text": p.Text,
 	})
