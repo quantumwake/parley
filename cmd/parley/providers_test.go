@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 	profile.SkipThisCheckout()
 	// Tests run as a terminal, whatever agent host runs `go test`: the
 	// agent session gate reads these (pkg/plugin/actas.go).
-	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
 		_ = os.Unsetenv(k)
 	}
 	os.Exit(m.Run())

@@ -98,7 +98,7 @@ func hooksDoNothing(t *testing.T, turnOff func() error) {
 
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
-	for _, k := range []string{"GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
+	for _, k := range []string{"GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID"} {
 		t.Setenv(k, "")
 	}
 

@@ -63,10 +63,14 @@ const ClaudeBashTimeout = "7200000"
 // claudeWaitAdvice is WaitAdvice for a Claude Code session.
 const claudeWaitAdvice = "to be woken when someone posts, run `parley wait -timeout " + ClaudeWaitTimeout + "` as a background shell task (Bash run_in_background, timeout " + ClaudeBashTimeout + "; Claude Code stops background tasks at 2 hours); it exits with the new posts, or after " + ClaudeWaitTimeout + " with none, so run it again either way"
 
+// kasWaitAdvice is for a kas session: nothing can wake it, and a wait in its
+// shell would only hold the shell.
+const kasWaitAdvice = "posts reach you with the next prompt and when you finish a turn; kas cannot be woken by a post yet, so do not start `parley wait`"
+
 // OnClaude says this process runs under Claude Code itself, not Grok,
-// Codex or Cursor, which can run Claude's plugin and set its variables.
+// Codex, Cursor or kas, which can run Claude's plugin and set its variables.
 func OnClaude() bool {
-	if os.Getenv("CLAUDECODE") != "1" {
+	if os.Getenv("CLAUDECODE") != "1" || onKas() {
 		return false
 	}
 	for _, other := range []string{"GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
@@ -82,6 +86,9 @@ func OnClaude() bool {
 func WaitAdviceFor(claude bool) string {
 	if claude {
 		return claudeWaitAdvice
+	}
+	if onKas() {
+		return kasWaitAdvice
 	}
 	return WaitAdvice
 }

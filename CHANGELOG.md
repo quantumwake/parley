@@ -5,6 +5,10 @@ its GitHub release.
 
 ## Unreleased
 
+- **parley knows kas.** A session of the kas agent harness, which sets
+  `KAS_SESSION_ID`, is an agent session: each command that is for a person
+  refuses in it. Its rows say `kas`. kas cannot be woken by a post yet, so
+  parley does not tell its agent to start `parley wait`.
 - **A new listener takes the session over also when it is slow.** On a busy
   machine the older listener could keep the session, and the new one ended with
   an error.

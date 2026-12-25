@@ -76,7 +76,7 @@ func (p *onceIdP) got() (hits int, revoked []string) {
 func onceWorld(t *testing.T, orgs ...plugin.Org) (*onceIdP, *agentDirectory, string) {
 	t.Helper()
 	isolatedProfiles(t)
-	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA", "PARLEY_SESSION"} {
+	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "ANTIGRAVITY_SOURCE_METADATA", "PARLEY_SESSION"} {
 		t.Setenv(k, "")
 	}
 

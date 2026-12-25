@@ -187,7 +187,7 @@ func (readCloser) Close() error { return nil }
 // their own terminal.
 func agentWorld(t *testing.T) (plugin.Env, *agentDirectory) {
 	t.Helper()
-	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
+	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
 		t.Setenv(k, "")
 	}
 

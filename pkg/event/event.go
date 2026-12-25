@@ -91,6 +91,7 @@ const (
 	SourceAntigravity Source = "antigravity"
 	SourceCursor      Source = "cursor"
 	SourceGrok        Source = "grok"
+	SourceKas         Source = "kas"
 	SourceAPIProxy    Source = "api-proxy"
 	SourceProduct     Source = "statefs-ai"
 )

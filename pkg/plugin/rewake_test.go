@@ -21,7 +21,7 @@ func rewakeSetup(t *testing.T) (a, machine, other Env) {
 	t.Helper()
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
-	for _, k := range []string{"GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "PARLEY_PROFILE", "PARLEY_IDENTITY", "CLAUDE_CODE_EXECPATH"} {
+	for _, k := range []string{"GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "PARLEY_PROFILE", "PARLEY_IDENTITY", "CLAUDE_CODE_EXECPATH"} {
 		t.Setenv(k, "")
 	}
 

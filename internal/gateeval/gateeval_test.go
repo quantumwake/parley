@@ -100,3 +100,31 @@ func TestAssertRuns(t *testing.T) {
 		t.Errorf("%q", f)
 	}
 }
+
+// A run is a session of its own: it gets no variable that names the session
+// or the host that started the evaluation.
+func TestARunGetsNoSessionOfItsStarter(t *testing.T) {
+	for _, k := range []string{"PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"} {
+		t.Setenv(k, "starter")
+	}
+
+	env, err := prepare(Scenario{}, t.TempDir(), "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var session []string
+	for _, kv := range env {
+		if strings.HasSuffix(kv, "=starter") {
+			t.Errorf("the run gets %s", kv)
+		}
+
+		if v, ok := strings.CutPrefix(kv, "PARLEY_SESSION="); ok {
+			session = append(session, v)
+		}
+	}
+
+	if len(session) != 1 || session[0] != "sess-1" {
+		t.Errorf("sessions %q", session)
+	}
+}

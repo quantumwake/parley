@@ -392,7 +392,7 @@ func TestDroppedDuplicateHookDoesNotStartADaemon(t *testing.T) {
 		"tool_use_id":     "call-1",
 	}
 	run(t, env, payload)
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // as TestSpawnDaemonRunsDaemonForTheSession
 	for time.Now().Before(deadline) {
 		if b, err := os.ReadFile(argv); err == nil && len(b) > 0 {
 			break

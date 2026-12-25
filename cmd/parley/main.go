@@ -659,7 +659,7 @@ Identity:  a command's --identity, else STATEFS_KEY_FILE, else PARLEY_IDENTITY, 
            (a named profile uses its profile.json and ignores STATEFS_* unless allow_env_override;
            an oidc profile has no identity file and no pins: it acts as its parley login)
 Session:   PARLEY_SESSION, else the host's (CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID, CODEX_THREAD_ID,
-           CURSOR_CONVERSATION_ID, Antigravity's), else derived: from this terminal tab's shell, or
+           CURSOR_CONVERSATION_ID, KAS_SESSION_ID, Antigravity's), else derived: from this terminal tab's shell, or
            with no terminal (cron, scripts) from the parent process. A derived session is a viewer:
            its wait and read show every post but its own and take nothing from agent sessions.
            A recurring job keeps one session and cursor by setting PARLEY_SESSION to a fixed UUID.
@@ -1501,6 +1501,11 @@ func cmdArm(args []string) error {
 	pcancel()
 	if plugin.RewakeShell(env) {
 		fmt.Fprintln(os.Stdout, rewakeArmedLine)
+		return nil
+	}
+
+	if plugin.AgentHost() == "kas" {
+		fmt.Fprintln(os.Stdout, plugin.WaitAdviceFor(false))
 		return nil
 	}
 

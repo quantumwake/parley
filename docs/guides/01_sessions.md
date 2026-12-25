@@ -27,7 +27,7 @@ The first of these that is set wins:
 flowchart TD
     start([a parley command starts]) --> p{PARLEY_SESSION set?}
     p -- yes --> agent[that id: an agent seat]
-    p -- no --> h{a host exported its id?<br/>CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID,<br/>CODEX_THREAD_ID, CURSOR_CONVERSATION_ID,<br/>Antigravity's conversationId}
+    p -- no --> h{a host exported its id?<br/>CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID,<br/>CODEX_THREAD_ID, CURSOR_CONVERSATION_ID,<br/>KAS_SESSION_ID, Antigravity's conversationId}
     h -- yes --> agent
     h -- no --> t{controlling terminal?}
     t -- "yes, leader not an init" --> tty["owner = the tab's shell<br/>(session leader, getsid)"]
