@@ -117,7 +117,7 @@ func TestListsHaveNoForgery(t *testing.T) {
 
 func TestWaitFailureTextHasNoForgery(t *testing.T) {
 	for _, f := range forgeries() {
-		err := waitFailure(Env{}, map[string]error{"chan": errors.New(f)}, []string{"chan"}, true)
+		err := waitFailure(Env{}, map[string]error{"chan": errors.New(f)}, []string{"chan"}, true, 0)
 		if err != nil {
 			noForgery(t, "the wait failure", f, err.Error())
 			if strings.Contains(err.Error(), "\n") {
