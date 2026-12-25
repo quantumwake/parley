@@ -3,6 +3,14 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **A new listener takes the session over also when it is slow.** On a busy
+  machine the older listener could keep the session, and the new one ended with
+  an error.
+- **A wait says that every conversation was refused only when each one was.**
+  With one refused and the others slow, it now names the refused one.
+
 ## 0.13.0 — one reading of a row, and an agent uses its own key
 
 - **A new listener keeps its own record.** When a hook or a `parley wait` takes
