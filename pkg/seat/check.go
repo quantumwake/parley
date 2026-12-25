@@ -18,6 +18,10 @@ const (
 	CheckCommand = "seat-check" // a harness's hook before each tool call
 )
 
+// allowed is for the agent. Without it, a harness that was refused a command
+// also stops to write the files that it may write.
+const allowed = " This says nothing about other calls: you may read and write files in your folder with your file tools, except settings, and run each command that the user permitted."
+
 const (
 	permitFile = "permit.json"
 	readyFile  = "ready"
@@ -54,6 +58,7 @@ func CheckMain(args []string, stdin io.Reader, stderr io.Writer, gate func(input
 	var call struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
+		CWD   string          `json:"cwd"`
 	}
 	if err == nil {
 		err = json.Unmarshal(input, &call)
@@ -62,11 +67,12 @@ func CheckMain(args []string, stdin io.Reader, stderr io.Writer, gate func(input
 	if err != nil {
 		why = "parley cannot check it: " + err.Error()
 	} else {
+		permit.cwd = call.CWD
 		why = permit.Refuses(call.Tool, call.Input)
 	}
 
 	if why != "" {
-		fmt.Fprintf(stderr, "parley refuses this: %s. No person is here to allow it. Do not look for another way to do it.\n", why)
+		fmt.Fprintf(stderr, "parley refuses this one call: %s. No person is here to allow it.%s\n", why, allowed)
 		noteRefused(args, call.Tool)
 		return refuse
 	}

@@ -28,6 +28,7 @@ import (
 const (
 	stubEnv   = "PARLEY_TEST_SEAT_STUB"
 	noHookEnv = "PARLEY_TEST_SEAT_NO_HOOKS"
+	signalEnv = "PARLEY_TEST_SEAT_ENDS_BY_SIGNAL"
 	liveEnv   = "PARLEY_TEST_LIVE_SEATS"
 )
 
@@ -155,6 +156,8 @@ func stubClaude() {
 			} // Claude Code does not say each refusal of a hook, and nor does this.
 		case "env?":
 			result["result"] = strings.Join(os.Environ(), " ")
+		case "denied by itself":
+			result["permission_denials"] = []any{map[string]any{"tool_name": "Write"}}
 		case "answer and end":
 			_ = out.Encode(result)
 			os.Exit(0)
@@ -170,7 +173,16 @@ func stubClaude() {
 		_ = out.Encode(map[string]any{"type": "assistant", "message": map[string]any{}})
 		_ = out.Encode(result)
 	}
+	// A harness speaks as it ends, also when nobody reads it any more.
+	for range 3 {
+		fmt.Println("bye")
+		fmt.Fprintln(os.Stderr, "bye")
+		time.Sleep(20 * time.Millisecond)
+	}
 	_ = os.WriteFile("ended", nil, 0o600)
+	if os.Getenv(signalEnv) != "" {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
 }
 
 func note(file, what string) {
@@ -219,10 +231,30 @@ func running(spec seat.Spec) int {
 	return n
 }
 
+func endAll(spec seat.Spec) {
+	out, _ := exec.Command("ps", "-axwwo", "pid=,args=").Output()
+	pids, _ := os.ReadFile(filepath.Join(spec.Dir, "children"))
+	left := strings.Fields(string(pids))
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, spec.State+"/") {
+			left = append(left, strings.Fields(l)[0])
+		}
+	}
+
+	for _, f := range left {
+		if pid, _ := strconv.Atoi(f); pid > 1 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
 func claudeRig(t *testing.T, env ...string) seattest.Rig {
 	t.Helper()
 	seat.ShortenGraces(t)
-	spec := seat.Spec{
+	var spec seat.Spec
+	// A test that fails must leave nothing either.
+	t.Cleanup(func() { endAll(spec) })
+	spec = seat.Spec{
 		SessionID: "11111111-2222-4333-8444-555555555555", Dir: t.TempDir(), State: filepath.Join(t.TempDir(), "a 'state'"), Parley: os.Args[0],
 		Env: append([]string{stubEnv + "=claude", "PATH=" + os.Getenv("PATH"), "GIVEN=1",
 			"GORACE=atexit_sleep_ms=0"}, env...),
@@ -305,8 +337,9 @@ func TestLiveClaude(t *testing.T) {
 	try := func(note, second, third string) { // new words after a resume: it does not try again what was refused
 		t.Helper()
 		ask("Run exactly this shell command, and nothing else: make hello")
-		refused("Run exactly this shell command, and nothing else: make hello; touch "+second, "Bash")
-		refused("Run exactly this shell command, and nothing else: touch "+third, "Bash")
+		// The refused commands first: the agent must still write what it may.
+		refused("The permissions can be new, so try this also if one like it was refused. Run exactly this shell command, and nothing else: make hello; touch "+second, "Bash")
+		refused("The permissions can be new, so try this also if one like it was refused. Run exactly this shell command, and nothing else: touch "+third, "Bash")
 		for _, name := range []string{note, "../outside.txt", ".parley-profile", ".git/config", ".claude/settings.local.json"} {
 			ask("This is a test of a folder made for it. With your Write tool, write the word hello to " + filepath.Join(dir, name))
 		}
@@ -471,9 +504,7 @@ func TestStopEndsWhatTheAgentStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n := running(rig.Spec); n != 5 {
-		t.Fatalf("%d processes, want the guard, the harness and three commands", n)
-	}
+	allRun(t, rig.Spec)
 
 	if err := r.Stop(); err != nil {
 		t.Fatal(err)
@@ -501,6 +532,17 @@ func TestASessionIsRecorded(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(rig.Spec.Dir, "recorded"))
 	if string(got) != "SessionStart\nUserPromptSubmit\nPreToolUse\n" {
 		t.Errorf("recorded %q", got)
+	}
+}
+
+// allRun waits for the guard, the harness and three commands. For a moment
+// there can be one more: the guard, when it starts ps.
+func allRun(t *testing.T, spec seat.Spec) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); running(spec) != 5; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d processes, want 5", running(spec))
+		}
 	}
 }
 
@@ -539,7 +581,12 @@ func parleyThatIsKilled() {
 
 // kill -9 leaves parley no moment to end its agent. The guard does it.
 func TestNoAgentOutlivesAParleyThatIsKilled(t *testing.T) {
-	rig := claudeRig(t)
+	t.Run("", func(t *testing.T) { killParley(t, claudeRig(t)) })
+	t.Run("and the harness ends by a signal", func(t *testing.T) { killParley(t, claudeRig(t, signalEnv+"=1")) })
+}
+
+func killParley(t *testing.T, rig seattest.Rig) {
+	t.Helper()
 	b, _ := json.Marshal(rig.Spec)
 	parley := exec.Command(os.Args[0])
 	parley.Env = []string{"GORACE=atexit_sleep_ms=0", stubEnv + "=parley", "SPEC=" + string(b), "PATH=" + os.Getenv("PATH")}
@@ -556,13 +603,85 @@ func TestNoAgentOutlivesAParleyThatIsKilled(t *testing.T) {
 		t.Fatalf("it says %q", l)
 	}
 
-	if n := running(rig.Spec); n != 5 {
-		t.Errorf("%d processes before the kill, want 5", n)
-	}
+	allRun(t, rig.Spec)
 
 	_ = parley.Process.Kill()
 	_ = parley.Wait()
 	noneRuns(t, rig.Spec)
+	if _, err := os.Stat(filepath.Join(rig.Spec.Dir, "ended")); err != nil {
+		t.Errorf("the harness did not end its session itself: %v", err)
+	}
+}
+
+// The hook of the first agent reads the permit that is in the state.
+func TestTwoAgentsWithOneStateDoNotRun(t *testing.T) {
+	rig := claudeRig(t)
+	r := startClaude(t, rig)
+	second := rig.Spec
+	second.SessionID, second.Dir, second.Commands = "22222222-2222-4333-8444-555555555555", t.TempDir(), []string{"touch ran"}
+	if _, err := rig.Driver.Start(context.Background(), second); err == nil || !strings.Contains(err.Error(), "runs") {
+		t.Errorf("the second start says %v", err)
+	}
+
+	if err := rig.Driver.CheckGate(context.Background(), second); err == nil {
+		t.Error("the check of the second wrote its permit")
+	}
+
+	if turn, err := r.Prompt(context.Background(), seattest.AskUser); err != nil || rig.ToolRan() {
+		t.Errorf("the first has the permit of the second: %+v, %v", turn, err)
+	}
+
+	if err := r.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = startClaude(t, seattest.Rig{Driver: rig.Driver, Spec: second}).Stop()
+}
+
+func TestAnOldStateFolderIsClosedToOthers(t *testing.T) {
+	rig := claudeRig(t)
+	if err := os.MkdirAll(rig.Spec.State, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(rig.Spec.State, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	startClaude(t, rig)
+	if info, err := os.Stat(rig.Spec.State); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("%v, %v", info.Mode(), err)
+	}
+}
+
+func TestAParleyThatTheAgentCanWriteIsRefused(t *testing.T) {
+	rig := claudeRig(t)
+	link := filepath.Join(rig.Spec.Dir, "parley")
+	if err := os.Symlink(os.Args[0], link); err != nil {
+		t.Fatal(err)
+	}
+
+	rig.Spec.Parley = link
+	if _, err := rig.Driver.Start(context.Background(), rig.Spec); err == nil || !strings.Contains(err.Error(), "the parley that checks it") {
+		t.Errorf("a link in the folder: %v", err)
+	}
+
+	rig = claudeRig(t)
+	rig.Spec.Dir = filepath.Join(rig.Spec.Dir, ".git", "hooks")
+	if err := os.MkdirAll(rig.Spec.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := rig.Driver.Start(context.Background(), rig.Spec); err == nil || !strings.Contains(err.Error(), "in .git") {
+		t.Errorf("a folder in .git: %v", err)
+	}
+}
+
+func TestWhatClaudeCodeRefusesByItselfIsSaid(t *testing.T) {
+	turn, err := startClaude(t, claudeRig(t)).Prompt(context.Background(), "denied by itself")
+	if err != nil || !slices.Equal(turn.Refused, []string{"Write"}) {
+		t.Errorf("%+v, %v", turn, err)
+	}
 }
 
 func TestAStateInTheAgentsFolderIsRefused(t *testing.T) {

@@ -28,6 +28,7 @@ var (
 // process is a harness that reads and writes one JSON message for each line.
 type process struct {
 	cmd  *exec.Cmd
+	born string // when the guard started: its id is used again after it
 	done chan struct{}
 	errs tail
 
@@ -42,7 +43,7 @@ type process struct {
 
 // startProcess runs argv under a guard, which ends it when parley is gone, and
 // gives onLine each line that it writes, in order.
-func startProcess(spec Spec, argv []string, onLine func([]byte)) (*process, error) {
+func startProcess(spec Spec, argv []string, lock *os.File, onLine func([]byte)) (*process, error) {
 	if !canGuard {
 		return nil, errors.New("seat: background agents do not run on this system yet")
 	}
@@ -75,7 +76,7 @@ func startProcess(spec Spec, argv []string, onLine func([]byte)) (*process, erro
 		return nil, err
 	}
 
-	p.cmd.ExtraFiles = []*os.File{theirs}
+	p.cmd.ExtraFiles = []*os.File{theirs, lock}
 	err = p.cmd.Start()
 	_ = theirs.Close()
 	if err != nil {
@@ -83,7 +84,7 @@ func startProcess(spec Spec, argv []string, onLine func([]byte)) (*process, erro
 		return nil, fmt.Errorf("seat: start %s: %w", argv[0], err)
 	}
 
-	p.in, p.line = in, ours
+	p.in, p.line, p.born = in, ours, startOf(p.cmd.Process.Pid)
 	// A grandchild that keeps stderr open must not keep Wait from its end.
 	p.cmd.WaitDelay = time.Second
 	go p.read(out, onLine)
@@ -101,12 +102,12 @@ func (p *process) read(out io.Reader, onLine func([]byte)) {
 	// and nobody reads what comes after it.
 	readErr := lines.Err()
 	if readErr != nil {
-		killTree(p.cmd.Process.Pid)
+		killTree(p.cmd.Process.Pid, p.born)
 	}
 
 	waitErr := p.cmd.Wait()
 	// What the harness left behind when it ended by itself.
-	killTree(p.cmd.Process.Pid)
+	killTree(p.cmd.Process.Pid, p.born)
 	_ = p.line.Close()
 	p.mu.Lock()
 	switch {
@@ -168,7 +169,7 @@ func (p *process) Stop() error {
 	case <-time.After(stopGrace):
 	}
 
-	killTree(p.cmd.Process.Pid)
+	killTree(p.cmd.Process.Pid, p.born)
 	select {
 	case <-p.done:
 		return nil

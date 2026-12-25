@@ -18,6 +18,16 @@ type Permit struct {
 	Dir string `json:"dir"` // the agent's folder
 	// Commands may run, each exactly as it is written here.
 	Commands []string `json:"commands,omitempty"`
+
+	cwd string // where the harness is now; "" is Dir. A relative path is from there
+}
+
+func (p Permit) from() string {
+	if p.cwd != "" {
+		return p.cwd
+	}
+
+	return p.Dir
 }
 
 // The tools that an agent has, and the field of each that names a file. A tool
@@ -27,12 +37,25 @@ var (
 	writeTools = map[string]string{"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
 )
 
+// patterns are the search tools, and the field of each that is a pattern of file
+// names. The pattern of Grep is of text.
+var patterns = map[string]string{"Glob": "pattern", "Grep": "glob"}
+
 const commandTool = "Bash"
 
 // settingsNames are read as settings, by git, by parley, or by a harness when
 // it starts again. An agent that could write one could widen what it may do,
 // or have a person run its commands.
-var settingsNames = []string{".git", ".gitmodules", ".claude", ".mcp.json", ".grok", ".codex", ".cursor", ".gemini", ".agents", ".kas", ".husky", ".envrc", ".vscode", ".idea"}
+var settingsNames = []string{".git", ".gitmodules", ".claude", ".mcp.json", ".grok", ".codex", ".cursor", ".gemini", ".agents", ".kas", ".husky", ".envrc", ".vscode", ".idea",
+	// And what counts as an instruction, for the agent when it is resumed or for
+	// the user's own session in this folder, and what runs in CI.
+	"claude.md", "claude.local.md", "agents.md", "gemini.md", ".github",
+	".cursorrules", ".clinerules", ".windsurfrules", "opencode.json", ".opencode", ".continue", ".roo", ".zed",
+	// And what names a program that a usual tool of the user runs.
+	".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml", "lefthook.yaml", ".cargo", ".npmrc", ".yarnrc", ".yarnrc.yml", ".mise.toml", ".devcontainer"}
+
+// commandFields are the fields of a command that parley knows.
+var commandFields = []string{"command", "description", "timeout", "run_in_background"}
 
 // Refuses is why the tool call may not happen, or "".
 func (p Permit) Refuses(tool string, input json.RawMessage) string {
@@ -46,12 +69,15 @@ func (p Permit) Refuses(tool string, input json.RawMessage) string {
 	}
 
 	if field, ok := readTools[tool]; ok {
-		if _, given := in[field]; !given && field == "path" {
-			return refusesPattern(in) // it searches the agent's folder
-		}
+		if files, ok := patterns[tool]; ok {
+			if why := p.refusesPattern(in[files]); why != "" {
+				return why
+			}
 
-		if why := refusesPattern(in); why != "" {
-			return why
+			if _, given := in[field]; !given {
+				_, why := p.inside(p.from())
+				return why
+			}
 		}
 
 		_, why := p.inside(in[field])
@@ -83,6 +109,12 @@ func (p Permit) refusesCommand(in map[string]any) string {
 		return "the user did not permit this command, exactly as it is"
 	}
 
+	for field := range in {
+		if !slices.Contains(commandFields, field) {
+			return fmt.Sprintf("parley does not know its field %.40q", field)
+		}
+	}
+
 	if later, given := in["run_in_background"]; given && later != false {
 		return "a command may not outlive its turn"
 	}
@@ -90,17 +122,34 @@ func (p Permit) refusesCommand(in map[string]any) string {
 	return ""
 }
 
-// refusesPattern is for a search: its pattern can climb out of the folder.
-func refusesPattern(in map[string]any) string {
-	for _, field := range []string{"pattern", "glob"} {
-		s, _ := in[field].(string)
-		if field == "pattern" && in["output_mode"] != nil {
-			continue // of text, not of file names
-		}
+// refusesPattern is for a search: its pattern of file names can climb out of
+// the folder, or go through a link. This is a rough look at a small language.
+// Claude Code also holds a search to the folder.
+func (p Permit) refusesPattern(pattern any) string {
+	if pattern == nil {
+		return ""
+	}
 
-		if filepath.IsAbs(s) || slices.Contains(strings.Split(filepath.ToSlash(s), "/"), "..") {
-			return "it looks outside the agent's folder"
-		}
+	const outside = "it looks outside the agent's folder"
+	s, ok := pattern.(string)
+	if !ok {
+		return "parley cannot read its pattern"
+	}
+
+	// {..,x} and [.]. are ways to write two points.
+	plain := strings.NewReplacer("{", "", "}", "", "[", "", "]", "", ",", "", `\`, "").Replace(s)
+	if strings.Contains(plain, "..") || strings.HasPrefix(plain, "~") || strings.HasPrefix(plain, "/") || filepath.IsAbs(s) {
+		return outside
+	}
+
+	// The part before the first sign that is not a name.
+	names := s
+	if i := strings.IndexAny(s, `*?[{\`); i >= 0 {
+		names = s[:i]
+	}
+
+	if _, why := p.inside(filepath.Join(p.from(), names)); why != "" {
+		return outside
 	}
 
 	return ""
@@ -114,8 +163,13 @@ func (p Permit) inside(path any) ([]string, string) {
 		return nil, "it names no file"
 	}
 
+	// A tool can take it for the home folder of the user.
+	if strings.HasPrefix(written, "~") {
+		return nil, "it is outside the agent's folder"
+	}
+
 	if !filepath.IsAbs(written) {
-		written = filepath.Join(p.Dir, written)
+		written = filepath.Join(p.from(), written)
 	}
 
 	root, err := filepath.EvalSymlinks(p.Dir)

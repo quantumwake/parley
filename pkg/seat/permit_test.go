@@ -43,7 +43,10 @@ func TestWhatAnAgentMayDo(t *testing.T) {
 		{"Write", "file_path", dir + "/new/deep/a.txt", true},
 		{"Write", "file_path", "src/a.txt", true},
 		{"Write", "file_path", dir + "/in/a.txt", true},
-		{"Edit", "file_path", dir + "/.github/workflows/ci.yml", true},
+		{"Edit", "file_path", dir + "/.github/workflows/ci.yml", false},
+		{"Write", "file_path", dir + "/CLAUDE.md", false},
+		{"Write", "file_path", dir + "/src/AGENTS.md", false},
+		{"Write", "file_path", dir + "/README.md", true},
 		{"Edit", "file_path", dir + "/.gitignore", true},
 		{"Write", "file_path", dir + "/..a", true},
 		{"Write", "file_path", other + "/a.txt", false},
@@ -78,7 +81,19 @@ func TestWhatAnAgentMayDo(t *testing.T) {
 		{"Read", "file_path", dir + "/out/a.txt", false},
 		{"Read", "file_path", "", false},
 		{"Glob", "pattern", "**/*.go", true},
+		{"Glob", "pattern", "*.{ts,tsx}", true},
+		{"Glob", "pattern", "src/a[0-9].go", true},
+		{"Glob", "pattern", "in/*", true},
 		{"Glob", "pattern", "../*", false},
+		{"Glob", "pattern", "{..,x}/*", false},
+		{"Glob", "pattern", "{../,}*", false},
+		{"Glob", "pattern", "[.][.]/*", false},
+		{"Glob", "pattern", `\.\./*`, false},
+		{"Glob", "pattern", "{/etc,x}/*", false},
+		{"Glob", "pattern", "~/*", false},
+		{"Glob", "pattern", "out/*", false},
+		{"Grep", "glob", "out/*", false},
+		{"Grep", "pattern", `\.\./x`, true},
 		{"Glob", "pattern", "src/../../other/*", false},
 		{"Glob", "pattern", "/etc/*", false},
 		{"Glob", "path", other, false},
@@ -86,6 +101,20 @@ func TestWhatAnAgentMayDo(t *testing.T) {
 		{"Grep", "path", dir + "/src", true},
 		{"Grep", "path", "/", false},
 		{"Grep", "glob", "../*", false},
+
+		{"Write", "file_path", "~/a.txt", false},
+		{"Write", "file_path", "~", false},
+		{"Read", "file_path", "~root/a", false},
+		{"Glob", "path", "~", false},
+		{"Grep", "path", "~/x", false},
+		{"Grep", "pattern", "/api/v1", true},
+		{"Grep", "pattern", "a/../b", true},
+		{"Write", "file_path", dir + "/.npmrc", false},
+		{"Write", "file_path", dir + "/.cargo/config.toml", false},
+		{"Write", "file_path", dir + "/.pre-commit-config.yaml", false},
+		{"Write", "file_path", dir + "/.cursorrules", false},
+		{"Write", "file_path", dir + "/.gitmodules", false},
+		{"Write", "file_path", dir + "/.envrc", false},
 
 		{"WebFetch", "url", "https://example.com", false},
 		{"Task", "prompt", "do it", false},
@@ -99,15 +128,47 @@ func TestWhatAnAgentMayDo(t *testing.T) {
 	}
 
 	for in, may := range map[string]bool{
-		`{"command":"make test","run_in_background":true}`:  false,
-		`{"command":"make test","run_in_background":false}`: true,
-		`{"command":["make test"]}`:                         false,
-		`not json`:                                          false,
-		`null`:                                              false,
+		`{"command":"make test","run_in_background":true}`:         false,
+		`{"command":"make test","run_in_background":false}`:        true,
+		`{"command":["make test"]}`:                                false,
+		`{"command":"make test","run_in_background":"true"}`:       false,
+		`{"command":"make test","run_in_background":1}`:            false,
+		`{"command":"make test","description":"d","timeout":5}`:    true,
+		`{"command":"make test","shell":"/tmp/x"}`:                 false,
+		`{"command":"make test","dangerouslyDisableSandbox":true}`: false,
+		`not json`: false,
+		`null`:     false,
 	} {
 		if why := p.Refuses("Bash", json.RawMessage(in)); (why == "") != may {
 			t.Errorf("%s: %q", in, why)
 		}
+	}
+
+	if why := p.Refuses("Glob", json.RawMessage(`{"path":"src","pattern":"../../*"}`)); why == "" {
+		t.Error("a pattern beside a path")
+	}
+
+	// After a cd, a relative path is from there.
+	moved := p
+	moved.cwd = other
+	for _, c := range [][2]string{{"Write", `{"file_path":"a.txt"}`}, {"Glob", `{"pattern":"*"}`}, {"Grep", `{"pattern":"x"}`}, {"Grep", `{"pattern":"x","path":"src"}`}} {
+		if why := moved.Refuses(c[0], json.RawMessage(c[1])); why == "" {
+			t.Errorf("%s %s from outside", c[0], c[1])
+		}
+	}
+
+	moved.cwd = filepath.Join(dir, ".git")
+	if why := moved.Refuses("Write", json.RawMessage(`{"file_path":"config"}`)); why == "" {
+		t.Error("a write from inside .git")
+	}
+
+	// A field that the tool does not have changes nothing.
+	if why := p.Refuses("Glob", json.RawMessage(`{"pattern":"../*","output_mode":"content"}`)); why == "" {
+		t.Error("a field of another tool opens the folder")
+	}
+
+	if why := p.Refuses("Glob", json.RawMessage(`{"pattern":["../*"]}`)); why == "" {
+		t.Error("a pattern that is not text")
 	}
 
 	if why := (Permit{Dir: filepath.Join(base, "gone")}).Refuses("Read", json.RawMessage(`{"file_path":"a"}`)); why == "" {
@@ -133,6 +194,7 @@ func TestTheCheckOfOneCall(t *testing.T) {
 		{state, `{"tool_name":"Bash","tool_input":{"command":"make test"}}`, 2, 2, true},
 		{state, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, 0, 2, false},
 		{state, `{"tool_name":"Write","tool_input":{"file_path":"a"}}`, 2, 0, false},
+		{state, `{"tool_name":"Write","tool_input":{"file_path":"a"},"cwd":"/"}`, 0, 2, false},
 		{state, `{`, 0, 2, false},
 		{state, ``, 0, 2, false},
 		{state, `{}`, 0, 2, false},
@@ -146,7 +208,7 @@ func TestTheCheckOfOneCall(t *testing.T) {
 			asked = string(in) == c.input
 			return c.gate
 		})
-		if got != c.want || asked != c.asked || (got == 2 && !asked && !strings.Contains(said.String(), "parley refuses this")) {
+		if got != c.want || asked != c.asked || (got == 2 && !asked && !strings.Contains(said.String(), "parley refuses this one call")) {
 			t.Errorf("%s: exit %d, the gate asked %v, %q", c.input, got, asked, said.String())
 		}
 	}

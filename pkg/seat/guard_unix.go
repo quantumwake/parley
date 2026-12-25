@@ -3,11 +3,14 @@
 package seat
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +22,10 @@ import (
 // lifeline is the guard's end of a pipe that parley holds and never writes. It
 // closes when parley stops the agent, and when parley is gone, however it went.
 const lifeline = 3
+
+// stateLock is the lock of the agent's state. The guard only holds it: a second
+// agent with that state cannot start before the first one's guard is gone.
+const stateLock = 4
 
 const (
 	// endGrace is how long a harness may take to end its session by itself. It
@@ -35,15 +42,19 @@ const canGuard = true
 //
 // A harness gives a command a session of its own. When the harness is gone,
 // nothing says whose that command was. So the guard holds the input of the
-// harness, and looks before it closes it.
+// harness, and looks before it closes it. It also carries what the harness
+// says: one that speaks as it ends, with no parley to read it, must not die of
+// that, and nor must the guard.
 func GuardMain(argv []string) int {
 	if len(argv) == 0 {
 		fmt.Fprintln(os.Stderr, "parley: seat-guard wants a command")
 		return 2
 	}
 
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) // a write says it
 	line := os.NewFile(lifeline, "lifeline")
 	syscall.CloseOnExec(lifeline)
+	syscall.CloseOnExec(stateLock)
 	gone := make(chan struct{})
 	go func() {
 		_, _ = line.Read(make([]byte, 1))
@@ -56,7 +67,9 @@ func GuardMain(argv []string) int {
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = carrier{os.Stdout}, carrier{os.Stderr}
+	// A command can hold the output open after its harness is gone.
+	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
 	if err == nil {
 		err = cmd.Start()
@@ -67,8 +80,6 @@ func GuardMain(argv []string) int {
 		return 127
 	}
 
-	// Only the harness is to hold it: its end is how parley sees the end.
-	_ = os.Stdout.Close()
 	go func() { _, _ = io.Copy(in, os.Stdin) }()
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
@@ -87,22 +98,30 @@ func GuardMain(argv []string) int {
 
 		_ = mine.look(os.Getpid())
 		_ = in.Close()
-		code := 1
+		late := errors.New("it did not end by itself")
 		select {
-		case err := <-ended:
-			code = exitCode(err)
+		case late = <-ended:
 		case <-time.After(endGrace):
 		}
 
 		mine.end(os.Getpid())
-		return code
+		return exitCode(late)
 	}
 }
 
+// carrier passes on what the harness says while somebody reads it.
+type carrier struct{ to *os.File }
+
+func (c carrier) Write(b []byte) (int, error) {
+	_, _ = c.to.Write(b)
+	return len(b), nil
+}
+
+// exitCode is for after the family has ended: it can say something.
 func exitCode(err error) int {
 	var exit *exec.ExitError
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
 		return 0
 	case errors.As(err, &exit) && exit.ExitCode() >= 0:
 		return exit.ExitCode()
@@ -183,7 +202,8 @@ func (f family) end(pid int) {
 
 // processes gives the start and the parent of each process.
 func processes() (starts map[int]string, parents map[int]int, err error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,lstart=").Output()
+	out, err := exec.Command("/bin/ps", // not of a PATH that the agent can write to
+		"-axo", "pid=,ppid=,lstart=").Output()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -210,10 +230,62 @@ func processes() (starts map[int]string, parents map[int]int, err error) {
 }
 
 // killTree is for a guard that did not do its work: it ends the guard and all
-// that can still be found under it.
-func killTree(pid int) {
+// that can still be found under it. born is the start of the guard: when pid
+// belongs to another process now, that one and its children are left alone.
+func killTree(pid int, born string) {
+	now := startOf(pid)
+	if born == "" || (now != "" && now != born) {
+		return
+	}
+
 	family{}.end(pid)
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	if now != "" {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}
+
+// startOf is when pid started, or "" when it does not run.
+func startOf(pid int) string {
+	starts, _, err := processes()
+	if err != nil {
+		return ""
+	}
+
+	return starts[pid]
+}
+
+const lockFile = "lock"
+
+// lockWait is how long a start waits for the guard of the last one.
+var lockWait = endGrace + 4*time.Second
+
+func lockState(ctx context.Context, state string) (*os.File, error) {
+	if !filepath.IsAbs(state) {
+		return nil, fmt.Errorf("seat: %q is not an absolute path", state)
+	}
+
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, err
+	}
+
+	f, err := os.OpenFile(filepath.Join(state, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	for end := time.Now().Add(lockWait); ; {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+
+		if ctx.Err() != nil || time.Now().After(end) {
+			_ = f.Close()
+			return nil, fmt.Errorf("seat: an agent with this state runs: %w", errors.Join(err, ctx.Err()))
+		}
+
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // ownSession makes the guard the leader of a session and of a group.

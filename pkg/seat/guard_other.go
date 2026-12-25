@@ -3,6 +3,8 @@
 package seat
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -17,6 +19,12 @@ func GuardMain([]string) int {
 	return 2
 }
 
-func killTree(int) {}
+func killTree(int, string) {}
+
+func startOf(int) string { return "" }
+
+func lockState(context.Context, string) (*os.File, error) {
+	return nil, errors.New("seat: background agents do not run on this system yet")
+}
 
 func ownSession() *syscall.SysProcAttr { return nil }

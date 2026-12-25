@@ -1,3 +1,5 @@
+//go:build unix
+
 package seat
 
 import (
@@ -7,9 +9,10 @@ import (
 
 // ShortenGraces is for a stub, which is quick.
 func ShortenGraces(t *testing.T) {
-	stop, interrupt, hook := stopGrace, interruptGrace, hookWait
+	stop, interrupt, hook, lock := stopGrace, interruptGrace, hookWait, lockWait
+	lockWait = 500 * time.Millisecond
 	stopGrace, interruptGrace, hookWait = 2*time.Second, time.Second, 5*time.Second
-	t.Cleanup(func() { stopGrace, interruptGrace, hookWait = stop, interrupt, hook })
+	t.Cleanup(func() { stopGrace, interruptGrace, hookWait, lockWait = stop, interrupt, hook, lock })
 }
 
 // Argv is the command line of a start.

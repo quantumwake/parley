@@ -35,6 +35,12 @@ func (Claude) Name() string { return "claude-code" }
 // CheckGate asks parley's hook about a call that it must refuse. That Claude
 // Code runs the hook is seen at each start.
 func (d Claude) CheckGate(ctx context.Context, spec Spec) error {
+	lock, err := lockState(ctx, spec.State)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = lock.Close() }()
 	if err := d.prepare(spec); err != nil {
 		return err
 	}
@@ -63,13 +69,20 @@ func (d Claude) run(ctx context.Context, spec Spec, flag string) (Run, error) {
 		return nil, errors.New("seat: Claude Code needs a session id")
 	}
 
+	lock, err := lockState(ctx, spec.State)
+	if err != nil {
+		return nil, err
+	}
+
+	// The guard holds it from here on, also when parley is gone.
+	defer func() { _ = lock.Close() }()
 	if err := d.prepare(spec); err != nil {
 		return nil, err
 	}
 
 	takeRefused(spec.State) // of a turn that parley did not see the end of
 	r := &claudeRun{id: spec.SessionID, state: spec.State}
-	p, err := startProcess(spec, d.argv(spec, flag), r.onLine)
+	p, err := startProcess(spec, d.argv(spec, flag), lock, r.onLine)
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +139,38 @@ func (d Claude) prepare(spec Spec) error {
 		return err
 	}
 
-	if _, in := below(dir, state); in {
+	parley, err := filepath.EvalSymlinks(spec.Parley)
+	if err != nil {
+		return err
+	}
+
+	// As they are written too: the agent could change a link on the way.
+	within := func(real, written string) bool {
+		for _, root := range []string{dir, spec.Dir} {
+			for _, path := range []string{real, written} {
+				if _, in := below(filepath.Clean(root), filepath.Clean(path)); in {
+					return true
+				}
+			}
+		}
+
+		return false
+	}
+	if within(state, spec.State) {
 		return errors.New("seat: the agent could write its own permit: its state is in its folder")
+	}
+
+	if within(parley, spec.Parley) {
+		return errors.New("seat: the agent could write the parley that checks it: it is in its folder")
+	}
+
+	if slices.Contains(strings.Split(dir, string(filepath.Separator)), ".git") {
+		return errors.New("seat: the folder of the agent is in .git")
+	}
+
+	// A folder that was there keeps its mode, and others could write the permit.
+	if err := os.Chmod(spec.State, 0o700); err != nil {
+		return err
 	}
 
 	if err := os.Remove(filepath.Join(spec.State, readyFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
