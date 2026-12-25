@@ -254,7 +254,7 @@ func TestAWaitEndsWhenTooOld(t *testing.T) {
 		t.Fatal("too old is not refused for good: a wait would retry it")
 	}
 
-	err := waitFailure(env, map[string]error{"general": FloorStop(env)}, []string{"general"}, true)
+	err := waitFailure(env, map[string]error{"general": FloorStop(env)}, []string{"general"}, true, 0)
 	if !clientver.IsTooOld(err) {
 		t.Fatalf("%v", err)
 	}

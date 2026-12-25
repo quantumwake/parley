@@ -129,8 +129,12 @@ const waitUntilEnv = "PARLEY_WAIT_UNTIL_MS"
 // reexecWait runs the new binary in this process: same pid, same output,
 // so the harness's task goes on and nobody has to re-arm. It answers the
 // error when the exec could not happen, and the caller exits as before.
-func reexecWait(path string, until time.Time) error {
+func reexecWait(path string, until, since time.Time) error {
 	env := os.Environ()
+	if !since.IsZero() {
+		env = append(withoutEnv(env, waitSinceEnv), waitSinceEnv+"="+strconv.FormatInt(since.UnixNano(), 10))
+	}
+
 	if !until.IsZero() {
 		env = append(withoutEnv(env, waitUntilEnv), waitUntilEnv+"="+strconv.FormatInt(until.UnixMilli(), 10))
 	}
@@ -147,6 +151,23 @@ func withoutEnv(env []string, name string) []string {
 	}
 
 	return out
+}
+
+// waitSinceEnv carries when a wait began over its re-exec: it is still the
+// same wait, and older than one that claimed the session meanwhile.
+const waitSinceEnv = "PARLEY_WAIT_SINCE_NS"
+
+// inheritedSince is when this wait began, now unless a re-exec carried it
+// over. It is forgotten, so a child of this wait does not inherit it.
+func inheritedSince(now time.Time) time.Time {
+	v := os.Getenv(waitSinceEnv)
+	_ = os.Unsetenv(waitSinceEnv)
+	ns, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || ns <= 0 || ns > now.UnixNano() {
+		return now
+	}
+
+	return time.Unix(0, ns)
 }
 
 // inheritedLifetime shortens lifetime to the deadline a re-exec carried

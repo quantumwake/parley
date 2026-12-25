@@ -9,6 +9,11 @@ its GitHub release.
   `KAS_SESSION_ID`, is an agent session: each command that is for a person
   refuses in it. Its rows say `kas`. kas cannot be woken by a post yet, so
   parley does not tell its agent to start `parley wait`.
+- **A new listener takes the session over also when it is slow.** On a busy
+  machine the older listener could keep the session, and the new one ended with
+  an error.
+- **A wait says that every conversation was refused only when each one was.**
+  With one refused and the others slow, it now names the refused one.
 
 ## 0.13.0 — one reading of a row, and an agent uses its own key
 

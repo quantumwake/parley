@@ -70,8 +70,11 @@ var waitNow = time.Now
 
 // WaitState is one wait as recorded: the identity poller, or one session waiter.
 type WaitState struct {
-	PID       int              `json:"pid"`
-	StartedMs int64            `json:"started_ms"`
+	PID       int   `json:"pid"`
+	StartedMs int64 `json:"started_ms"`
+	// SinceNs is when the wait began, as its claim says it. StartedMs is
+	// later: when it had the session, or went on in a new binary.
+	SinceNs   int64            `json:"since_ns,omitempty"`
 	LastOkMs  int64            `json:"last_ok_ms,omitempty"`
 	LastError string           `json:"last_error,omitempty"`
 	Positions map[string]int64 `json:"positions,omitempty"`

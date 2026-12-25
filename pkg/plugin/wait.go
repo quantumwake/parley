@@ -249,7 +249,8 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 		}
 	}
 
-	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	since := inheritedSince(time.Now())
+	token := fmt.Sprintf("%d-%d", os.Getpid(), since.UnixNano())
 	if mode.rewake {
 		token = rewakeClaimPrefix + token
 	}
@@ -287,7 +288,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 	// reported again while they stay unreadable, so re-arming after a
 	// report does not wake the agent over and over.
 	prev, _ := readWaitState(waitFile(env))
-	state := WaitState{PID: os.Getpid(), StartedMs: time.Now().UnixMilli(), Reported: prev.Reported, Names: names, Claude: OnClaude(), Host: me, WakeFiles: true, Rewake: mode.rewake, Identity: waiterIdentityOf(env)}
+	state := WaitState{PID: os.Getpid(), StartedMs: time.Now().UnixMilli(), SinceNs: since.UnixNano(), Reported: prev.Reported, Names: names, Claude: OnClaude(), Host: me, WakeFiles: true, Rewake: mode.rewake, Identity: waiterIdentityOf(env)}
 	record := func() { _ = recordWaiter(env, state) }
 	record()
 
@@ -355,7 +356,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 				poller = nil
 			}
 			lock.release()
-			err := reexecWait(bins.path, until)
+			err := reexecWait(bins.path, until, since)
 			if err == nil {
 				return waitEnded, nil // a test's stand-in: the real exec does not return
 			}
@@ -414,7 +415,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 			return waitEnded, errSessionEnded
 		}
 
-		if claim := readClaim(env); claim != "" && claim != token {
+		if claim := claimToAnswer(env, token); claim != "" {
 			if replaced, err := lock.yield(ctx, env, claim); err != nil || replaced {
 				return replacedOr(w, claim, mode, err)
 			}
@@ -793,7 +794,7 @@ func waitIdle(ctx context.Context, env Env, token string, lock *waitLock, delay,
 
 			return waitEnded, errWaitContinue
 		case <-check.C:
-			if claim := readClaim(env); claim != "" && claim != token {
+			if claim := claimToAnswer(env, token); claim != "" {
 				if replaced, err := lock.yield(ctx, env, claim); err != nil || replaced {
 					return replacedOr(w, claim, mode, err)
 				}
@@ -1807,7 +1808,7 @@ func finishWaiter(ctx context.Context, mine string, wt *waitSession, self *WaitS
 		prev.Reported = append(prev.Reported, report...)
 		sort.Strings(prev.Reported)
 		_ = writeWaiterState(wt.env, prev)
-		err := waitFailure(wt.env, wt.fail, report, allFailed)
+		err := waitFailure(wt.env, wt.fail, report, allFailed, len(wt.slow))
 		if wt.sid == mine {
 			*self = prev
 			record()
@@ -2060,8 +2061,10 @@ func toReport(env Env, failed map[string]error, since map[string]time.Time, repo
 	return out
 }
 
-// waitFailure is the error a wait exits with.
-func waitFailure(env Env, failed map[string]error, report []string, allFailed bool) error {
+// waitFailure is the error a wait exits with. allFailed says that each
+// conversation that answered this round failed; slow is how many did not
+// answer yet.
+func waitFailure(env Env, failed map[string]error, report []string, allFailed bool, slow int) error {
 	// The directory refused this parley as too old: that is the one
 	// thing to say, and main says it with how to update.
 	for _, name := range report {
@@ -2082,15 +2085,22 @@ func waitFailure(env Env, failed map[string]error, report []string, allFailed bo
 		return err
 	}
 
+	// Every one is refused only when each has answered, and with a refusal:
+	// one that is slow, or fails for another reason, may still deliver.
+	everyRefused := allFailed && slow == 0
+	for _, err := range failed {
+		everyRefused = everyRefused && refusedForGood(env, err)
+	}
+
 	switch {
-	case allFailed && refused:
+	case everyRefused:
 		tenant := env.Tenant
 		if tenant == "" {
 			tenant = "(the identity's default)"
 		}
 
 		return fmt.Errorf("wait: every followed conversation was refused, so nothing can be delivered (%s); identity file %s, tenant %s. Fix the identity or its access, then run `parley wait` again", strings.Join(detail, "; "), env.IdentityPath, tenant)
-	case allFailed:
+	case allFailed && !refused:
 		return fmt.Errorf("wait: lost the directory, no conversation could be read (%s). Run `parley wait` again once it is reachable", strings.Join(detail, "; "))
 	default:
 		return fmt.Errorf("wait: cannot read %s. The other conversations are still followed; ask for access or `parley leave` it, then run `parley wait` again (it is not reported again while it stays unreadable)", strings.Join(detail, "; "))
@@ -2255,7 +2265,7 @@ func claimWait(ctx context.Context, env Env, token string) (*waitLock, error) {
 
 	lock := &waitLock{path: filepath.Join(waitDir(env), "wait.lock")}
 	f, err := tryLock(lock.path)
-	claimed := false
+	claimed, superseded := false, false
 	if errors.Is(err, errLocked) {
 		claimed = os.WriteFile(claimFile(env), []byte(token), 0o600) == nil
 		until := time.Now().Add(waitClaimTimeout)
@@ -2268,6 +2278,17 @@ func claimWait(ctx context.Context, env Env, token string) (*waitLock, error) {
 
 				return nil, ctx.Err()
 			case <-time.After(100 * time.Millisecond):
+			}
+
+			// The wait that saw this claim gave the lock up for waitYield. When
+			// this one was slower than that, it took the lock back and cleared
+			// the claim: claim again. Not when a newer wait has claimed, or has
+			// the session: this one may have been stopped while it did.
+			switch cur := readClaim(env); {
+			case cur != "" && cur != token, heldByNewer(env, token):
+				superseded = true
+			case cur == "" && claimed && !superseded:
+				claimAgain(env, token)
 			}
 
 			f, err = tryLock(lock.path)
@@ -2299,6 +2320,69 @@ func readClaim(env Env) string {
 	}
 
 	return strings.TrimSpace(string(b))
+}
+
+// claimToAnswer is the claim of a wait that is to have the session of the one
+// that holds token, or "". A wait gives way to a newer one only. An older
+// one's claim can come late, from a process that was stopped: it is cleared,
+// and that one ends at its limit. A token that does not say when it began is
+// answered.
+func claimToAnswer(env Env, token string) string {
+	claim := readClaim(env)
+	if claim == "" || claim == token {
+		return ""
+	}
+
+	theirs, ok := claimSince(claim)
+	if ours, mine := claimSince(token); ok && mine && theirs < ours {
+		clearClaim(env, claim)
+		return ""
+	}
+
+	return claim
+}
+
+// claimSince is when the wait that wrote a claim began (runWait's token:
+// pid-nanoseconds, with rewakeClaimPrefix in front for a hook).
+func claimSince(token string) (int64, bool) {
+	_, since, ok := strings.Cut(strings.TrimPrefix(token, rewakeClaimPrefix), "-")
+	if !ok {
+		return 0, false
+	}
+
+	ns, err := strconv.ParseInt(since, 10, 64)
+	return ns, err == nil && ns > 0
+}
+
+// heldByNewer says that the session's record is of a wait that began after
+// the one of token. A holder of an older parley answers every claim
+// (claimToAnswer), so the older wait must not make one. That holder records
+// no SinceNs: its StartedMs can only be too late, and then this wait does not
+// claim again, as in that parley.
+func heldByNewer(env Env, token string) bool {
+	since, ok := claimSince(token)
+	w, recorded := readWaitState(waitFile(env))
+	if !ok || !recorded {
+		return false
+	}
+
+	if w.SinceNs != 0 {
+		return w.SinceNs > since
+	}
+
+	return w.StartedMs > since/int64(time.Millisecond)
+}
+
+// claimAgain writes a claim only where there is none: a newer wait may have
+// claimed since the last look.
+func claimAgain(env Env, token string) {
+	f, err := os.OpenFile(claimFile(env), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+
+	_, _ = f.WriteString(token)
+	_ = f.Close()
 }
 
 // clearClaim removes wait.claim if it still holds token.
