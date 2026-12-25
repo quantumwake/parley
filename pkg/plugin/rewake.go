@@ -745,7 +745,7 @@ func Listen(ctx context.Context, env Env) error {
 
 			lf.Close()
 			lf = nil
-			if err := reexecWait(bins.path, time.Time{}); err != nil {
+			if err := reexecWait(bins.path, time.Time{}, time.Time{}); err != nil {
 				fmt.Fprintf(os.Stderr, "parley listen: could not start the updated binary: %v\n", err)
 			}
 

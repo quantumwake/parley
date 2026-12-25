@@ -32,6 +32,12 @@ func TestMain(m *testing.M) {
 		os.Exit(pollRecordForParent(dir))
 	}
 
+	// And for TestAStoppedListenerDoesNotTakeTheSessionFromTheNewest: this
+	// process is one of its listeners.
+	if dir := os.Getenv(waitProcessEnv); dir != "" {
+		os.Exit(waitForParent(dir))
+	}
+
 	guard := closeTheMachine()
 	profile.SkipThisCheckout()
 	probeTheRealWay()

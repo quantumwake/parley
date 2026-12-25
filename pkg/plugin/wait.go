@@ -242,7 +242,8 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 		}
 	}
 
-	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	since := inheritedSince(time.Now())
+	token := fmt.Sprintf("%d-%d", os.Getpid(), since.UnixNano())
 	if mode.rewake {
 		token = rewakeClaimPrefix + token
 	}
@@ -280,7 +281,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 	// reported again while they stay unreadable, so re-arming after a
 	// report does not wake the agent over and over.
 	prev, _ := readWaitState(waitFile(env))
-	state := WaitState{PID: os.Getpid(), StartedMs: time.Now().UnixMilli(), Reported: prev.Reported, Names: names, Claude: OnClaude(), Host: me, WakeFiles: true, Rewake: mode.rewake, Identity: waiterIdentityOf(env)}
+	state := WaitState{PID: os.Getpid(), StartedMs: time.Now().UnixMilli(), SinceNs: since.UnixNano(), Reported: prev.Reported, Names: names, Claude: OnClaude(), Host: me, WakeFiles: true, Rewake: mode.rewake, Identity: waiterIdentityOf(env)}
 	record := func() { _ = recordWaiter(env, state) }
 	record()
 
@@ -348,7 +349,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 				poller = nil
 			}
 			lock.release()
-			err := reexecWait(bins.path, until)
+			err := reexecWait(bins.path, until, since)
 			if err == nil {
 				return waitEnded, nil // a test's stand-in: the real exec does not return
 			}
@@ -407,7 +408,7 @@ func runWait(ctx context.Context, env Env, names []string, lifetime time.Duratio
 			return waitEnded, errSessionEnded
 		}
 
-		if claim := readClaim(env); claim != "" && claim != token {
+		if claim := claimToAnswer(env, token); claim != "" {
 			if replaced, err := lock.yield(ctx, env, claim); err != nil || replaced {
 				return replacedOr(w, claim, mode, err)
 			}
@@ -786,7 +787,7 @@ func waitIdle(ctx context.Context, env Env, token string, lock *waitLock, delay,
 
 			return waitEnded, errWaitContinue
 		case <-check.C:
-			if claim := readClaim(env); claim != "" && claim != token {
+			if claim := claimToAnswer(env, token); claim != "" {
 				if replaced, err := lock.yield(ctx, env, claim); err != nil || replaced {
 					return replacedOr(w, claim, mode, err)
 				}
@@ -2274,10 +2275,10 @@ func claimWait(ctx context.Context, env Env, token string) (*waitLock, error) {
 
 			// The wait that saw this claim gave the lock up for waitYield. When
 			// this one was slower than that, it took the lock back and cleared
-			// the claim: claim again. Not when a newer wait has claimed since:
-			// that one is to have the session.
+			// the claim: claim again. Not when a newer wait has claimed, or has
+			// the session: this one may have been stopped while it did.
 			switch cur := readClaim(env); {
-			case cur != "" && cur != token:
+			case cur != "" && cur != token, heldByNewer(env, token):
 				superseded = true
 			case cur == "" && claimed && !superseded:
 				claimAgain(env, token)
@@ -2314,7 +2315,57 @@ func readClaim(env Env) string {
 	return strings.TrimSpace(string(b))
 }
 
-// clearClaim removes wait.claim if it still holds token.
+// claimToAnswer is the claim of a wait that is to have the session of the one
+// that holds token, or "". A wait gives way to a newer one only. An older
+// one's claim can come late, from a process that was stopped: it is cleared,
+// and that one ends at its limit. A token that does not say when it began is
+// answered.
+func claimToAnswer(env Env, token string) string {
+	claim := readClaim(env)
+	if claim == "" || claim == token {
+		return ""
+	}
+
+	theirs, ok := claimSince(claim)
+	if ours, mine := claimSince(token); ok && mine && theirs < ours {
+		clearClaim(env, claim)
+		return ""
+	}
+
+	return claim
+}
+
+// claimSince is when the wait that wrote a claim began (runWait's token:
+// pid-nanoseconds, with rewakeClaimPrefix in front for a hook).
+func claimSince(token string) (int64, bool) {
+	_, since, ok := strings.Cut(strings.TrimPrefix(token, rewakeClaimPrefix), "-")
+	if !ok {
+		return 0, false
+	}
+
+	ns, err := strconv.ParseInt(since, 10, 64)
+	return ns, err == nil && ns > 0
+}
+
+// heldByNewer says that the session's record is of a wait that began after
+// the one of token. A holder of an older parley answers every claim
+// (claimToAnswer), so the older wait must not make one. That holder records
+// no SinceNs: its StartedMs can only be too late, and then this wait does not
+// claim again, as in that parley.
+func heldByNewer(env Env, token string) bool {
+	since, ok := claimSince(token)
+	w, recorded := readWaitState(waitFile(env))
+	if !ok || !recorded {
+		return false
+	}
+
+	if w.SinceNs != 0 {
+		return w.SinceNs > since
+	}
+
+	return w.StartedMs > since/int64(time.Millisecond)
+}
+
 // claimAgain writes a claim only where there is none: a newer wait may have
 // claimed since the last look.
 func claimAgain(env Env, token string) {
@@ -2327,6 +2378,7 @@ func claimAgain(env Env, token string) {
 	_ = f.Close()
 }
 
+// clearClaim removes wait.claim if it still holds token.
 func clearClaim(env Env, token string) {
 	if readClaim(env) == token {
 		_ = os.Remove(claimFile(env))
