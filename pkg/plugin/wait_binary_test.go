@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -165,6 +166,9 @@ func TestAnUpdatedWaitCarriesOnOnTheNewBinary(t *testing.T) {
 	a := followIssues(t)
 	withBellStore(t, a, 40*time.Millisecond)
 	started := time.Now()
+	// It is itself one that goes on: it began a minute ago.
+	since := strconv.FormatInt(started.Add(-time.Minute).UnixNano(), 10)
+	t.Setenv(waitSinceEnv, since)
 	var out bytes.Buffer
 	done := goWait(t, a, time.Hour, &out)
 	time.Sleep(250 * time.Millisecond)
@@ -184,6 +188,14 @@ func TestAnUpdatedWaitCarriesOnOnTheNewBinary(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "run ") {
 		t.Fatalf("nobody is asked to re-arm: %q", out.String())
+	}
+
+	if w, _ := readWaitState(waitFile(a)); strconv.FormatInt(w.SinceNs, 10) != since {
+		t.Fatalf("it records that it began at %d, want %s", w.SinceNs, since)
+	}
+
+	if !slices.Contains((*calls)[0].env, waitSinceEnv+"="+since) {
+		t.Fatal("the new binary is not told when the wait began")
 	}
 
 	var until int64
