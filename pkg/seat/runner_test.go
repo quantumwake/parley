@@ -633,3 +633,43 @@ func TestAPostOfSomeTimeAgoIsNotGivenAgain(t *testing.T) {
 		t.Errorf("%v, given %d times", err, w.given(t, "p1"))
 	}
 }
+
+// The word that it is held is made before the save. When the save fails, the
+// next runner holds it, with a word of its own.
+func TestTheChannelIsToldOnceWhenAWriteFails(t *testing.T) {
+	rules := seat.Rules{WakesPerHour: 1}
+	for at := 1; ; at++ {
+		w := newWorld(to("p1", "rook"), to("p2", "rook"))
+		w.failAt = at
+		_ = w.live(t, rules)
+		if !w.failed {
+			return
+		}
+
+		if err := w.live(t, rules); !errors.Is(err, seat.ErrHeld) {
+			t.Errorf("write %d failed: then %v", at, err)
+		}
+
+		told := 0
+		for _, m := range w.channel {
+			if m.Kind == seat.OnHold {
+				told++
+			}
+		}
+
+		if told != 1 {
+			t.Errorf("write %d failed: told %d times", at, told)
+		}
+	}
+}
+
+func TestALongIDIsCutInTheLog(t *testing.T) {
+	w := newWorld(to(strings.Repeat("x", 100_000), "rook"))
+	if err := w.live(t, seat.Rules{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(w.log) != 1 || len(w.log[0]) > 300 {
+		t.Errorf("%d lines in the log", len(w.log))
+	}
+}

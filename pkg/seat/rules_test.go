@@ -107,3 +107,10 @@ func TestTheWakesOfTheLastHour(t *testing.T) {
 		t.Error("the limit")
 	}
 }
+
+func TestALongPostIsCut(t *testing.T) {
+	prompt, err := frame(Post{ID: "p1", Text: strings.Repeat("é", maxPostText)})
+	if err != nil || len(prompt) > maxPostText+4096 || !strings.Contains(prompt, "parley cut the rest") || strings.Contains(prompt, "\ufffd") {
+		t.Errorf("%d bytes, %v", len(prompt), err)
+	}
+}
