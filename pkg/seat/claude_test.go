@@ -508,7 +508,16 @@ func noneRuns(t *testing.T, spec seat.Spec) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); running(spec) != 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("%d processes run on", running(spec))
+			out, _ := exec.Command("ps", "-axwwo", "pid=,ppid=,stat=,lstart=,args=").Output()
+			pids, _ := os.ReadFile(filepath.Join(spec.Dir, "children"))
+			var left []string
+			for _, l := range strings.Split(string(out), "\n") {
+				if f := strings.Fields(l); len(f) > 0 && (strings.Contains(l, spec.State+"/") || slices.Contains(strings.Fields(string(pids)), f[0])) {
+					left = append(left, l)
+				}
+			}
+
+			t.Fatalf("%d processes run on:\n%s", running(spec), strings.Join(left, "\n"))
 		}
 	}
 }
