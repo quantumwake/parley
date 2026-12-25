@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -628,26 +629,8 @@ func spawnListener(env Env) error {
 		return err
 	}
 
-	// Nothing of the session that happened to start it: its id, and its
-	// identity pin (each waiter records the identity it acts as; the
-	// listener's own is the profile default, for its doorbell).
-	// STATEFS_KEY_FILE stays: it is also how the env recipe names the
-	// machine's one identity, and without it the listener would have none.
-	sessionVars := []string{"PARLEY_SESSION=", "CLAUDE_CODE_SESSION_ID=", "GROK_SESSION_ID=", "CODEX_THREAD_ID=", "CURSOR_CONVERSATION_ID=", "PARLEY_IDENTITY="}
-	kept := environ[:0:0]
-	for _, kv := range environ {
-		drop := false
-		for _, p := range sessionVars {
-			drop = drop || strings.HasPrefix(kv, p)
-		}
-
-		if !drop {
-			kept = append(kept, kv)
-		}
-	}
-
 	cmd := exec.Command(env.Self, "listen")
-	cmd.Env = kept
+	cmd.Env = listenerEnviron(environ)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.Stdin = nil
 	detach(cmd)
@@ -804,4 +787,20 @@ func Listen(ctx context.Context, env Env) error {
 			}
 		}
 	}
+}
+
+// listenerEnviron is environ with nothing of the session that happened to
+// start the listener: its id, and its identity pin (each waiter records the
+// identity it acts as; the listener's own is the profile default, for its
+// doorbell). STATEFS_KEY_FILE stays: it is also how the env recipe names the
+// machine's one identity, and without it the listener would have none.
+func listenerEnviron(environ []string) []string {
+	kept := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if name, _, _ := strings.Cut(kv, "="); name != "PARLEY_IDENTITY" && !slices.Contains(sessionVars, name) {
+			kept = append(kept, kv)
+		}
+	}
+
+	return kept
 }

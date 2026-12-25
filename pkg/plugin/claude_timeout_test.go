@@ -14,7 +14,7 @@ import (
 // shell the tests run in.
 func clearHosts(t *testing.T) {
 	t.Helper()
-	for _, v := range []string{"CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
+	for _, v := range []string{"CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID"} {
 		t.Setenv(v, "")
 	}
 }

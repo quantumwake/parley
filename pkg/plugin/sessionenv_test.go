@@ -12,6 +12,7 @@ func TestSessionFromEnvFirstSetWins(t *testing.T) {
 	t.Setenv("GROK_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("CURSOR_CONVERSATION_ID", "")
+	t.Setenv("KAS_SESSION_ID", "")
 	t.Setenv("ANTIGRAVITY_SOURCE_METADATA", "")
 	if HostSessionFromEnv() != "" {
 		t.Fatal("none set")
@@ -72,6 +73,7 @@ func TestSessionFromEnvReadsAntigravityMetadata(t *testing.T) {
 	t.Setenv("GROK_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("CURSOR_CONVERSATION_ID", "")
+	t.Setenv("KAS_SESSION_ID", "")
 	t.Setenv("ANTIGRAVITY_SOURCE_METADATA", `{"tool":{"conversationId":"agy-1","other":"x"}}`)
 	if SessionFromEnv() != "agy-1" {
 		t.Fatalf("conversationId: %q", SessionFromEnv())

@@ -47,7 +47,7 @@ func requireSession(env Env) error {
 	// A terminal's or a script's derived session is a viewer: there is no
 	// agent to arm a listener for.
 	if env.Session == "" || isViewer(env) {
-		return errors.New("no agent session (set PARLEY_SESSION, CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID, CODEX_THREAD_ID, or CURSOR_CONVERSATION_ID)")
+		return errors.New("no agent session (set PARLEY_SESSION, CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID, CODEX_THREAD_ID, CURSOR_CONVERSATION_ID, or KAS_SESSION_ID)")
 	}
 
 	return nil

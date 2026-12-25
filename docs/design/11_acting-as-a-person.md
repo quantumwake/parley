@@ -46,8 +46,8 @@ flowchart LR
    started. parley knows one by the host's variable:
    `CLAUDE_CODE_SESSION_ID` or `CLAUDECODE=1` (Claude Code; Grok's shell
    sets `CLAUDE_CODE_SESSION_ID` too), `GROK_SESSION_ID`,
-   `CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, or a conversation id in
-   `ANTIGRAVITY_SOURCE_METADATA`. A terminal, a cron job or a script is
+   `CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, `KAS_SESSION_ID` (kas), or a
+   conversation id in `ANTIGRAVITY_SOURCE_METADATA`. A terminal, a cron job or a script is
    not gated. `PARLEY_SESSION` alone does not make an agent session: a
    person sets it for a recurring job.
 2. **What is gated.** A write: a post of any kind (claim, move and close

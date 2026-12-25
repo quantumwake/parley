@@ -51,7 +51,7 @@ func TestRecordForAProject(t *testing.T) {
 // works all the same.
 func TestRecordForAProjectFromATerminal(t *testing.T) {
 	isolatedProfiles(t)
-	for _, v := range []string{"PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
+	for _, v := range []string{"PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID"} {
 		t.Setenv(v, "")
 	}
 

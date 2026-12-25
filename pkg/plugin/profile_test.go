@@ -32,7 +32,7 @@ func profileWorld(t *testing.T) string {
 	t.Setenv("HOME", home)
 	clear := append(slices.Clone(ambientVars),
 		"PARLEY_HOME", "PARLEY_PROFILE", "PARLEY_IDENTITY", "PARLEY_SESSION", "PARLEY_FEATURES",
-		"CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
+		"CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "ANTIGRAVITY_SOURCE_METADATA")
 	for _, k := range clear {
 		t.Setenv(k, "")
 		os.Unsetenv(k)

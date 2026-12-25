@@ -47,6 +47,7 @@ const (
 	HostCodex       Host = "codex"
 	HostCursor      Host = "cursor"
 	HostGrok        Host = "grok"
+	HostKas         Host = "kas"
 )
 
 // FromHook maps one hook invocation to zero or one event. Author is the
@@ -119,6 +120,8 @@ func sourceOf(in HookInput) event.Source {
 		return event.SourceCursor
 	case HostGrok:
 		return event.SourceGrok
+	case HostKas:
+		return event.SourceKas
 	default:
 		return event.SourceClaudeCode
 	}

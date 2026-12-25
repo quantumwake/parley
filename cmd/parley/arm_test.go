@@ -17,7 +17,7 @@ func runArm(t *testing.T, vars map[string]string) string {
 	t.Setenv("STATEFS_AI_DATA", filepath.Join(home, "data"))
 	t.Setenv("PARLEY_SESSION", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "aaaaaaaa-1111")
-	for _, v := range []string{"CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID"} {
+	for _, v := range []string{"CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID"} {
 		t.Setenv(v, vars[v])
 	}
 
@@ -44,6 +44,11 @@ func TestArmNamesTheWaitForItsHost(t *testing.T) {
 	claude := runArm(t, map[string]string{"CLAUDECODE": "1"})
 	if !strings.Contains(claude, "parley wait -timeout 110m") || !strings.Contains(claude, "7200000") || strings.Contains(claude, "-timeout 0") {
 		t.Fatalf("Claude: %q", claude)
+	}
+
+	// The session of this test is aaaaaaaa-1111 (runArm); kas names the same.
+	if kas := runArm(t, map[string]string{"KAS_SESSION_ID": "aaaaaaaa-1111"}); !strings.Contains(kas, "kas cannot be woken") || strings.Contains(kas, "wait -timeout") {
+		t.Fatalf("kas: %q", kas)
 	}
 
 	grok := runArm(t, map[string]string{"CLAUDECODE": "1", "GROK_SESSION_ID": "g1"})

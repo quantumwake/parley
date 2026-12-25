@@ -146,7 +146,7 @@ func workflowContext(ctx context.Context, env Env) string {
 	if len(joined) > 0 {
 		joinedLine = "Joined this session to the channels it was granted: " + plainLine(strings.Join(joined, ", ")) + "."
 		switch {
-		case WaitLive(env):
+		case WaitLive(env), onKas(): // kas starts no wait (kasWaitAdvice)
 		case rewakeShell(env):
 			if !rewakeArmed(env) {
 				joinedLine += " To be woken when someone posts in them, run `parley arm` once; parley's hook listens from then on."

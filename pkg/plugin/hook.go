@@ -125,6 +125,7 @@ var sessionVars = []string{
 	"GROK_SESSION_ID",
 	"CODEX_THREAD_ID",
 	"CURSOR_CONVERSATION_ID",
+	"KAS_SESSION_ID",
 }
 
 // HostSessionFromEnv is the session a host or the user named for this
@@ -304,6 +305,19 @@ func envFromProfileOnly(p Profile) Env {
 // never decides a test.
 var ScopeAt = scope.For
 
+// kasOrClaude is the host of a payload in Claude Code's form. kas sends the
+// same one, so only the environment tells them apart (onKas). A payload that
+// names another session than the environment is not of this kas session.
+func kasOrClaude(in *capture.HookInput) capture.Host {
+	id := strings.TrimSpace(os.Getenv("KAS_SESSION_ID"))
+	if !onKas() || (in.SessionID != "" && in.SessionID != id) {
+		return capture.HostClaude
+	}
+
+	in.SessionID, in.Host = id, capture.HostKas
+	return capture.HostKas
+}
+
 // Handle runs one hook invocation: read stdin, act, write stdout. It
 // never returns a non-nil error for a product problem (Claude Code would
 // surface it as a hook failure and block); problems go into the context
@@ -335,6 +349,10 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		if id := os.Getenv("GROK_SESSION_ID"); id != "" {
 			in.SessionID = id
 		}
+	}
+
+	if host == capture.HostClaude {
+		host = kasOrClaude(&in)
 	}
 
 	// Parley is off for this session or this directory (pkg/scope): answer
@@ -844,7 +862,7 @@ const ListenerNoticeEvery = 30 * time.Minute
 // wait would deliver its posts to nobody, so the session still starts the
 // background task itself.
 func resumedWait(env Env, cmd string, claude bool) string {
-	if WaitLive(env) || markerSet(disarmedPath(env)) {
+	if WaitLive(env) || onKas() || markerSet(disarmedPath(env)) {
 		return ""
 	}
 

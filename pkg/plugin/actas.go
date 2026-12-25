@@ -71,11 +71,23 @@ func hostFromEnv() string {
 		return "cursor"
 	case antigravityConversationID(os.Getenv("ANTIGRAVITY_SOURCE_METADATA")) != "":
 		return "antigravity"
+	case onKas():
+		return "kas"
 	case set("CLAUDE_CODE_SESSION_ID"), os.Getenv("CLAUDECODE") == "1":
 		return "claude-code"
 	}
 
 	return ""
+}
+
+// onKas says kas (quantumwake/kas) started this process. A parley that does
+// not know kas knows it by CLAUDE_CODE_SESSION_ID, so kas sets that to the
+// same id. When the two differ, Claude Code runs inside a kas shell, and the
+// kas id is inherited.
+func onKas() bool {
+	id := strings.TrimSpace(os.Getenv("KAS_SESSION_ID"))
+	claude := strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID"))
+	return id != "" && (claude == "" || claude == id)
 }
 
 // ActAs is the per-command allow: --as-person and --cross-tenant.

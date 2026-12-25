@@ -222,7 +222,7 @@ func prepare(s Scenario, tmp, session string) ([]string, error) {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
-		case "PATH", "PARLEY_APPROVAL", "PARLEY_CHANNEL", "PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT":
+		case "PATH", "PARLEY_APPROVAL", "PARLEY_CHANNEL", "PARLEY_SESSION", "CLAUDE_CODE_SESSION_ID", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT":
 			continue
 		}
 

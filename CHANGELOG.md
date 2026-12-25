@@ -3,6 +3,13 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **parley knows kas.** A session of the kas agent harness, which sets
+  `KAS_SESSION_ID`, is an agent session: each command that is for a person
+  refuses in it. Its rows say `kas`. kas cannot be woken by a post yet, so
+  parley does not tell its agent to start `parley wait`.
+
 ## 0.13.0 — one reading of a row, and an agent uses its own key
 
 - **A new listener keeps its own record.** When a hook or a `parley wait` takes

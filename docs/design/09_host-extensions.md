@@ -234,7 +234,7 @@ asks the registry instead:
 Claude's hooks, and its arm skill sets `CLAUDE_CODE_SESSION_ID` to the Grok
 session. Cursor can also run the Claude plugin. Today's order is
 `PARLEY_SESSION`, `CLAUDE_CODE_SESSION_ID`, `GROK_SESSION_ID`,
-`CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, and then Antigravity's
+`CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, `KAS_SESSION_ID`, and then Antigravity's
 metadata. The files carry it as `session.priority` 10, 20, 30, 40, 50, 60.
 Two hosts with the same priority fail the load. A clear error is better
 than an order that depends on file names.

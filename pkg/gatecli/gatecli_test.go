@@ -266,3 +266,27 @@ func TestGateWithTheGitHubPartOff(t *testing.T) {
 		t.Errorf("hook: exit %d, %s %s", exit, g.stdout.String(), g.stderr.String())
 	}
 }
+
+// kas sends the text of bash_send_input, which goes to a shell that runs
+// already, as the command. The gate reads no other field: text alone is a
+// tool call with no command, and is allowed.
+func TestGateHookReadsTheInputOfARunningKasShell(t *testing.T) {
+	const at = `{"hook_event_name":"PreToolUse","session_id":"k-1","cwd":"/work","tool_name":"bash_send_input","tool_input":`
+	for _, c := range []struct {
+		name, input string
+		exit        int
+	}{
+		{"a command", `{"command":"kubectl delete ns prod"}`, 2},
+		{"a command beside the text", `{"text":"kubectl delete ns prod","command":"kubectl delete ns prod"}`, 2},
+		{"a command after another", `{"command":"prod; kubectl delete ns prod"}`, 2},
+		{"a quote with no end", `{"command":"don't"}`, 2},
+		{"an answer", `{"command":"y"}`, 0},
+		{"an empty line", `{"command":""}`, 0},
+		{"the text alone is not read", `{"text":"kubectl delete ns prod"}`, 0},
+	} {
+		g := newGateTest(at + c.input + "}")
+		if code := Main([]string{"check", "--hook", "claude"}, g.io); code != c.exit {
+			t.Errorf("%s: exit %d, want %d: %s", c.name, code, c.exit, g.stderr.String())
+		}
+	}
+}
