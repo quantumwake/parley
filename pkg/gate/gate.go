@@ -126,10 +126,9 @@ type Request struct {
 	// CanAsk says that the agent CLI shows a question to the person at the
 	// terminal, and runs nothing when no person answers.
 	CanAsk bool
-	// NoGitHub turns off the GitHub part of the gate: gh, git, hub, and the
-	// GitHub rules of curl and its kind run as any other program. kubectl,
-	// helm and a command name that is not a literal word stay refused.
-	NoGitHub bool
+	// Gates are the gates that a person turned off, and the contexts that they
+	// allowed. The zero value is each gate on.
+	Gates Gates
 }
 
 // Result is the gate's answer. It prints as one line of JSON.
@@ -154,8 +153,16 @@ type gated struct {
 
 // Check decides one command line.
 func Check(ctx context.Context, req Request, d Deps) Result {
+	if req.Gates.Broken != "" {
+		req.Gates = Gates{Broken: req.Gates.Broken}
+	}
+
+	if req.Gates.AllOff() {
+		return allow("each gate is off")
+	}
+
 	if len(req.Line) > maxLine {
-		return refuse(fmt.Sprintf("the command is longer than %d KB. Put the text in a file first", maxLine/1024))
+		return refuse(fmt.Sprintf("the command is longer than %d KB. Put the text in a file first", maxLine/1024) + "." + req.Gates.wayOut(""))
 	}
 
 	found, others, why := gatedIn(ctx, req, d)
@@ -213,19 +220,23 @@ func gatedIn(ctx context.Context, req Request, d Deps) (found []gated, others []
 	case a := <-done:
 		return a.found, a.others, a.why
 	case <-ctx.Done():
-		return nil, nil, "the gate did not finish in time. Write the command more simply"
+		return nil, nil, "the gate did not finish in time. Write the command more simply." + req.Gates.wayOut("")
 	}
 }
 
 func readGated(req Request, d Deps) (found []gated, others []string, why string) {
 	cmds, err := Parse(req.Line, req.Dir)
 	if err != nil {
-		return nil, nil, err.Error() + "; write it plainly"
+		return nil, nil, err.Error() + "; write it plainly." + req.Gates.wayOut("")
 	}
 
 	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
-		op := classify(c, d.Repos, !req.NoGitHub)
+		op := classify(c, d.Repos, req.Gates)
+		if op.gate == KubernetesGate && op.Deny == "" && movesCluster.MatchString(req.Line) {
+			op.Deny = "the line has a variable, an alias or another user (" + movesCluster.FindString(req.Line) + "), so the context can be another cluster"
+		}
+
 		if op.pushesHead {
 			op.Deny = headWhy(op.dir, moved, d.Repos)
 		}
@@ -233,7 +244,7 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 		moved = moved || movesHead(c)
 		switch {
 		case op.Deny != "":
-			return nil, nil, op.What + ": " + op.Deny
+			return nil, nil, op.What + ": " + strings.TrimSuffix(op.Deny, ".") + "." + req.Gates.wayOut(gateOf(c, op))
 		case op.Kind != "" && c.Repeats:
 			return nil, nil, op.What + ": watch runs the step again and again; run it alone"
 		case op.Kind != "":
@@ -245,6 +256,16 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 	}
 
 	return found, others, ""
+}
+
+// gateOf is the gate that refuses the command c.
+func gateOf(c Simple, op Op) string {
+	prog := c.Program()
+	if op.gate != "" || c.Unreadable != "" || prog == "" {
+		return op.gate
+	}
+
+	return GitHubGate
 }
 
 // onlyShows says whether a command behind a step can only show its result:

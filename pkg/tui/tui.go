@@ -282,6 +282,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case " ", "space":
+			if m.view == viewControls && m.cursor > len(plugin.Features) {
+				return m.toggleGate(m.cursor - 1 - len(plugin.Features)), nil
+			}
+
 			if m.view == viewControls && m.cursor > 0 {
 				f := plugin.Features[m.cursor-1]
 				// The machine's own answer, without the project file: space
@@ -305,6 +309,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			return m, nil
 		case "p":
+			if m.view == viewControls && m.cursor > len(plugin.Features) {
+				m.flash = "a gate is for the whole machine; space changes it"
+				return m, nil
+			}
+
 			if m.view == viewControls && m.cursor > 0 {
 				f := plugin.Features[m.cursor-1]
 				if !f.Project {
@@ -630,4 +639,25 @@ func Run(env plugin.Env, acct Account, setup Setup) error {
 	p := tea.NewProgram(m.opening(), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
+}
+
+// toggleGate turns the gate at i on when it is off, and off in each other state.
+func (m model) toggleGate(i int) model {
+	_, states := plugin.ReadGates(m.env)
+	if i >= len(states) {
+		return m
+	}
+
+	if err := plugin.SetGate(states[i].Name, states[i].State == plugin.GateOff); err != nil {
+		m.flash = err.Error()
+		return m
+	}
+
+	_, states = plugin.ReadGates(m.env)
+	m.flash = "the " + states[i].Name + " gate is " + states[i].Word()
+	if states[i].Source != plugin.GatesPath() {
+		m.flash += "; " + states[i].Source + " decides, because the stricter answer wins"
+	}
+
+	return m
 }

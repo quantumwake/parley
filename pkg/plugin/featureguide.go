@@ -76,19 +76,6 @@ next command:   parley --> cache --> member 2`,
 "parley 0.6.0 is released"   (no download, no change)`,
 		Docs: "docs/guides/02_using-parley.md",
 	},
-	GitHubGateFeature: {
-		About: []string{
-			"The approval gate checks each shell command of an agent before it runs.",
-			"With this on, it also checks gh, git and hub: a merge, a release, a tag or a delete runs only with a person's yes, and other commands run from a safe list.",
-			"With it off, they run as any other command, on github.com or a host of your company.",
-			"kubectl and helm are refused either way.",
-		},
-		Diagram: `agent: gh pr merge 31   --> gate
-   off: it runs, as any command
-   on:  it runs only with a person's yes
-kubectl, helm: refused, on or off`,
-		Docs: "docs/design/12_approval-gate.md",
-	},
 	SteFeature: {
 		About: []string{
 			"Agents write their parley posts in ASD-STE100 Simplified Technical English.",

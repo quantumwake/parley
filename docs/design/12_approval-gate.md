@@ -11,8 +11,9 @@ could read as an approval, and nobody could revoke one.
 A merge, a release or a delete runs only after a person said yes to that exact
 step: at the terminal, in the question of the agent CLI, or in Slack, with a
 fresh, unused approval that the same session asked for.
-kubectl and helm never run, except through `parley kind` on a local kind
-cluster.
+kubectl and helm do not run, except through `parley kind` on a local kind
+cluster, or with a context that a person allowed. A person can turn each gate
+off (see "The switch of each gate").
 
 **The hook is a guard against mistakes, not a security boundary.** An agent
 that writes a merge into a script file, or calls the GitHub API from Python,
@@ -162,15 +163,84 @@ deploy. There is no approval in Slack for it.
 - a push to `main` or `master`, or to a branch that can start a release: `release`,
   `release/…`, `release-1…` or `v1…`; a force push to one of them, to the main
   branch of the repo or to a tag;
-- `kubectl` and `helm`, but for `parley kind`.
+- `kubectl` and `helm`, but for `parley kind` and a context that a person allowed.
+
+## The switch of each gate
+
+There are two gates. A person turns each one on or off for the machine, and
+nothing else does:
+
+| Gate | Tools | Default |
+|---|---|---|
+| `github` | gh, git, hub, and HTTP calls to GitHub | off |
+| `kubernetes` | kubectl, helm | on |
+
+```bash
+parley gates                                       # each gate, its state, and what set it
+parley gates on github
+parley gates off kubernetes
+parley gates allow kubernetes --context <name>     # on, but this context runs
+```
+
+- **Off is off.** The tools of that gate run as any other program, also inside
+  another program. With both gates off, the gate refuses nothing, also no line
+  that it cannot read.
+- With one gate on, a command name that is not a literal word is refused: it can
+  be a tool of that gate.
+- **It counts from the next command.** The hook reads the state each time.
+- **A refusal names the gate** and the command that a person runs to change it.
+- `on` and `off` clear the list of contexts. `allow` adds to it.
+
+The state is in `gates.json` in the home of parley (`~/.parley`). It is not a
+feature, and no profile has its own:
+
+- `PARLEY_FEATURES` can turn the github gate on. It cannot turn a gate off.
+- A project file cannot name a gate.
+- With another `HOME` or `PARLEY_HOME`, parley also reads the file in the home
+  of the account, and the stricter answer wins.
+- A file that cannot be read turns each gate on, and the refusal says so.
+- An agent session cannot change a gate, as with `parley enable`.
+- Until `parley gates on|off github` ran once, the github gate has the state that
+  `parley enable github-gate` gave to the profile in use. That command still
+  works, writes the new file, and says the new command.
+
+This is a guard against mistakes. A program of the same user can write the file.
+
+### A context that a person allowed
+
+With a list of contexts, kubectl and helm run only when the command names one of
+them, as the first word after the program:
+
+```bash
+kubectl --context dev get pods
+helm --kube-context dev list
+```
+
+Later on the line, a context can be the value of another flag, and the command
+then goes to the default cluster. So the gate refuses it there. It also refuses:
+
+- another context, or a second one;
+- a flag that chooses the cluster or the identity: `--kubeconfig`, `--server`,
+  `-s`, `--token`, `--cluster`, `--user` and the like, and helm's `--kube-…`;
+- a variable or a wildcard among the words, but after the `--` of `kubectl exec`;
+- `KUBECONFIG`, another `KUBE…` or `HELM_…` name, a new `HOME`, `sudo` or an
+  alias anywhere on the line;
+- `kubectl config`, but for `get-contexts` and `current-context`; `helm plugin`;
+  `--post-renderer`.
+
+The name is looked up in the kubeconfig that the session has. The gate does not
+see a `KUBECONFIG` that was set before the session started, nor a file that
+another program changed. Give a production cluster a name that nobody mixes up.
 
 ## What may run: an allow-list
+
+This section is for a gate that is on.
 
 The gate reads every command of a line: the commands of `;`, `&&`, `|`,
 subshells, `$( )`, backticks, here-documents, `bash -c`, `eval`, `trap`,
 `find -exec`, and the wrappers `env`, `sudo`, `nice`, `noglob`, `xargs` and
 others. A command of `gh` or `git` runs with no approval only when it is on
-the safe list. `kubectl`, `helm` and `hub` never run. `curl`, `wget`,
+the safe list. `hub` never runs. `kubectl` and `helm` have rules of their own (above). `curl`, `wget`,
 `http`, `https` and `xh` never run when a word names `github.com`: use `gh`. The
 table has the exceptions.
 
@@ -185,7 +255,7 @@ whatever they are, it changes nothing.
 |---|---|
 | git | status, log, diff, show, branch, add, commit, stash, fetch, pull, rev-parse, worktree, checkout, switch, merge, rebase, restore, reset and other reads and local work, without the flags that make git run another program (`rebase -x/--exec/-i`, `bisect run`, `--upload-pack`, `clone -u/-c/--template/--recurse-submodules`, `grep -O`, `--ext-diff`, `commit -S`, `merge -s`) and without a fetch refspec that writes a tag, main or master; `tag` to list or delete locally; `config` to read; `remote` to list, update and prune; `submodule status`, `notes list`, `symbolic-ref <name>` and other reads; `ls-remote`, `merge-tree`, `archive`; `-c` for a name, an email, `http.postBuffer` and a few more that start nothing; and one push form, also with `-q`: `git push [-u] <remote> <src>:refs/heads/<branch>`, the target in full, for a plain branch that is not main, master or a release branch (above). `git push [-u] <remote> HEAD` too, in Claude Code, when such a branch is checked out and nothing on the line changes the branch or the directory (no `cd`): there the hook gets the directory of the shell (tested with 2.1.353), and for the other CLIs this is not proved. In both forms git does not use the remote's configured push refspecs (a test with a real git proves it). In front: `NO_COLOR`, `LC_*`, `TZ`, `GIT_TERMINAL_PROMPT` and the like, and an editor or a pager that is `true`, `:`, `cat` or `less`. |
 | gh | reads, also with variables: pr view, list, diff, checks, status; issue view, list, status; run view, list, watch; release view, list; repo view, list; workflow view, list; search; label, cache, variable, ruleset, gist, org and alias list; config get; secret list (names only); `status`; `help` and `--help`. Written out: pr ready, reopen; `pr review --comment`; pr create, comment, checkout; issue create, comment; release and run download; `pr edit` and `issue edit` of the title, the body, labels, people, milestone and projects, and not `--base`, which can point a pull request at main; auth status; `api` GET of each path but `graphql`, where a variable may stand after the first part, in double quotes |
-| kubectl, helm | nothing; `parley kind <cluster> kubectl …` runs on a local kind cluster |
+| kubectl, helm | a context that a person allowed; `parley kind <cluster> kubectl …` runs on a local kind cluster |
 | hub | nothing |
 | curl | a call that is not to `github.com`. When the line can carry a credential (`-H`, `-u`, `-b`, `-K`, `-n`, `--cert` and the like), the host is written out; a variable may then stand in the path, in the port of this machine, and in a value. With no credential: also a download from `github.com/O/N/releases/download/` or `/archive/` |
 | wget | a call with literal words only, none of which names `github.com`; the same downloads as curl |
@@ -232,7 +302,7 @@ gated command: the gate does not see it. Ask first, and act only when
 ### kubectl and helm: `parley kind`
 
 The default cluster of a machine can be production, so the gate refuses
-kubectl and helm. To work on a local kind cluster, an agent, a script or a
+kubectl and helm unless a person says otherwise. To work on a local kind cluster, an agent, a script or a
 Makefile writes:
 
 ```bash
@@ -304,9 +374,9 @@ does not answer `parley gate check -- true` with an allow (an old parley,
 or none), the script decides by itself, more strictly than the gate: it
 refuses a line that names gh, git, kubectl, helm, hub or github.com, unless
 the line is one plain git read or commit, and a line with `$( )`,
-backticks, a backslash or `eval`. The reason says "parley is older than
-the plugin: upgrade parley; gated commands are refused until then". Every
-other line runs.
+backticks, a backslash or `eval`. It cannot read the switches then. The
+reason says that parley did not answer, that this is no switch, and how to repair
+parley. Every other line runs.
 
 The gate stops mistakes and casual workarounds. It does not stop an agent
 that writes the command into a script file and runs the file, or that uses

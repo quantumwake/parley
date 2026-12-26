@@ -175,6 +175,8 @@ func main() {
 		err = cmdRoster(os.Args[2:])
 	case "features":
 		err = cmdFeatures(os.Args[2:])
+	case "gates":
+		err = cmdGates(os.Args[2:], os.Stdout)
 	case "enable":
 		err = cmdEnableFeature(os.Args[2:], true)
 	case "disable":
@@ -353,7 +355,8 @@ SETTINGS (the words under parley settings are the commands below them, with the 
   parley settings features      parley features
   parley settings enable <feature>   parley enable
   parley settings disable <feature>   parley disable
-  parley settings gates         parley config
+  parley settings gates         parley gates
+  parley settings directory     parley config
 
 PROFILES (one installation each: directory, identities, data, network)
   parley profile list           the profiles on this machine and which one is in use
@@ -474,6 +477,11 @@ SETUP
                                   a command (the post as JSON on stdin, {"verdict":"react|context|display|
                                   ignore"} on stdout); it may only quiet a post, never raise one. None by
                                   default.   --no-gates  --gate-timeout-ms N
+  parley gates                  which shell commands of an agent are checked before they run
+                                  parley gates on|off github      gh, git, hub, HTTP calls to GitHub
+                                  parley gates on|off kubernetes  kubectl, helm
+                                  parley gates allow kubernetes --context <name>   only that cluster
+                                  a person runs these; they count from the next command
   parley features               the optional paths, what they do, and whether they are on here
   parley enable <name>          turn one on for this machine; parley disable <name> turns it off
                                   each has a default; parley features shows it

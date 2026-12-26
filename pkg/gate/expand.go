@@ -23,6 +23,9 @@ type Simple struct {
 	// Unreadable says why the command cannot be read; "" when it can.
 	// The gate denies such a command.
 	Unreadable string
+	// Gives are the gated tools that a shell gets as arguments of its script.
+	// Then Unreadable holds only while the gate of one of them is on.
+	Gives []string
 	// Added says that a wrapper adds words to the command that the gate
 	// does not see: xargs reads them from its input, find -exec puts in the
 	// names of files.
@@ -439,12 +442,22 @@ func shellCmd(cmd Simple, seg *rawSeg, depth int) ([]Simple, string, error) {
 
 		out, err := parseIn(script.Text, cmd.Dir, cmd.Env, depth+1)
 		// The words after the script are $0, $1, …: the script can run them.
+		dynamic := false
 		for _, a := range args[i+2:] {
-			if gatedTools[strings.TrimSuffix(strings.ToLower(path.Base(a.Text)), ".exe")] || a.Dynamic {
-				cmd.Unreadable = "the script of " + cmd.Program() + " -c gets a gated tool or a dynamic word as an argument"
-				out = append(out, cmd)
-				break
+			tool := strings.TrimSuffix(strings.ToLower(path.Base(a.Text)), ".exe")
+			dynamic = dynamic || a.Dynamic
+			if gatedTools[tool] {
+				cmd.Gives = append(cmd.Gives, tool)
 			}
+		}
+
+		if dynamic || len(cmd.Gives) > 0 {
+			cmd.Unreadable = "the script of " + cmd.Program() + " -c gets a gated tool or a dynamic word as an argument"
+			if dynamic {
+				cmd.Gives = nil // it can be any tool
+			}
+
+			out = append(out, cmd)
 		}
 
 		return out, cmd.Dir, err

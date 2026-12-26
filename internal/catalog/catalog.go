@@ -124,7 +124,8 @@ var Commands = []Command{
 	{Name: "settings features", Group: GroupSettings, Short: "the optional features, and which are on"},
 	{Name: "settings enable", Args: "<feature>", Group: GroupSettings, Short: "turn a feature on", Ask: true},
 	{Name: "settings disable", Args: "<feature>", Group: GroupSettings, Short: "turn a feature off", Ask: true},
-	{Name: "settings gates", Group: GroupSettings, Short: "the directory and the delivery gates", AskMore: true, Advanced: true},
+	{Name: "gates", Args: "[on|off|allow] [gate]", Group: GroupSettings, Short: "which commands of an agent are checked: github, kubernetes", AskMore: true},
+	{Name: "settings directory", Group: GroupSettings, Short: "the directory and the delivery gates", AskMore: true, Advanced: true},
 
 	// The older spellings.
 	{Name: "record", Args: "<on|off|status>", Group: GroupSettings, Short: "parley settings record", Old: true},
@@ -135,7 +136,7 @@ var Commands = []Command{
 	{Name: "features", Group: GroupSettings, Short: "parley settings features", Old: true},
 	{Name: "enable", Args: "[feature]", Group: GroupSettings, Short: "parley settings enable", Ask: true, Old: true},
 	{Name: "disable", Args: "[feature]", Group: GroupSettings, Short: "parley settings disable", Ask: true, Old: true},
-	{Name: "config", Group: GroupSettings, Short: "parley settings gates", AskMore: true, Old: true},
+	{Name: "config", Group: GroupSettings, Short: "parley settings directory", AskMore: true, Old: true},
 
 	{Name: "install-path", Group: GroupMachine, Short: "put parley on your PATH", Ask: true, Advanced: true},
 	{Name: "statusline", Group: GroupMachine, Short: "one line for an agent CLI's status bar", Outside: true, Advanced: true},

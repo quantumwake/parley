@@ -164,24 +164,20 @@ parley --once a day--> GitHub releases
 
 More: [using parley](02_using-parley.md).
 
-## github-gate
+## The gates
 
-Default off. This machine only.
-
-The approval gate checks each shell command of an agent before it runs. With
-this on, it also checks `gh`, `git` and `hub`: a merge, a release, a tag or a
-delete runs only with a person's yes, and other commands run from a safe list.
-With it off, they run as any other command, on github.com or a host of your
-company. `kubectl` and `helm` are refused either way.
+A gate is not a feature. `parley gates` shows the two, and only a person changes
+one, in a terminal or in the SETTINGS tab of `parley tui`. `parley enable
+github-gate` still works, and is now `parley gates on github`.
 
 ```
-agent: gh pr merge 31   --> gate
+agent: gh pr merge 31    --> gate github      (default off)
+agent: kubectl get pods  --> gate kubernetes  (default on)
    off: it runs, as any command
-   on:  it runs only with a person's yes
-kubectl, helm: refused, on or off
+   on:  it is checked first
 ```
 
-Turn it on with `parley enable github-gate`. More: [the approval gate](../design/12_approval-gate.md).
+More: [the approval gate](../design/12_approval-gate.md).
 
 ## ste
 

@@ -3,8 +3,8 @@ package gate
 // classify.go says what one command does. It is an allow-list: a command of
 // gh or git runs with no approval only when it is on the safe list below. A
 // merge, a release or a delete can run with an approval. Anything else of
-// those tools is denied. kubectl, helm and hub never run (parley kind runs
-// the first two on a local kind cluster); curl, wget, http,
+// those tools is denied. hub never runs. kubectl and helm run only with a context
+// that a person allowed (gates.go), or through parley kind; curl, wget, http,
 // https and xh never run with a word that names github.com or is not
 // literal.
 //
@@ -12,7 +12,9 @@ package gate
 // approve is a merge, a release, a delete, a close, a force push and a run that
 // starts again (docs/design/12_approval-gate.md has the forms).
 //
-// Never: kubectl and helm; a command name that is not a literal word; a
+// Each gate can be off (gates.go): then its tools run as any other program.
+//
+// Never: a command name that is not a literal word; a
 // gated tool inside another command (find -exec, xargs, npx, trap, a quoted
 // script of another program); gh with GH_HOST, GH_REPO, a token in the env,
 // --hostname or a host other than github.com; a delete of a repo, of its main
@@ -21,6 +23,7 @@ package gate
 import (
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +44,7 @@ type Op struct {
 	Notes  string // what a question adds: a flag that changes what the step does
 	Old    string // force: the commit that the branch leaves
 	reads  bool   // it only reads, whatever its words are
+	gate   string // the gate that refuses it; "" when each one that is on does
 
 	pushesHead bool   // a push of the branch that is checked out in dir
 	dir        string // where it runs
@@ -119,36 +123,45 @@ func notSafe(what string) Op {
 }
 
 // Classify says what one command does.
-func Classify(c Simple, repos Repos) Op { return classify(c, repos, true) }
+func Classify(c Simple, repos Repos) Op { return classify(c, repos, Gates{}) }
 
 // githubTools are the programs that only the GitHub part of the gate reads:
 // with that part off, they run as any other program.
 var githubTools = map[string]bool{"gh": true, "git": true, "hub": true, "curl": true, "wget": true, "http": true, "https": true, "xh": true}
 
-// classify is Classify, with the rules for gh, git and GitHub only when
-// github says so. kubectl, helm and a command name that is not a literal
-// word stay refused either way.
-func classify(c Simple, repos Repos, github bool) Op {
+// classify is Classify with the rules of the gates that are on. A command name
+// that is not a literal word can be a tool of any of them.
+func classify(c Simple, repos Repos, on Gates) Op {
+	if on.AllOff() || len(c.Gives) > 0 && !slices.ContainsFunc(c.Gives, on.reads) {
+		return Op{}
+	}
+
 	if c.Unreadable != "" {
 		return Op{Deny: c.Unreadable + "; write the command out", What: "an unreadable command"}
 	}
 
 	prog := c.Program()
 	args := c.Args[1:]
-	if !github && (githubTools[prog] || strings.HasPrefix(prog, "git-") || prog == "export" || prog == "declare" || prog == "typeset" || prog == "set") {
+	if on.GitHubOff && (githubTools[prog] || strings.HasPrefix(prog, "git-") || prog == "export" || prog == "declare" || prog == "typeset" || prog == "set") {
 		return Op{}
 	}
 
 	switch {
 	case prog == "":
 		return Op{Deny: "the command name is not a literal word", What: "a command with a dynamic name"}
-	case prog == "kubectl" || prog == "helm":
-		return Op{Deny: prog + " is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> " + prog + " <args>", What: prog}
+	case (prog == "kubectl" || prog == "helm") && on.reads(prog):
+		op := Op{Deny: prog + " does not run here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> " + prog + " <args>", What: prog}
+		if len(on.Contexts) > 0 {
+			op = classifyKube(prog, c, on.Contexts)
+		}
+
+		op.gate = KubernetesGate
+		return op
 	case strings.HasPrefix(prog, "git-"):
 		return Op{Deny: "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>", What: prog}
-	case gatedTools[prog] && c.Args[0].Dynamic:
+	case gatedTools[prog] && on.reads(prog) && c.Args[0].Dynamic:
 		return Op{Deny: "the gate cannot tell which " + prog + " this is; run it by its name", What: prog}
-	case gatedTools[prog] && c.Added:
+	case gatedTools[prog] && on.reads(prog) && c.Added:
 		return Op{Deny: "xargs or find -exec adds words the gate cannot see", What: prog}
 	case (prog == "gh" || prog == "git") && foreignEnv(c.Env) != "":
 		return Op{Deny: "a variable in front of " + prog + " (" + foreignEnv(c.Env) + ") can change what it runs or where it goes; only PARLEY_APPROVAL, PARLEY_CHANNEL and settings such as NO_COLOR=1, LC_ALL=C or GIT_EDITOR=true may stand there", What: prog}
@@ -172,13 +185,13 @@ func classify(c Simple, repos Repos, github bool) Op {
 		return Op{}
 	}
 
-	return insideOther(prog, args, github)
+	return insideOther(prog, args, on)
 }
 
 // insideOther denies a gated tool named in the words of another program:
 // `npx gh …`, `setsid kubectl …`, `tmux new 'kubectl …'`, `script -q f gh …`.
-// With the GitHub part off, only kubectl and helm count.
-func insideOther(prog string, args []Word, github bool) Op {
+// Only the tools of a gate that is on count.
+func insideOther(prog string, args []Word, on Gates) Op {
 	for _, a := range args {
 		fields := strings.Fields(a.Text)
 		if len(fields) == 0 {
@@ -186,8 +199,13 @@ func insideOther(prog string, args []Word, github bool) Op {
 		}
 
 		first := strings.TrimSuffix(strings.ToLower(path.Base(fields[0])), ".exe")
-		if gatedTools[first] && (github || !githubTools[first]) {
-			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog}
+		if gatedTools[first] && on.reads(first) {
+			gate := GitHubGate
+			if first == "kubectl" || first == "helm" {
+				gate = KubernetesGate
+			}
+
+			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog, gate: gate}
 		}
 	}
 
