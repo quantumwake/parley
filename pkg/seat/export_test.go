@@ -17,3 +17,9 @@ func ShortenGraces(t *testing.T) {
 
 // Argv is the command line of a start.
 func (d Claude) Argv(spec Spec, flag string) []string { return d.argv(spec, flag) }
+
+// HideStarts makes ps say nothing about a guard.
+func HideStarts(t *testing.T) {
+	bornAt = func(int) string { return "" }
+	t.Cleanup(func() { bornAt = startOf })
+}

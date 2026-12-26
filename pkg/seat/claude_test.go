@@ -677,6 +677,16 @@ func TestAParleyThatTheAgentCanWriteIsRefused(t *testing.T) {
 	}
 }
 
+func TestAnAgentThatParleyCannotSeeDoesNotStart(t *testing.T) {
+	rig := claudeRig(t)
+	seat.HideStarts(t)
+	if _, err := rig.Driver.Start(context.Background(), rig.Spec); err == nil || !strings.Contains(err.Error(), "cannot see") {
+		t.Errorf("it says %v", err)
+	}
+
+	noneRuns(t, rig.Spec)
+}
+
 func TestWhatClaudeCodeRefusesByItselfIsSaid(t *testing.T) {
 	turn, err := startClaude(t, claudeRig(t)).Prompt(context.Background(), "denied by itself")
 	if err != nil || !slices.Equal(turn.Refused, []string{"Write"}) {

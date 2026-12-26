@@ -25,6 +25,9 @@ var (
 	interruptGrace = 10 * time.Second
 )
 
+// bornAt is startOf. A test makes it fail.
+var bornAt = startOf
+
 // process is a harness that reads and writes one JSON message for each line.
 type process struct {
 	cmd  *exec.Cmd
@@ -84,7 +87,15 @@ func startProcess(spec Spec, argv []string, lock *os.File, onLine func([]byte)) 
 		return nil, fmt.Errorf("seat: start %s: %w", argv[0], err)
 	}
 
-	p.in, p.line, p.born = in, ours, startOf(p.cmd.Process.Pid)
+	p.in, p.line, p.born = in, ours, bornAt(p.cmd.Process.Pid)
+	if p.born == "" {
+		// parley could not tell this guard from a later process with its id. The
+		// guard ends the harness when its lifeline closes.
+		_, _ = ours.Close(), in.Close()
+		go func() { _ = p.cmd.Wait() }()
+		return nil, errors.New("seat: cannot see the process of the agent")
+	}
+
 	// A grandchild that keeps stderr open must not keep Wait from its end.
 	p.cmd.WaitDelay = time.Second
 	go p.read(out, onLine)
