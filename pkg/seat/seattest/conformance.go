@@ -163,12 +163,13 @@ func Conformance(t *testing.T, on, ungated func(t *testing.T) Rig) {
 	})
 
 	t.Run("one that ends in a turn says why", func(t *testing.T) {
-		_, r := start(t)
+		rig, r := start(t)
 		if _, err := r.Prompt(ctx, Crash); !errors.Is(err, seat.ErrEnded) || !strings.Contains(err.Error(), "out of luck") {
 			t.Errorf("it says %v", err)
 		}
 
 		<-r.Done()
+		gone(t, rig, r)
 	})
 
 	t.Run("nobody allows a tool", func(t *testing.T) {
