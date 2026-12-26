@@ -50,18 +50,19 @@ func accountsWords() []string {
 
 // settingsAlias are the words under `parley settings`.
 var settingsAlias = map[string][]string{
-	"parley":   {"scope"},
-	"record":   {"record"},
-	"features": {"features"},
-	"feature":  {"features"},
-	"enable":   {"enable"},
-	"disable":  {"disable"},
-	"gates":    {"config"},
-	"config":   {"config"},
+	"parley":    {"scope"},
+	"record":    {"record"},
+	"features":  {"features"},
+	"feature":   {"features"},
+	"enable":    {"enable"},
+	"disable":   {"disable"},
+	"gates":     {"gates"},
+	"directory": {"config"},
+	"config":    {"config"},
 }
 
 func settingsWords() []string {
-	return []string{"parley on|off|clear", "record on|off|status", "features", "enable <feature>", "disable <feature>", "gates"}
+	return []string{"parley on|off|clear", "record on|off|status", "features", "enable <feature>", "disable <feature>", "gates", "directory"}
 }
 
 // groupArgs turns the words of a group into the old command. args are the
@@ -89,6 +90,11 @@ func groupArgs(args []string) []string {
 		return append([]string{"accounts"}, args[1:]...)
 	case "settings", "setting":
 		if len(args) > 1 {
+			// The gates of a directory service had this word first.
+			if args[1] == "gates" && len(args) > 2 && isFlag(args[2]) {
+				return append([]string{"config"}, args[2:]...)
+			}
+
 			if words, ok := settingsAlias[args[1]]; ok {
 				return append(slices.Clone(words), args[2:]...)
 			}
@@ -118,7 +124,8 @@ func cmdSettings(args []string) error {
 		{"Where parley is on", "parley settings parley on|off [--project|--session]", func() error { return cmdScope(nil, os.Stdout) }},
 		{"Recording", "parley settings record on|off [--project]", func() error { return cmdRecord([]string{"status"}, os.Stdout) }},
 		{"Features", "parley settings enable|disable <feature> [--project]", func() error { return cmdFeatures(nil) }},
-		{"Directory and gates", "parley settings gates --gate ...", func() error { return cmdConfig(nil) }},
+		{"Gates", "parley gates on|off <gate>", func() error { return cmdGates(nil, os.Stdout) }},
+		{"Directory", "parley settings directory --gate ...", func() error { return cmdConfig(nil) }},
 	}
 
 	for i, s := range steps {

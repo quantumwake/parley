@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
@@ -258,5 +261,45 @@ func TestTheFeatureUnderTheCursorIsExplained(t *testing.T) {
 
 	if out := controlsPanel(plugin.Env{}, "", 0, 100); strings.Contains(out, "default for every one of these is off") {
 		t.Fatalf("the footer still says every default is off:\n%s", out)
+	}
+}
+
+// The gates are below the features. Space changes the one under the cursor.
+func TestTheGatesOnTheSettingsScreen(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PARLEY_HOME", home+"/.parley")
+	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_CONVERSATION_ID", "KAS_SESSION_ID", "PARLEY_FEATURES"} {
+		t.Setenv(v, "")
+		_ = os.Unsetenv(v)
+	}
+
+	was := plugin.AccountHome
+	plugin.AccountHome = func() string { return home }
+	t.Cleanup(func() { plugin.AccountHome = was })
+	kube := len(plugin.Features) + 2
+	out := controlsPanel(plugin.Env{}, "", kube, 100)
+	for _, want := range []string{"GATES", "github", "kubernetes  on", "Set by: default", "parley gates allow kubernetes --context"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+
+	m := model{view: viewControls, cursor: kube}
+	if m.rowCount() != kube+1 {
+		t.Errorf("the cursor cannot reach the last gate: %d rows", m.rowCount())
+	}
+
+	for _, want := range []string{"the kubernetes gate is off", "the kubernetes gate is on"} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+		m = next.(model)
+		if m.flash != want {
+			t.Errorf("it says %q, want %q", m.flash, want)
+		}
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	if got := next.(model).flash; !strings.Contains(got, "for a person") {
+		t.Errorf("an agent changed it: %q", got)
 	}
 }

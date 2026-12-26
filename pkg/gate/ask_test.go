@@ -134,7 +134,7 @@ func TestAskRefuses(t *testing.T) {
 		"git push origin --delete v1.2.3":                                                "never deletes the tag of a release",
 		"git push origin HEAD:refs/heads/main":                                           "names no PR",
 		"git push --force origin HEAD:refs/heads/x":                                      "does not say what it removes",
-		"kubectl get pods":                                                               "kubectl is never allowed",
+		"kubectl get pods":                                                               "kubectl does not run here",
 	} {
 		r, _, _ := ask(line, askGitHub)
 		if r.Allow || r.Ask || !strings.Contains(r.Reason, want) {
