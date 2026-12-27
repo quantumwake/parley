@@ -51,6 +51,7 @@ type Word struct {
 	Quoted  bool   // a part of it was quoted or is an expansion, so it is no keyword
 	Lead    string // of a dynamic word: the text before its first expansion, which the shell does not change
 	Tail    string // of a dynamic word: the text after its last expansion
+	Sub     string // of a word with one expansion that is a $( ): what stands inside
 }
 
 // rawSeg is one simple command as the reader found it, before env prefixes
@@ -95,6 +96,8 @@ type wordState struct {
 	splits  bool
 	quoted  bool
 	lead    string
+	sub     string
+	parts   int  // the expansions in it
 	tailAt  int  // where the text after the last expansion starts
 	glob    bool // an unquoted * ? [ ] { } or a leading = (zsh): the shell can expand it
 }
@@ -107,6 +110,9 @@ func (w *wordState) word() Word {
 	out := Word{Text: text, Dynamic: w.dynamic || glob, DynName: w.dynName, Splits: w.splits || glob, Quoted: w.quoted || w.dynamic, Lead: w.lead}
 	if w.dynamic {
 		out.Tail = text[w.tailAt:]
+		if w.parts == 1 {
+			out.Sub = w.sub
+		}
 	}
 
 	return out
@@ -119,6 +125,7 @@ func (w *wordState) expand(splits bool) {
 	}
 
 	w.started, w.dynamic, w.tailAt = true, true, w.b.Len()
+	w.parts++
 	w.splits = w.splits || splits
 	w.dynName = w.dynName || !strings.Contains(w.b.String(), "=")
 }
@@ -696,7 +703,13 @@ func (lx *lexer) dollar(w *wordState, quoted bool) error {
 	case next == '(':
 		lx.i += 2
 		w.expand(!quoted)
-		return lx.substitution()
+		start := lx.i
+		if err := lx.substitution(); err != nil {
+			return err
+		}
+
+		w.sub = lx.src[start : lx.i-1]
+		return nil
 	case next == '{':
 		return lx.braced(w, quoted)
 	case next == '\'' && !quoted:

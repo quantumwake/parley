@@ -236,6 +236,10 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 
 	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
+		if c.SetsUp && redefines.MatchString(req.Line) {
+			c.Unreadable = "the script of eval is not literal"
+		}
+
 		op := classify(c, d.Repos, req.Gates)
 		if op.gate == KubernetesGate && op.Deny == "" {
 			if moves := movesKube(req.Line, c, cmds); moves != "" {

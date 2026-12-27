@@ -32,6 +32,8 @@ type Simple struct {
 	Added bool
 	// Renames says that it runs later, under another name.
 	Renames bool
+	// SetsUp says that it is a line of the list in setup.go.
+	SetsUp bool
 	// AfterSet says that the script sets a variable before it.
 	AfterSet bool
 	// Repeats says that watch runs it again and again.
@@ -204,6 +206,11 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 	case prog == "cd" || prog == "pushd":
 		return nil, changeDir(dir, words[1:]), nil
 	case prog == "eval" && slices.ContainsFunc(words[1:], func(w Word) bool { return w.Dynamic }):
+		if setsUpShell(words[1:]) {
+			cmd.SetsUp = true
+			return []Simple{cmd}, dir, nil
+		}
+
 		cmd.Unreadable = "the script of eval is not literal"
 		return []Simple{cmd}, dir, nil
 	case prog == "eval":
