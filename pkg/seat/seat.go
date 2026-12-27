@@ -37,6 +37,13 @@ type Spec struct {
 	SessionID string
 	Dir       string // the agent works here; absolute
 	Model     string // "" is the harness's own choice
+	// Commands are what the agent may run, each exactly as it is here.
+	Commands []string
+	// Parley is this parley's file: it guards the harness and checks its tools.
+	Parley string
+	// State is a folder for the driver, of this agent alone. The agent cannot
+	// write there.
+	State string
 	// Env is the whole environment. The caller takes out what names its own
 	// session, or the agent would pass for that one.
 	Env []string

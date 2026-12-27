@@ -29,6 +29,7 @@ import (
 	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
+	bgseat "github.com/quantumwake/parley/pkg/seat"
 	"github.com/quantumwake/parley/pkg/tui"
 	"github.com/quantumwake/statefs/pkg/identityfile"
 )
@@ -45,6 +46,12 @@ func main() {
 	// (--profile, --help): it runs before any of them is read (gate.go).
 	if len(os.Args) > 1 && os.Args[1] == "gate" {
 		os.Exit(gatecli.Main(os.Args[2:], realGateIO()))
+	}
+
+	// The two parts of a background agent that are processes of their own
+	// (pkg/seat). parley starts them, and no person does.
+	if len(os.Args) > 1 && (os.Args[1] == bgseat.GuardCommand || os.Args[1] == bgseat.CheckCommand) {
+		os.Exit(seatPart(os.Args[1], os.Args[2:]))
 	}
 
 	// So does parley kind: its words are for kubectl and helm.

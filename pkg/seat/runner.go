@@ -267,7 +267,7 @@ func (r *Runner) next(ctx context.Context) (Post, error) {
 			}
 
 			if why != notAddressed && r.Log != nil {
-				r.Log(fmt.Sprintf("the post %q is addressed to %s and does not wake it: %s", post.ID, r.Rules.Name, why))
+				r.Log(fmt.Sprintf("the post %.64q is addressed to %s and does not wake it: %s", post.ID, r.Rules.Name, why))
 			}
 		}
 
@@ -408,6 +408,7 @@ func (r *Runner) hold(ctx context.Context, post Post, why string) error {
 	r.rec.Reason = why
 	r.say(post, OnHold, fmt.Sprintf("this agent is held: %s. A person must resume it.", why))
 	if err := r.save(ctx, Held); err != nil {
+		r.rec.Out = r.rec.Out[:len(r.rec.Out)-1] // the next run holds it, and says so
 		return err
 	}
 
