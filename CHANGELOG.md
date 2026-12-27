@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.14.0 — a switch for each gate
 
 - **`parley gates`: a switch for each gate.** A gate checks the shell commands of
   an agent before they run. `github` is gh, git, hub and HTTP calls to GitHub;
