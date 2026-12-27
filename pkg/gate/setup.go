@@ -9,7 +9,7 @@ import (
 )
 
 // setupCommands is the list. A tool that prints what a person or a file tells it
-// must never be here.
+// must never be here: direnv export and mise activate read a file of the project.
 var setupCommands = func() map[string]bool {
 	out := map[string]bool{}
 	for _, c := range []string{
@@ -23,7 +23,7 @@ var setupCommands = func() map[string]bool {
 
 	for _, shell := range []string{"bash", "zsh"} {
 		for _, c := range []string{
-			"brew shellenv SHELL", "direnv hook SHELL", "direnv export SHELL", "mise activate SHELL", "mise activate SHELL --shims",
+			"brew shellenv SHELL", "direnv hook SHELL",
 			"pyenv init - SHELL", "rbenv init - SHELL", "nodenv init - SHELL", "fnm env --shell SHELL", "fnm env --use-on-cd --shell SHELL",
 			"conda shell.SHELL hook", "starship init SHELL", "zoxide init SHELL",
 		} {
