@@ -142,6 +142,22 @@ func classify(c Simple, repos Repos, on Gates) Op {
 
 	prog := c.Program()
 	args := c.Args[1:]
+	if c.Renames && on.reads(prog) {
+		return Op{Deny: "an alias gives " + prog + " another name, and the gate cannot see what runs by it; use its own name", What: "alias", gate: gateOfTool(prog)}
+	}
+
+	if prog == "export" || prog == "declare" || prog == "typeset" || prog == "local" || prog == "readonly" {
+		for _, a := range args {
+			if arrayElement(a) {
+				return Op{Deny: "it sets an element of an array, which can be an alias; write the command out", What: "an unreadable command"}
+			}
+		}
+	}
+
+	if tool := kubeInGit(args); (prog == "git" || prog == "gh") && tool != "" && on.reads(tool) {
+		return Op{Deny: "a gated tool (" + tool + ") inside another command; run it as a command of its own", What: prog, gate: KubernetesGate}
+	}
+
 	if on.GitHubOff && (githubTools[prog] || strings.HasPrefix(prog, "git-") || prog == "export" || prog == "declare" || prog == "typeset" || prog == "set") {
 		return Op{}
 	}
@@ -200,12 +216,7 @@ func insideOther(prog string, args []Word, on Gates) Op {
 
 		first := strings.TrimSuffix(strings.ToLower(path.Base(fields[0])), ".exe")
 		if gatedTools[first] && on.reads(first) {
-			gate := GitHubGate
-			if first == "kubectl" || first == "helm" {
-				gate = KubernetesGate
-			}
-
-			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog, gate: gate}
+			return Op{Deny: "a gated tool (" + first + ") inside another command; run it as a command of its own", What: prog, gate: gateOfTool(first)}
 		}
 	}
 

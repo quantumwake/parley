@@ -230,11 +230,17 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 		return nil, nil, err.Error() + "; write it plainly." + req.Gates.wayOut("")
 	}
 
+	if tool := renamed(req.Line, cmds, req.Gates); tool != "" {
+		return nil, nil, "the line can copy or link " + tool + " to another name, and the gate cannot see what runs by it." + req.Gates.wayOut(gateOfTool(tool))
+	}
+
 	moved := !req.InDir || changesDir.MatchString(req.Line)
 	for _, c := range cmds {
 		op := classify(c, d.Repos, req.Gates)
-		if op.gate == KubernetesGate && op.Deny == "" && movesCluster.MatchString(req.Line) {
-			op.Deny = "the line has a variable, an alias or another user (" + movesCluster.FindString(req.Line) + "), so the context can be another cluster"
+		if op.gate == KubernetesGate && op.Deny == "" {
+			if moves := movesKube(req.Line, c, cmds); moves != "" {
+				op.Deny = "the line has a variable, a file with settings, an alias or another user (" + moves + "), so the context can be another cluster. Run the command on a line of its own"
+			}
 		}
 
 		if op.pushesHead {
@@ -261,7 +267,7 @@ func readGated(req Request, d Deps) (found []gated, others []string, why string)
 // gateOf is the gate that refuses the command c.
 func gateOf(c Simple, op Op) string {
 	prog := c.Program()
-	if op.gate != "" || c.Unreadable != "" || prog == "" {
+	if op.gate != "" || c.Unreadable != "" || prog == "" || op.What == "an unreadable command" {
 		return op.gate
 	}
 

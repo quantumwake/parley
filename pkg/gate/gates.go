@@ -43,6 +43,15 @@ func (g Gates) reads(tool string) bool {
 	return false
 }
 
+// gateOfTool is the gate that reads the program tool.
+func gateOfTool(tool string) string {
+	if tool == "kubectl" || tool == "helm" {
+		return KubernetesGate
+	}
+
+	return GitHubGate
+}
+
 // wayOut is the end of a refusal: which gate it was, and what a person can run
 // to change it. gate is "" when the line cannot be read, so that each gate that
 // is on refuses it.
@@ -71,12 +80,40 @@ var ContextName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/@+-]*$`)
 // movesCluster finds, anywhere in a line, what can make a context name another
 // cluster: a variable that kubectl or helm reads, another home or user, and an
 // alias.
-var movesCluster = regexp.MustCompile(`KUBE|HELM_|\bHOME\b\+?=|\b(sudo|doas|su|alias)\b`)
+var movesCluster = regexp.MustCompile(`KUBE|HELM_|\bHOME\b\+?=|\b(sudo|doas|su|alias)\b|\benv\s+-`)
+
+// setters are commands that can set a variable of the shell, or run a file that
+// does. With one on the line, a context name can be another cluster.
+var setters = words(". source eval export declare typeset local readonly read for select mapfile readarray getopts let unset alias")
+
+// setsInWord finds a variable that an expansion sets: ${NAME:=value}.
+var setsInWord = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?=`)
+
+// movesKube says what on a line can move the kubeconfig or the identity of the
+// cluster command c, or "".
+func movesKube(line string, c Simple, cmds []Simple) string {
+	if found := movesCluster.FindString(line); found != "" {
+		return found
+	}
+
+	if c.AfterSet || setsInWord.MatchString(line) {
+		return "a variable that the line sets"
+	}
+
+	for _, other := range cmds {
+		prog := other.Program()
+		if setters[prog] || prog == "printf" && len(other.Args) > 1 && strings.HasPrefix(other.Args[1].Text, "-v") {
+			return prog
+		}
+	}
+
+	return ""
+}
 
 // kubeForbidden are the flags that choose the cluster or the identity apart
 // from the context, or read more flags. Each is a flag and its value.
 var kubeForbidden = map[string][]string{
-	"kubectl": {"--context", "--kubeconfig", "--kuberc", "--cluster", "--user", "--server", "--token", "--username", "--password",
+	"kubectl": {"--as", "--as-group", "--as-uid", "--as-user-extra", "--proxy-url", "--context", "--kubeconfig", "--kuberc", "--cluster", "--user", "--server", "--token", "--username", "--password",
 		"--client-certificate", "--client-key", "--certificate-authority", "--insecure-skip-tls-verify", "--tls-server-name"},
 	// --kube-apiserver, --kube-token, --kubeconfig, …
 	"helm": {"--kube", "--post-renderer"},
@@ -111,6 +148,10 @@ func classifyKube(prog string, c Simple, allowed []string) Op {
 		return deny(op, fmt.Sprintf("the context %q is not allowed. Allowed: %s", name, strings.Join(allowed, ", ")))
 	}
 
+	if len(rest) > 0 && rest[0].Text == "--" {
+		return deny(op, "write the command right after the context")
+	}
+
 	if prog == "kubectl" {
 		rest = beforeEnd(rest)
 	}
@@ -120,8 +161,9 @@ func classifyKube(prog string, c Simple, allowed []string) Op {
 			return deny(op, "a word is not literal, so it can be a flag that changes the cluster. Write it out, or quote it")
 		}
 
+		name := strings.ReplaceAll(w.Text, "_", "-") // kubectl reads both
 		for _, f := range kubeForbidden[prog] {
-			if w.Text == f || strings.HasPrefix(w.Text, f+"=") || prog == "helm" && strings.HasPrefix(w.Text, f) {
+			if name == f || strings.HasPrefix(name, f+"=") || prog == "helm" && strings.HasPrefix(name, f) {
 				return deny(op, f+" can change where it goes; only "+flag+" at the start may do that")
 			}
 		}
@@ -133,6 +175,20 @@ func classifyKube(prog string, c Simple, allowed []string) Op {
 
 	return kubeCommand(op, prog, rest)
 }
+
+// ownCommands are the commands of kubectl and helm themselves. Another word
+// starts a plugin: the program kubectl-<word>, or one that helm installed.
+var ownCommands = map[string]map[string]bool{
+	"kubectl": words("alpha annotate api-resources api-versions apply attach auth autoscale certificate cluster-info completion config cordon cp create " +
+		"debug delete describe diff drain edit events exec explain expose get help kustomize label logs options patch plugin port-forward proxy replace " +
+		"rollout run scale set taint top uncordon version wait"),
+	"helm": words("completion create del delete dep dependencies dependency env fetch get help hist history inspect install lint list ls package plugin " +
+		"pull push registry repo rollback search show status template test un uninstall upgrade verify version"),
+}
+
+// createCommands follow kubectl create. Another word there starts a plugin too.
+var createCommands = words("clusterrole clusterrolebinding cj cm configmap cronjob deploy deployment ing ingress job namespace ns pc pdb " +
+	"poddisruptionbudget priorityclass quota resourcequota role rolebinding sa secret service serviceaccount svc token")
 
 // kubeCommand refuses the commands that change what a context means, or that
 // run a program of a plugin.
@@ -148,7 +204,12 @@ func kubeCommand(op Op, prog string, rest []Word) Op {
 		return deny(op, "write the command right after the context")
 	}
 
+	const plugin = " is not a command of its own, so it starts a plugin, and that program can use another cluster"
 	switch {
+	case sub(0) != "" && !ownCommands[prog][sub(0)]:
+		return deny(op, prog+" "+sub(0)+plugin)
+	case prog == "kubectl" && sub(0) == "create" && sub(1) != "" && !strings.HasPrefix(sub(1), "-") && !createCommands[sub(1)]:
+		return deny(op, "kubectl create "+sub(1)+plugin)
 	case prog == "kubectl" && sub(0) == "config" && sub(1) != "get-contexts" && sub(1) != "current-context":
 		return deny(op, "kubectl config can change what a context means; only get-contexts and current-context run")
 	case prog == "helm" && sub(0) == "plugin":

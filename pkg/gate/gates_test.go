@@ -88,6 +88,14 @@ func TestOnlyAnAllowedContextRuns(t *testing.T) {
 		"kubectl --context dev exec -it web -- ls -las --server x",
 		`kubectl --context dev exec web -c app -- sh -c "echo $X"`,
 		"kubectl --context dev config current-context",
+		"kubectl --context dev create deployment web --image=nginx",
+		"kubectl --context dev create -f x.yaml",
+		"kubectl --context dev run web --image=x --rm -- ls --server x",
+		"kubectl --context dev attach web -it -- ls --server x",
+		"set -e; kubectl --context dev get pods",
+		"kubectl --context dev get pods; A=1",
+		"A=$(kubectl --context dev get pods -o name)",
+		"kubectl --context dev",
 		"kubectl --context dev get pods | grep server",
 		"kubectl --context dev apply -f - <<'EOF'\nkind: Pod\nEOF",
 		"cd deploy && kubectl --context dev apply -f x.yaml",
@@ -141,6 +149,9 @@ func TestOnlyAnAllowedContextRuns(t *testing.T) {
 		"read KUBECONFIG < f; kubectl --context dev get pods",
 		"printf -v KUBECONFIG /x; kubectl --context dev get pods",
 		"kubectl --context dev config use-context prod",
+		"kubectl --context dev ctx prod", // the program kubectl-ctx
+		"kubectl --context dev create thing x",
+		"helm --kube-context dev diff upgrade a b",
 		"kubectl --context dev config set-context dev --namespace x",
 		"kubectl --context dev config view --raw",
 		"kubectl --context dev config",
@@ -156,6 +167,36 @@ func TestOnlyAnAllowedContextRuns(t *testing.T) {
 		"$D/kubectl --context dev get pods",
 		"xargs kubectl --context dev delete pod",
 		"npx kubectl --context dev get pods",
+		"kubectl --context dev get pods --as system:admin",
+		"kubectl --context dev get pods --as=system:admin",
+		"kubectl --context dev get pods --as-group x",
+		"kubectl --context dev get pods --as-uid=1",
+		"kubectl --context dev get pods --client_certificate=/x",
+		"kubectl --context dev get pods --insecure_skip_tls_verify",
+		"kubectl --context dev get pods --tls-server-name x",
+		"kubectl --context dev get pods --proxy-url=http://x",
+		"helm --kube-context dev list --kube_token x",
+		"helm --kube-context dev list -- --kubeconfig=/x",
+		"kubectl --context dev -- config rename-context prod dev",
+		"kubectl --context dev get pod-[ab]",
+		"kubectl --context dev get {pods,--server=x}",
+		"source .env && kubectl --context dev get pods",
+		"set -a; . ./.env; set +a; kubectl --context dev get pods",
+		"export KU''BECONFIG=/x; kubectl --context dev get pods",
+		"v=K; export ${v}UBECONFIG=/x; kubectl --context dev get pods",
+		"export AWS_PROFILE=prod; kubectl --context dev get pods",
+		"export XDG_DATA_HOME=/x; helm --kube-context dev list",
+		"AWS_PROFILE=prod; kubectl --context dev get pods",
+		"if true; then A=1; fi; kubectl --context dev get pods",
+		"A=1; bash -c 'kubectl --context dev get pods'",
+		": ${HOME:=/x}; kubectl --context dev get pods",
+		"for HOME in /x; do kubectl --context dev get pods; done",
+		"unset HOME; kubectl --context dev get pods",
+		"env -u HOME kubectl --context dev get pods",
+		"env -i kubectl --context dev get pods",
+		"read HOME < f; kubectl --context dev get pods",
+		"printf -v HOME /x; kubectl --context dev get pods",
+		"while true; do kubectl --context dev get pods; . ./x; done",
 		"alias k='kubectl --context prod'\nkubectl --context dev get pods",
 		"kubectl --context dev get pods; kubectl get pods",
 		"helm list",
@@ -172,6 +213,15 @@ func TestOnlyAnAllowedContextRuns(t *testing.T) {
 	} {
 		if r := gated1(g, line); r.Allow {
 			t.Errorf("it runs: %s", line)
+		}
+	}
+}
+
+// An empty name in the file is no context.
+func TestAnEmptyContextIsNone(t *testing.T) {
+	for _, line := range []string{"kubectl --context= get pods", "helm --kube-context= list"} {
+		if r := gated1(Gates{Contexts: []string{""}}, line); r.Allow || !strings.Contains(r.Reason, "name the context first") {
+			t.Errorf("%s: %+v", line, r)
 		}
 	}
 }

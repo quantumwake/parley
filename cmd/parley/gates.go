@@ -23,6 +23,7 @@ func cmdGates(args []string, w io.Writer) error {
 		return nil
 	}
 
+	_, before := plugin.ReadGates(plugin.EnvFromProcess())
 	var err error
 	switch args[0] {
 	case "on", "off":
@@ -57,6 +58,10 @@ func cmdGates(args []string, w io.Writer) error {
 	i := slices.IndexFunc(states, func(s plugin.CommandGateState) bool { return s.Name == strings.ToLower(args[1]) })
 	s := states[i]
 	fmt.Fprintf(w, "The %s gate is %s, from the next command of an agent.\n", s.Name, s.Word())
+	if was := before[i].Contexts; args[0] != "allow" && len(was) > 0 {
+		fmt.Fprintf(w, "Removed from the list of allowed contexts: %s\n", strings.Join(was, ", "))
+	}
+
 	if s.Source != plugin.GatesPath() {
 		fmt.Fprintf(w, "note: %s decides here, because the stricter answer wins. To change it there, run this with no PARLEY_HOME, PARLEY_FEATURES or other HOME.\n", s.Source)
 	}

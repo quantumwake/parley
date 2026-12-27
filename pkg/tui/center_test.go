@@ -297,6 +297,19 @@ func TestTheGatesOnTheSettingsScreen(t *testing.T) {
 		}
 	}
 
+	// A list of contexts does not go away with one key, and never opens the gate.
+	if err := plugin.AllowContexts([]string{"dev"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"space again turns it fully on, and removes dev", "the kubernetes gate is on"} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+		m = next.(model)
+		if !strings.HasPrefix(m.flash, want) || strings.Contains(m.flash, "but for") {
+			t.Errorf("it says %q, want %q", m.flash, want)
+		}
+	}
+
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s")
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
 	if got := next.(model).flash; !strings.Contains(got, "for a person") {

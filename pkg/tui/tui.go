@@ -641,14 +641,22 @@ func Run(env plugin.Env, acct Account, setup Setup) error {
 	return err
 }
 
-// toggleGate turns the gate at i on when it is off, and off in each other state.
+// toggleGate turns the gate at i on or off. With a list of contexts, it asks
+// first and then turns the gate fully on: the list goes away.
 func (m model) toggleGate(i int) model {
 	_, states := plugin.ReadGates(m.env)
 	if i >= len(states) {
 		return m
 	}
 
-	if err := plugin.SetGate(states[i].Name, states[i].State == plugin.GateOff); err != nil {
+	listed := states[i].State == plugin.GateContexts
+	ask := "space again turns it fully on, and removes " + strings.Join(states[i].Contexts, ", ") + " from the list"
+	if listed && m.flash != ask {
+		m.flash = ask
+		return m
+	}
+
+	if err := plugin.SetGate(states[i].Name, listed || states[i].State == plugin.GateOff); err != nil {
 		m.flash = err.Error()
 		return m
 	}

@@ -30,6 +30,10 @@ type Simple struct {
 	// does not see: xargs reads them from its input, find -exec puts in the
 	// names of files.
 	Added bool
+	// Renames says that it runs later, under another name.
+	Renames bool
+	// AfterSet says that the script sets a variable before it.
+	AfterSet bool
 	// Repeats says that watch runs it again and again.
 	Repeats bool
 	// Writes says that its output goes to a file.
@@ -74,11 +78,18 @@ func parseIn(line, dir string, env map[string]Word, depth int) ([]Simple, error)
 	}
 
 	var out []Simple
+	set := false
 	for _, seg := range segs {
 		cmds, next, err := expandSeg(seg, dir, env, depth)
 		if err != nil {
 			return nil, err
 		}
+
+		for i := range cmds {
+			cmds[i].AfterSet = cmds[i].AfterSet || set
+		}
+
+		set = set || onlySets(seg.Words)
 
 		out = append(out, cmds...)
 		dir = next
@@ -91,6 +102,15 @@ func parseIn(line, dir string, env map[string]Word, depth int) ([]Simple, error)
 var keywords = map[string]bool{
 	"!": true, "{": true, "}": true, "then": true, "else": true, "elif": true,
 	"do": true, "if": true, "while": true, "until": true, "fi": true, "done": true, "esac": true,
+}
+
+// onlySets says that a segment sets variables and runs nothing.
+func onlySets(words []Word) bool {
+	for len(words) > 0 && keywords[words[0].Text] {
+		words = words[1:]
+	}
+
+	return len(words) > 0 && len(takeAssignments(words, map[string]Word{})) == 0
 }
 
 // expandSeg answers the commands of one segment and the directory for the
@@ -183,6 +203,9 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 	switch {
 	case prog == "cd" || prog == "pushd":
 		return nil, changeDir(dir, words[1:]), nil
+	case prog == "eval" && slices.ContainsFunc(words[1:], func(w Word) bool { return w.Dynamic }):
+		cmd.Unreadable = "the script of eval is not literal"
+		return []Simple{cmd}, dir, nil
 	case prog == "eval":
 		return evalCmd(words[1:], dir, env, depth)
 	case shells[prog]:
@@ -195,6 +218,8 @@ func expandCmd(words []Word, seg *rawSeg, dir string, env map[string]Word, depth
 	case prog == "trap" && len(words) > 1:
 		out, err := parseIn(words[1].Text, dir, env, depth+1) // the script of the trap runs later
 		return out, dir, err
+	case prog == "alias":
+		return aliasCmd(cmd, depth), dir, nil
 	case prog == "find":
 		return findExec(cmd, seg, depth)
 	case (prog == "source" || prog == ".") && seg.ProcSub:
@@ -389,9 +414,7 @@ func changeDir(dir string, args []Word) string {
 	return filepath.Join(dir, to)
 }
 
-// evalCmd reads the words of eval as a script. A dynamic word is the
-// output of a command, which the gate cannot see; the literal parts are
-// still read.
+// evalCmd reads words as a script.
 func evalCmd(words []Word, dir string, env map[string]Word, depth int) ([]Simple, string, error) {
 	var parts []string
 	for _, w := range words {

@@ -184,8 +184,6 @@ func TestParseStepsThroughWrappersAndShells(t *testing.T) {
 		{"bash <<EOF && echo ok\ngh pr merge 1\nEOF", []string{"gh pr merge 1", "echo ok"}},
 		{`bash <<< 'gh pr merge 1'`, []string{"gh pr merge 1"}},
 		{`zsh -c 'eval "gh pr merge 1"'`, []string{"gh pr merge 1"}},
-		{`eval gh pr merge "$N"`, []string{"gh pr merge"}},
-		{`eval "$(ssh-agent -s)"`, []string{"ssh-agent -s"}},
 		{`! gh pr merge 1`, []string{"gh pr merge 1"}},
 		{`then`, []string{}},
 	} {

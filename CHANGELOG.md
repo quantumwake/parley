@@ -11,7 +11,11 @@ its GitHub release.
   the machine, from the next command. `parley gates allow kubernetes --context
   <name>` lets kubectl and helm run with that context only. The SETTINGS tab of
   `parley tui` has them too. Only a person changes a gate. Your state stays, and
-  `parley enable github-gate` still works.
+  `parley enable github-gate` still works. **Run `parley gates on github` or
+  `parley gates off github` one time:** until then, that gate has the state of the
+  profile in use, and another profile can have another one.
+- While a gate is on, a gated program under another name is refused, and the gate
+  reads more of the commands that git starts.
 - A refusal now names the gate and the command that changes it.
 - `PARLEY_FEATURES` cannot turn the github gate off.
 - The directory settings that `parley settings gates` showed are now `parley

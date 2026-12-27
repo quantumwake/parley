@@ -54,7 +54,7 @@ func TestGatesFromTheCommandToTheHook(t *testing.T) {
 		{[]string{"off", "kubernetes"}, "can be production", 0, 0, 0},
 		{[]string{"allow", "kubernetes", "--context", "dev"}, "on, but for dev", 2, 0, 0},
 		{[]string{"on", "github"}, "The github gate is on", 2, 0, 2},
-		{[]string{"on", "Kubernetes"}, "The kubernetes gate is on", 2, 2, 2},
+		{[]string{"on", "Kubernetes"}, "Removed from the list of allowed contexts: dev", 2, 2, 2},
 		{[]string{"off", "github"}, "The github gate is off", 2, 2, 0},
 	} {
 		var out bytes.Buffer

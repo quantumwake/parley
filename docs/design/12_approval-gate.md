@@ -187,22 +187,31 @@ parley gates allow kubernetes --context <name>     # on, but this context runs
   that it cannot read.
 - With one gate on, a command name that is not a literal word is refused: it can
   be a tool of that gate.
+- **A gated program keeps its name.** While its gate is on, a gated program
+  under another name is refused.
+- Some lines are refused that would do no harm: the gate reads the words of a line,
+  and it cannot tell each time what is only text.
+- An alias that your own shell file sets is not on the line, so the gate cannot see
+  it. A script file is the same.
+- git and gh can start other programs. The gate reads more of the commands that git
+  starts, but not each one.
 - **It counts from the next command.** The hook reads the state each time.
 - **A refusal names the gate** and the command that a person runs to change it.
-- `on` and `off` clear the list of contexts. `allow` adds to it.
+- `on` and `off` clear the list of contexts, and say which ones. `allow` adds to it.
 
 The state is in `gates.json` in the home of parley (`~/.parley`). It is not a
 feature, and no profile has its own:
 
 - `PARLEY_FEATURES` can turn the github gate on. It cannot turn a gate off.
 - A project file cannot name a gate.
-- With another `HOME` or `PARLEY_HOME`, parley also reads the file in the home
+- With another `HOME` or `PARLEY_HOME`, parley also reads `gates.json` in the home
   of the account, and the stricter answer wins.
 - A file that cannot be read turns each gate on, and the refusal says so.
 - An agent session cannot change a gate, as with `parley enable`.
 - Until `parley gates on|off github` ran once, the github gate has the state that
-  `parley enable github-gate` gave to the profile in use. That command still
-  works, writes the new file, and says the new command.
+  `parley enable github-gate` gave to the profile in use. So another profile or
+  another `HOME` can give another state until then. Run one of the two one time.
+  The old command still works, writes the new file, and says the new command.
 
 This is a guard against mistakes. A program of the same user can write the file.
 
@@ -221,10 +230,14 @@ then goes to the default cluster. So the gate refuses it there. It also refuses:
 
 - another context, or a second one;
 - a flag that chooses the cluster or the identity: `--kubeconfig`, `--server`,
-  `-s`, `--token`, `--cluster`, `--user` and the like, and helm's `--kube-…`;
+  `-s`, `--token`, `--cluster`, `--user`, `--as` and the like, and helm's
+  `--kube-…`;
 - a variable or a wildcard among the words, but after the `--` of `kubectl exec`;
-- `KUBECONFIG`, another `KUBE…` or `HELM_…` name, a new `HOME`, `sudo` or an
-  alias anywhere on the line;
+- a line that sets a variable before the command, or reads a file with settings
+  (`source .env`), and the words `KUBE…`, `HELM_…`, `sudo`, `su` and `alias` anywhere
+  on the line, also as plain text. Run the command on a line of its own;
+- a word that is not a command of kubectl or helm itself: it starts a plugin, which
+  is another program;
 - `kubectl config`, but for `get-contexts` and `current-context`; `helm plugin`;
   `--post-renderer`.
 

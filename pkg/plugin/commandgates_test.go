@@ -186,3 +186,27 @@ func TestAProjectOpensNoGate(t *testing.T) {
 		t.Errorf("%v %q", rules, problems)
 	}
 }
+
+// A list ends with its state: it does not come back later.
+func TestAListOfContextsDoesNotComeBack(t *testing.T) {
+	home, _ := gatesHome(t)
+	AccountHome = func() string { return home }
+	for _, on := range []bool{true, false} {
+		if err := errors.Join(AllowContexts([]string{"old"}), SetGate("kubernetes", on)); err != nil {
+			t.Fatal(err)
+		}
+
+		if b, err := os.ReadFile(GatesPath()); err != nil || strings.Contains(string(b), "old") {
+			t.Errorf("on %v: the file keeps the list: %s %v", on, b, err)
+		}
+	}
+
+	writeGates(t, home, `{"kubernetes":"off","contexts":["old"]}`)
+	if err := AllowContexts([]string{"dev"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := gatesNow(Env{}); got != "off | on, but for dev" {
+		t.Errorf("got %q", got)
+	}
+}

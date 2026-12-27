@@ -17,12 +17,12 @@ state of the gates, and the hook of each agent CLI.
 | Linux | `/etc/parley/gates.json` |
 | macOS | `/Library/Application Support/parley/gates.json` |
 
-- It has the form of the user's file. A gate that it names has that state, and the
-  user's file does not change it. A gate that it does not name stays the user's.
+- It has the form of the user's file. For a gate that it names, the user's
+  file can only be stricter. A gate that it does not name stays the user's.
 - parley uses it only when root owns the file and each directory above it, and
   no one else can write them. Else each gate is on, and the refusal says why.
-- `parley gates` shows the file as the source. `parley gates on|off` says that the
-  machine decides, and changes nothing.
+- `parley gates` shows the file as the source. A change by the user that would make
+  the gate looser is refused, and the message names the file.
 - parley never writes it. It prints the content, and the person installs it with
   their own `sudo`.
 
@@ -65,11 +65,12 @@ copy must keep to its own rules and must not read a newer state file as "off".
   so can their agent.
 - A CLI with no managed hook stays as it is now. `parley gates` must say so.
 
-## Open questions
+## Decided
 
-1. Is this for one person with their own machine, or for a company with many? The
-   second needs packages for the management tools, not a printed file.
-2. Can the machine's file allow a context, or only turn gates on?
+1. It is for one person with their own machine first. A company with many machines
+   comes later.
+2. The machine's file can also allow a context. The user's file can then only be
+   stricter.
 
 ## Tests before it ships
 
