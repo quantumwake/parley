@@ -12,6 +12,7 @@ package main
 // written into the config where it would sit doing nothing.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -101,6 +102,14 @@ func cmdEnableFeature(args []string, on bool) error {
 	}
 
 	name := strings.ToLower(strings.TrimSpace(args[0]))
+	if name == plugin.GitHubGateFeature {
+		if project {
+			return errors.New("a project cannot change a gate: a person runs `parley gates on github` or `parley gates off github`")
+		}
+
+		return oldGateSwitch(os.Stdout, on)
+	}
+
 	if !plugin.KnownFeature(name) {
 		return fmt.Errorf("parley %s: no feature called %q (`parley features` lists them)", verb, name)
 	}

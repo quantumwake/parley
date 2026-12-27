@@ -258,11 +258,12 @@ func TestConcurrentEnablesLeaveAReadableConfig(t *testing.T) {
 func TestTheGitHubGateIsOffUntilTheMachineSaysOn(t *testing.T) {
 	t.Setenv("PARLEY_FEATURES", "")
 	os.Unsetenv("PARLEY_FEATURES")
-	if FeatureAt(Env{}, "", GitHubGateFeature).On || ProjectFeature(GitHubGateFeature) {
-		t.Error("on by default, or set by a project")
+	gatesHome(t)
+	if KnownFeature(GitHubGateFeature) || gatesNow(Env{}) != "off | on" {
+		t.Error("on by default, or still a feature that a project can name")
 	}
 
-	if !FeatureAt(Env{Features: []string{GitHubGateFeature}}, "", GitHubGateFeature).On {
-		t.Error("parley enable github-gate does not turn it on")
+	if gatesNow(Env{Features: []string{GitHubGateFeature}}) != "on | on" {
+		t.Error("a machine that turned it on before lost it")
 	}
 }

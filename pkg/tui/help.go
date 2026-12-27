@@ -27,7 +27,7 @@ var (
 		{"q · ctrl+c", "back from a conversation · quit"},
 	}}
 	helpSeats    = helpSection{"3 SESSIONS", [][2]string{{"", "who is on this machine and what each is doing; nothing to change here"}}}
-	helpControls = helpSection{"4 SETTINGS", [][2]string{{"e", "edit this session's name (enter sets, esc cancels)"}, {"space", "turn the feature under the cursor on or off for this machine"}, {"p", "turn it on or off for this project (.parley-features); not for a machine-only feature"}}}
+	helpControls = helpSection{"4 SETTINGS", [][2]string{{"e", "edit this session's name (enter sets, esc cancels)"}, {"space", "turn the feature or the gate under the cursor on or off for this machine"}, {"p", "turn it on or off for this project (.parley-features); not for a machine-only feature"}}}
 	helpChannels = helpSection{"1 CHANNELS", [][2]string{
 		{"enter", "open the conversation"},
 		{"/", "filter by name or description (enter or esc ends)"},

@@ -132,10 +132,15 @@ Rules:
   kind, another channel or another identity.
 - Never run a denied gated command in another form: not through the API,
   a script, `bash -c`, a variable or `git push` to main.
-- Never run `kubectl` or `helm`. The gate always denies them.
+- `parley gates` shows which gates are on. Only your user changes one: never run
+  `parley gates on`, `off` or `allow`, and do not edit its file. A refusal names the
+  command: tell your user, and wait.
+- With the gate `kubernetes` on, do not run `kubectl` or `helm`. When it lists a
+  context, write that one first: `kubectl --context <name> get pods`,
+  `helm --kube-context <name> list`.
 - The gate is a guard against mistakes, not a security boundary: it does not see what a script does. Only rules on GitHub can stop a merge. The rules above still apply to every command you run, the gate or not.
-- `gh`, `git` and `hub` are checked only where the machine turned on the
-  feature `github-gate` (`parley features` says). Then the gate allows only a
+- `gh`, `git` and `hub` are checked only with the gate `github` on. Then the
+  gate allows only a
   short safe list of them with no approval: reads, local work and `gh pr create`. Push a feature branch in
   this form: `git push -u origin HEAD:refs/heads/<branch>`. In Claude Code `git push -u origin HEAD` works too, with no `cd` on the line. Write each
   command plainly: no variable in front of `gh` or `git`, no

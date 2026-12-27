@@ -25,6 +25,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/quantumwake/parley/pkg/gate"
 	"github.com/quantumwake/parley/pkg/plugin"
 )
 
@@ -214,7 +215,44 @@ func controlsPanel(env plugin.Env, dir string, cursor int, width int) string {
 		b.WriteString("\n" + featureGuide(f, plugin.FeatureAt(env, dir, f.Name), width))
 	}
 
+	b.WriteString(gatesPanel(env, cursor-1-len(plugin.Features), width))
 	b.WriteString("\n" + keyLine([2]string{"space", "this machine"}, [2]string{"p", "this project (where allowed)"}, [2]string{"e", "edit the name"}) + "\n")
+	return b.String()
+}
+
+// gatesPanel is the part GATES of the settings: which commands of an agent are
+// checked before they run. cursor is the gate under it.
+func gatesPanel(env plugin.Env, cursor, width int) string {
+	var b strings.Builder
+	_, states := plugin.ReadGates(env)
+	b.WriteString("\n  " + bright.Render("GATES") + dim.Render("  a check before each shell command of an agent") + "\n")
+	for i, s := range states {
+		state := green.Render("ON ")
+		if s.State == plugin.GateOff {
+			state = dim.Render("off")
+		}
+
+		b.WriteString(fmt.Sprintf("  %s %-16s %s  %s\n", pointer(cursor, i), s.Name, state, dim.Render(s.What)))
+	}
+
+	if cursor < 0 || cursor >= len(states) {
+		return b.String()
+	}
+
+	s := states[cursor]
+	w := max(30, min(width, 92)) - 4
+	b.WriteString("\n  " + bright.Render(s.Name+"  "+s.Word()) + "\n  " + rule.Render(strings.Repeat("─", w)) + "\n")
+	lines := []string{s.What + ".", "Set by: " + s.Source, "It counts from the next command of an agent. No restart is needed."}
+	if s.Name == gate.KubernetesGate {
+		lines = append(lines, "To allow one cluster only, in a terminal: parley gates allow kubernetes --context <name>")
+	}
+
+	for _, line := range lines {
+		for _, l := range wrapWords(line, w) {
+			b.WriteString("  " + l + "\n")
+		}
+	}
+
 	return b.String()
 }
 
@@ -384,7 +422,7 @@ func (m model) rowCount() int {
 	case viewSeats:
 		return len(m.seats)
 	case viewControls:
-		return len(plugin.Features) + 1 // the handle, then each feature
+		return len(plugin.Features) + 1 + len(plugin.CommandGates) // the handle, each feature, each gate
 	case viewIdentities:
 		if m.as.orgsOpen {
 			return len(m.as.orgs)

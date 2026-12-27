@@ -5,6 +5,21 @@ its GitHub release.
 
 ## Unreleased
 
+- **`parley gates`: a switch for each gate.** A gate checks the shell commands of
+  an agent before they run. `github` is gh, git, hub and HTTP calls to GitHub;
+  `kubernetes` is kubectl and helm. `parley gates on|off <gate>` changes one for
+  the machine, from the next command. `parley gates allow kubernetes --context
+  <name>` lets kubectl and helm run with that context only. The SETTINGS tab of
+  `parley tui` has them too. Only a person changes a gate. Your state stays, and
+  `parley enable github-gate` still works. **Run `parley gates on github` or
+  `parley gates off github` one time:** until then, that gate has the state of the
+  profile in use, and another profile can have another one.
+- While a gate is on, a gated program under another name is refused, and the gate
+  reads more of the commands that git starts.
+- A refusal now names the gate and the command that changes it.
+- `PARLEY_FEATURES` cannot turn the github gate off.
+- The directory settings that `parley settings gates` showed are now `parley
+  settings directory`.
 - **parley knows kas.** A session of the kas agent harness, which sets
   `KAS_SESSION_ID`, is an agent session: each command that is for a person
   refuses in it. Its rows say `kas`. kas cannot be woken by a post yet, so

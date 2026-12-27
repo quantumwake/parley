@@ -72,12 +72,12 @@ var Features = []Feature{
 	{"ticket-cache", "reuse a grant ticket until it expires, instead of minting one per command", true, true},
 	{"daemon-relay", "a short command reuses the session daemon's open connection to the member, through a local socket (leave off)", false, false},
 	{"upgrade-check", "once a day, ask GitHub whether a newer parley is released and say so (never upgrades by itself)", true, false},
-	{GitHubGateFeature, "the approval gate also checks gh, git and hub: a merge, a release, a tag or a delete needs a person's yes, and other commands run from a safe list (kubectl and helm are refused either way)", false, false},
 	{SteFeature, "agents write their parley posts in ASD-STE100 Simplified Technical English (best set per project)", false, true},
 }
 
-// GitHubGateFeature is the name of the switch for the GitHub part of the
-// approval gate (pkg/gate). Off: gh, git and hub run as any other program.
+// GitHubGateFeature is the old name of the github gate, which was a feature
+// before `parley gates` (commandgates.go). It is no feature now: parley enable and
+// parley disable take it and change the gate.
 const GitHubGateFeature = "github-gate"
 
 // SteFeature is the name of the writing standard switch (ste.go).
@@ -117,7 +117,7 @@ func KnownFeature(name string) bool {
 func UnknownFeatures(raw string) []string {
 	var out []string
 	for _, name := range splitFeatures(raw) {
-		if !KnownFeature(name) {
+		if !KnownFeature(name) && name != GitHubGateFeature {
 			out = append(out, name)
 		}
 	}
@@ -199,6 +199,11 @@ func ReadProjectFeatures(path string) (map[string]bool, []string) {
 
 		if len(fields) != 2 || (fields[1] != "on" && fields[1] != "off") {
 			problems = append(problems, fmt.Sprintf("line %d: %q is not \"<feature> on\" or \"<feature> off\"", n, strings.TrimSpace(line)))
+			continue
+		}
+
+		if fields[0] == GitHubGateFeature {
+			problems = append(problems, fmt.Sprintf("line %d: a project cannot change a gate; a person does it with `parley gates`", n))
 			continue
 		}
 

@@ -48,9 +48,9 @@ type IO struct {
 	Session        func() string // the session a host or PARLEY_SESSION names; "" for none
 	Derived        func() string // the session derived from the process, when nothing names one
 	Run            func(argv []string, env []string) int
-	// GitHubGate says whether the GitHub part of the gate is on (the
-	// feature github-gate). nil: on.
-	GitHubGate func() bool
+	// Gates answers which gates are on now. nil: each one, with no context
+	// allowed.
+	Gates func() gate.Gates
 }
 
 // Main runs `parley gate ...` (args after "gate") and answers the exit code.
@@ -126,8 +126,16 @@ func checkLine(g IO, req gate.Request) gate.Result {
 	ctx, cancel := context.WithTimeout(context.Background(), gateDeadline)
 	defer cancel()
 	req.Now = g.Now()
-	req.NoGitHub = g.GitHubGate != nil && !g.GitHubGate()
+	req.Gates = gatesOf(g)
 	return gate.Check(ctx, req, g.Deps(req.Session))
+}
+
+func gatesOf(g IO) gate.Gates {
+	if g.Gates == nil {
+		return gate.Gates{}
+	}
+
+	return g.Gates()
 }
 
 func printResult(w io.Writer, r gate.Result) int {
@@ -170,6 +178,10 @@ func gateHook(host string, g IO) int {
 	var in hookInput
 	if err == nil {
 		err = json.Unmarshal(raw, &in)
+	}
+
+	if err != nil && gatesOf(g).AllOff() {
+		return hookReply(host, g, gate.Result{Allow: true, Exit: gate.ExitAllow})
 	}
 
 	if err != nil {

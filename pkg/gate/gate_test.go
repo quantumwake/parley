@@ -100,7 +100,7 @@ func TestCheckDenies(t *testing.T) {
 		{"the second command has no prefix", mergeLine + " && gh pr merge 32 -R acme/app --match-head-commit " + head, good, "needs an approval"},
 		{"two approvals", mergeLine + " && PARLEY_APPROVAL=01OTHER PARLEY_CHANNEL=statefs gh pr merge 31 -R acme/app --match-head-commit " + head, good, "the same approval"},
 		{"two kinds", mergeLine + " && " + prefix + "gh release delete v1 -R acme/app", good, "one kind of gated step"},
-		{"kubectl beside an approved merge", mergeLine + "; kubectl get pods", good, "kubectl is never allowed"},
+		{"kubectl beside an approved merge", mergeLine + "; kubectl get pods", good, "kubectl does not run here"},
 		{"a second merge in the line (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin", good, "add --match-head-commit"},
 		{"a second merge with its head (review M5)", mergeLine + "; gh pr -R acme/app merge 99 --admin --match-head-commit " + head, good, "needs an approval"},
 		{"a hidden -R with an approval (review M1)", prefix + "gh pr merge 31 -R acme/app --match-head-commit " + head + " -sRother/repo", good, "write short flags apart"},
@@ -335,7 +335,7 @@ func TestCheckEndsInTime(t *testing.T) {
 func TestCheckWithTheGitHubPartOff(t *testing.T) {
 	d, f, _ := deps(Evidence{})
 	off := func(line string) Result {
-		return Check(context.Background(), Request{Line: line, Dir: "/work", Session: session, Now: now, NoGitHub: true}, d)
+		return Check(context.Background(), Request{Line: line, Dir: "/work", Session: session, Now: now, Gates: Gates{GitHubOff: true}}, d)
 	}
 
 	for _, line := range []string{

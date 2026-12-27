@@ -53,7 +53,7 @@ func seatGate(input []byte, g gatecli.IO) int {
 	g.Stdin, g.Stdout = bytes.NewReader(b), &said
 	// The features of a folder are the project's to set. An agent with nobody
 	// there has the whole gate.
-	g.GitHubGate = nil
+	g.Gates = nil
 	if code := gatecli.Main([]string{"check", "--hook", "claude"}, g); code != 0 {
 		return code
 	}

@@ -338,7 +338,7 @@ func TestClassifyReasons(t *testing.T) {
 		{"GIT_SSH_COMMAND=x git fetch", "a variable in front of git (GIT_SSH_COMMAND) can change what it runs or where it goes; only PARLEY_APPROVAL, PARLEY_CHANNEL and settings such as NO_COLOR=1, LC_ALL=C or GIT_EDITOR=true may stand there"},
 		{"/usr/libexec/git-core/git-push origin HEAD:main", "a git program called by its own name (git-push, git-receive-pack, …) is never allowed; use git <command>"},
 		{"export GIT_EDITOR=x", "setting GIT_EDITOR: it changes what gh or git run, or where they go"},
-		{"kubectl get pods", "kubectl is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"},
+		{"kubectl get pods", "kubectl does not run here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"},
 		{"echo x | xargs gh pr view", "xargs or find -exec adds words the gate cannot see"},
 		{"gh pr -R acme/app -R other/x comment 1 -b x", "name the repo once"},
 		{"gh pr comment 1 -x$X", "an argument or the name of a flag is not literal: write it out"},

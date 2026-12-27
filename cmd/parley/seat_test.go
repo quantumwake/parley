@@ -45,6 +45,19 @@ func TestTheGateOfABackgroundAgentAsksNobody(t *testing.T) {
 		}
 	}
 
+	// The switches of a person do not open the gate of an agent with nobody there.
+	for _, command := range []string{"kubectl get pods", "git push origin main"} {
+		var out, errs bytes.Buffer
+		io := gatecli.IO{Stdout: &out, Stderr: &errs, Now: time.Now, Getwd: func() (string, error) { return "/work", nil },
+			Session: func() string { return "s" }, Derived: func() string { return "" },
+			Deps:  func(string) gate.Deps { return gate.Deps{Repos: gate.FakeRepos{}} },
+			Gates: func() gate.Gates { return gate.Gates{GitHubOff: true, KubernetesOff: true} }}
+		in := []byte(`{"tool_name":"Bash","tool_input":{"command":"` + command + `"}}`)
+		if code := seatGate(in, io); code != 2 {
+			t.Errorf("each gate off: %s: %d", command, code)
+		}
+	}
+
 	if seatGate([]byte("no"), gatecli.IO{}) != 2 {
 		t.Error("an input that is not JSON")
 	}

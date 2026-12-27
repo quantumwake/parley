@@ -124,7 +124,7 @@ func TestGateHookWithAnOldParley(t *testing.T) {
 	for name, argv := range adapters {
 		for _, c := range gatedForms {
 			code, out, errOut := runGateHook(t, env, argv, c)
-			if code != 2 || !strings.Contains(errOut, "parley is older than the plugin: upgrade parley; gated commands are refused until then") {
+			if code != 2 || !strings.Contains(errOut, "parley did not answer, so its hook refuses this") {
 				t.Errorf("%s %q: exit %d, stderr %q", name, c, code, errOut)
 			}
 

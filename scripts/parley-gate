@@ -31,7 +31,7 @@ allow() {
 }
 
 refuse() {
-  reason="parley is older than the plugin: upgrade parley; gated commands are refused until then ($1)"
+  reason="parley did not answer, so its hook refuses this ($1). This is no switch, and parley gates cannot change it. Repair parley: run parley version, then parley upgrade"
   case "$host" in
     cursor) printf '{"permission":"deny","user_message":"%s","agent_message":"%s"}\n' "$reason" "$reason" ;;
     *) printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason" ;;

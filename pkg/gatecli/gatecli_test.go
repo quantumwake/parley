@@ -64,7 +64,7 @@ func TestGateCheckPrintsOneLine(t *testing.T) {
 		out  string
 	}{
 		{[]string{"check", "--", "git status"}, 0, `{"allow":true,"reason":"not a gated command"}`},
-		{[]string{"check", "--", "kubectl", "get", "pods"}, 1, `{"allow":false,"reason":"kubectl: kubectl is never allowed here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>"}`},
+		{[]string{"check", "--", "kubectl", "get", "pods"}, 1, `{"allow":false,"reason":"kubectl: kubectl does not run here: the cluster in the environment can be production. For a local kind cluster: parley kind <cluster> kubectl <args>. [gate: kubernetes] A person can change this in a terminal: parley gates off kubernetes, or parley gates allow kubernetes --context <name>"}`},
 		{[]string{"check", "--", gMerge}, 0, `{"allow":true,"reason":"approved merge: kind=merge,repo=acme/app,pr=31,head=` + gHead + `"}`},
 		{[]string{"check", "--", "gh pr merge 31 -R acme/app --match-head-commit " + gHead}, 1, `PARLEY_APPROVAL=<question id>`},
 	} {
@@ -254,14 +254,14 @@ func TestGateWithTheGitHubPartOff(t *testing.T) {
 	} {
 		g := newGateTest("")
 		on := c.on
-		g.io.GitHubGate = func() bool { return on }
+		g.io.Gates = func() gate.Gates { return gate.Gates{GitHubOff: !on} }
 		if exit := Main([]string{"check", "--", c.line}, g.io); exit != c.exit {
 			t.Errorf("on=%v %q: exit %d, %s", c.on, c.line, exit, g.stdout.String())
 		}
 	}
 
 	g := newGateTest(`{"session_id":"s","cwd":"/work","tool_input":{"command":"gh pr view 3 --hostname github.company.com"}}`)
-	g.io.GitHubGate = func() bool { return false }
+	g.io.Gates = func() gate.Gates { return gate.Gates{GitHubOff: !false} }
 	if exit := Main([]string{"check", "--hook", "claude"}, g.io); exit != 0 {
 		t.Errorf("hook: exit %d, %s %s", exit, g.stdout.String(), g.stderr.String())
 	}
