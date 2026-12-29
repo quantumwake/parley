@@ -11,13 +11,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -131,7 +131,7 @@ func bgAgent(name string) (a bg.Agent, plan bgPlan, err error) {
 }
 
 func bgMayStart() error {
-	if plugin.AgentSessionFromEnv() != "" {
+	if plugin.AgentHost() != "" {
 		return errBgPerson
 	}
 
@@ -279,11 +279,6 @@ func bgSpawn(ctx context.Context, a bg.Agent, plan bgPlan, w io.Writer) error {
 		return err
 	}
 
-	// The number of a run that was killed can be another process by now.
-	if err := os.Remove(string(a.PID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-
 	cmd := exec.Command(self, "bg-run", a.Name)
 	cmd.Env = bg.Environ(os.Environ())
 	if plan.Profile != "" {
@@ -326,6 +321,12 @@ const bgReady = " " + string(bgseat.Idle) + "\n"
 func cmdBgRun(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("bg-run is for parley itself: " + bgUsage)
+	}
+
+	// An agent could call this itself. bgSpawn takes out what names the session
+	// that it was started from, so its own child is no agent session.
+	if err := bgMayStart(); err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGHUP)
@@ -406,13 +407,15 @@ func bgStop(a bg.Agent, w io.Writer) error {
 		return nil
 	}
 
-	// The lock says that the process that wrote this number runs.
 	var pid int
 	if err := a.PID().Read(&pid); err != nil {
 		return err
 	}
 
-	if pid <= 1 {
+	// A run that has just begun has not written its number yet, and the number
+	// of the run before can be another process by now.
+	if out, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output(); pid <= 1 || err != nil ||
+		!strings.HasSuffix(strings.TrimSpace(string(out)), " bg-run "+a.Name) {
 		return fmt.Errorf("%s is starting: try again", a.Name)
 	}
 

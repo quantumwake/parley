@@ -29,7 +29,7 @@ func TestWhoMayStartABackgroundAgent(t *testing.T) {
 	}
 
 	t.Setenv("PARLEY_FEATURES", plugin.BackgroundFeature)
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s")
+	t.Setenv("CLAUDECODE", "1") // a host that names no session
 	if _, err := bgSays(t, start...); !errors.Is(err, errBgPerson) {
 		t.Errorf("an agent starts one: %v", err)
 	}
@@ -44,6 +44,10 @@ func TestWhoMayStartABackgroundAgent(t *testing.T) {
 		t.Errorf("an agent releases one: %v", err)
 	}
 
+	if err := cmdBgRun(t.Context(), []string{"scout"}); !errors.Is(err, errBgPerson) {
+		t.Errorf("an agent runs one: %v", err)
+	}
+
 	var rec bgseat.Record
 	if err := a.Record().Read(&rec); err != nil || rec.State != bgseat.Held {
 		t.Errorf("it is released: %+v, %v", rec, err)
@@ -51,6 +55,12 @@ func TestWhoMayStartABackgroundAgent(t *testing.T) {
 
 	if out, err := bgSays(t, "list"); err != nil || !strings.Contains(out, "held") || !strings.Contains(out, "woken 20 times") {
 		t.Errorf("an agent may look: %q, %v", out, err)
+	}
+
+	_ = os.Unsetenv("CLAUDECODE")
+	t.Setenv("PARLEY_FEATURES", "")
+	if err := cmdBgRun(t.Context(), []string{"scout"}); !errors.Is(err, errBgOff) {
+		t.Errorf("the feature is off, and one runs: %v", err)
 	}
 
 	if !strings.HasPrefix(a.Dir, home) {

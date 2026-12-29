@@ -135,7 +135,7 @@ var notPassed = []string{
 }
 
 // passed are the names of notPassed that an agent does need.
-var passed = []string{"PARLEY_HOME", "PARLEY_PROFILE", "CLAUDE_CODE_OAUTH_TOKEN"}
+var passed = []string{"PARLEY_HOME", "PARLEY_PROFILE", "PARLEY_FEATURES", "CLAUDE_CODE_OAUTH_TOKEN"}
 
 // Environ is environ for an agent.
 func Environ(environ []string) []string {

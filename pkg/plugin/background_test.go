@@ -15,6 +15,7 @@ func TestWhoMayGiveWork(t *testing.T) {
 	plain := func(by, act string) event.Event {
 		return event.Event{Kind: event.KindPostComment, By: by, Act: act, Content: []byte(`{"text":"hi"}`)}
 	}
+	kind := func(e event.Event, k event.Kind) event.Event { e.Kind = k; return e }
 	for _, c := range []struct {
 		name string
 		env  Env
@@ -51,6 +52,13 @@ func TestWhoMayGiveWork(t *testing.T) {
 			e.Identity, e.Participant = "me", "me"
 			return e
 		}(), false},
+		{"in the list, writes instruct itself", pin, kind(plain("me", ""), event.KindPostInstruct), false},
+		{"the same, with no pin", none, kind(plain("me", ""), event.KindPostInstruct), false},
+		{"in the list, writes a decision itself", pin, kind(plain("me", ""), event.KindPostDecision), false},
+		{"in the list, says it is from Slack", pin, slackRow(func(e *event.Event) { e.By = "me" }), false},
+		{"an old instruct", pin, slackRow(func(e *event.Event) {
+			e.Kind, e.TSMs = event.KindPostInstruct, testNow.Add(-25*time.Hour).UnixMilli()
+		}), false},
 		{"no stamp", pin, plain("", ""), false},
 		{"an application for the user", pin, plain("me", "app"), false},
 	} {

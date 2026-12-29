@@ -176,7 +176,8 @@ once. Only a person starts or resumes one.
 Only your own identity can give it work, and each one that you name with `--from`.
 All sessions with that identity can, also your other agents. The agent can read
 and change the files in its folder, and each member of the channel can read its
-answers.
+answers. It has the environment of the shell that started it, with the tokens
+there.
 
 ```
 post to @scout --> parley --> claude, in a worktree

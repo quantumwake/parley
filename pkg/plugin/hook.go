@@ -326,6 +326,17 @@ func kasOrClaude(in *capture.HookInput) capture.Host {
 // surface it as a hook failure and block); problems go into the context
 // message and the log instead.
 func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) error {
+	if !env.RecordOnly {
+		return runHook(ctx, env, stdin, stdout)
+	}
+
+	// Whatever a path below answers, this agent gets nothing of it.
+	err := runHook(ctx, env, stdin, io.Discard)
+	_, werr := fmt.Fprintln(stdout, "{}")
+	return errors.Join(err, werr)
+}
+
+func runHook(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) error {
 	started := time.Now()
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
@@ -556,9 +567,7 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 		}
 	}
 
-	if env.RecordOnly {
-		out = Output{}
-	} else if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
+	if in.HookEventName == "SessionStart" || in.HookEventName == "UserPromptSubmit" || in.HookEventName == "PreInvocation" {
 		out.AdditionalContext = actingNotice(ctx, env, in.HookEventName != "SessionStart") + out.AdditionalContext + recordMoveNotice(env, moveErr)
 	}
 

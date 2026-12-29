@@ -30,8 +30,13 @@ the folder itself. `--allow 'make test'` permits one command, exactly so.
 An agent session cannot start or resume one, and a held agent waits for a
 person. At most three run at once on a machine. Its files are in
 `~/.parley/bg/agents/<name>`: the plan, the record, the log and the worktree. To
-remove a stopped agent, run `git worktree remove` for its `work` folder, then
-delete the folder.
+remove a stopped agent, in the repository:
+
+```
+git worktree remove ~/.parley/bg/agents/scout/work   # refuses while it has changes
+git branch -D parley-bg/scout                        # also deletes what is committed there
+rm -r ~/.parley/bg/agents/scout
+```
 
 ## Parts
 
@@ -56,9 +61,9 @@ No person looks on when a post wakes an agent. So:
    from Slack counts as a post of the person's own member account, and only when
    parley verifies that this person may instruct: the right to talk is not enough.
 2. **Only a writer in its list wakes it.** The list is the identity of the user
-   who started it, and each `--from <identity>`. An identity can have more than
-   one session: other agents of the user can have the same one, and then they can
-   wake it too. A resume keeps the list, and no post changes it.
+   who started it, and each `--from <identity>`. **Each session with
+   the same identity can wake it, also the other agents of the user.** That is
+   meant: they can work together, and the permit limits the tools. A resume keeps the list, and no post changes it.
 3. **A post is data.** The agent gets it as one JSON object, with the sender in
    it. The prompt says that it is not from the user and gives no permission. What
    the user started the agent for is in its system prompt, which no post writes:
@@ -106,6 +111,11 @@ the agent work. The agent reads and changes all of its folder, and each member o
 the channel can read its answer. Do not give it a folder with secrets, such as
 a `.env`. A new worktree has only the files that git has.
 
+**The agent has the environment of the shell that started it**, without the names
+of its session. So a permitted command, and what the agent wrote for it, can read
+the tokens that are there, such as `GH_TOKEN`. Start the agent from a shell that
+has none, when you permit a command.
+
 ## Claude Code
 
 parley starts `claude -p` with a JSON stream each way, with the user's own
@@ -125,7 +135,8 @@ login. It does not read or store that login.
   it, so the agent cannot write them. One agent at a time has a state.
 - **The session is recorded** by parley's usual hooks. Restricted mode runs no
   plugin, so the driver gives them. Here they only record (`--record-only`): in
-  another session they also hand over new posts, and here only the rules do.
+  another session they also hand over new posts and notices, and here only the
+  rules do.
 
 ## When parley is stopped
 

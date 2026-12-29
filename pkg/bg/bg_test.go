@@ -316,7 +316,8 @@ func TestAWriterThatIsBarredDoesNotWake(t *testing.T) {
 	}
 	rules := seat.Rules{Name: "scout", Session: "s-scout"}
 	for from, want := range map[string]bool{"slack:dana": false, "bo": true} {
-		id := r.say(0, "scout", "do it", func(e *event.Event) { e.Participant = from })
+		// A thread reply in Slack goes to the session.
+		id := r.say(0, "s-scout", "do it", func(e *event.Event) { e.Participant = from })
 		p := r.next(in)
 		if wakes, why := rules.Wakes(p); wakes != want || !wakes && why != "may only talk" {
 			t.Errorf("%s: wakes %v, %q", from, wakes, why)
