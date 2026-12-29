@@ -223,7 +223,7 @@ func TestValueFlagsAreComplete(t *testing.T) {
 			}
 			nameArg := 0
 			switch sel.Sel.Name {
-			case "String", "Int", "Int64", "Duration", "Float64", "Uint":
+			case "String", "Int", "Int64", "Duration", "Float64", "Uint", "Func":
 			case "Var", "StringVar", "IntVar", "DurationVar":
 				nameArg = 1
 			default:

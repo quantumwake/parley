@@ -42,7 +42,8 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	if len(os.Args) == 2 && os.Args[1] == "hook" { // parley records
+	// parley records, and shows the agent nothing: only the rules give it a post.
+	if len(os.Args) == 3 && os.Args[1] == "hook" && os.Args[2] == "--record-only" {
 		var in struct {
 			Event string `json:"hook_event_name"`
 		}
@@ -716,6 +717,11 @@ func TestTheWordsOfTheCommandLine(t *testing.T) {
 	want := "claude -p --input-format stream-json --output-format stream-json --verbose --restricted --strict-mcp-config --settings /state/claude.json --permission-mode acceptEdits --permission-prompts none --resume s --model small --tools Edit,Glob,Grep,NotebookEdit,Read,Write"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+
+	spec.Brief = "what for"
+	if got := strings.Join(seat.Claude{}.Argv(spec, "--resume"), " "); !strings.Contains(got, " --append-system-prompt what for --tools ") {
+		t.Errorf("with a brief: %s", got)
 	}
 
 	spec.Commands = []string{"make test"}

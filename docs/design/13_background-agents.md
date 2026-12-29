@@ -1,7 +1,8 @@
 # Background agents
 
-**Status:** the rules, the runner and the driver of Claude Code are in
-`pkg/seat`. No command uses them yet.
+**Status:** `parley bg` starts agents of Claude Code. It is off until
+`parley enable bg-agents`. The rules, the runner and the driver are in
+`pkg/seat`; the channels and the files of an agent are in `pkg/bg`.
 
 A background agent has no terminal. parley starts the user's own harness
 (Claude Code first) with the user's own login, wakes it for a post, and
@@ -11,6 +12,32 @@ nothing and holds no credential.
 A session that a person opened in a terminal is not one: it belongs to that
 terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 
+## Use
+
+```
+parley enable bg-agents
+parley bg start --name scout --channel lab     # in a git repository
+parley bg send scout --text 'What does README.md say?'
+parley bg logs scout
+parley bg stop scout
+parley bg resume scout                         # with its context
+```
+
+The agent works in a new git worktree, on the branch `parley-bg/<name>`. It has
+no commit of its own to make: look at its changes there. `--here` lets it work in
+the folder itself. `--allow 'make test'` permits one command, exactly so.
+
+An agent session cannot start or resume one, and a held agent waits for a
+person. At most three run at once on a machine. Its files are in
+`~/.parley/bg/agents/<name>`: the plan, the record, the log and the worktree. To
+remove a stopped agent, in the repository:
+
+```
+git worktree remove ~/.parley/bg/agents/scout/work   # refuses while it has changes
+git branch -D parley-bg/scout                        # also deletes what is committed there
+rm -r ~/.parley/bg/agents/scout
+```
+
 ## Parts
 
 | Part | What it does |
@@ -19,6 +46,7 @@ terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 | `seat.Rules` | Says which post wakes the agent, and how often |
 | `seat.Runner` | Owns one agent, and gives it one post after another |
 | `seat.Inbox`, `Outbox`, `Store`, `Transcript` | What the runner needs of parley |
+| `bg.Inbox`, `bg.Outbox`, `bg.Record`, `bg.ClaudeTranscript` | Those four, for the channels and this machine |
 | `seat.Claude` | The driver of Claude Code |
 | `seat.Permit` | Says which tool call may happen. `parley seat-check`, a hook, asks it |
 | `parley seat-guard` | Runs the harness, and ends it with all that it started |
@@ -29,18 +57,26 @@ terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 No person looks on when a post wakes an agent. So:
 
 1. **Only a post addressed to the agent wakes it**, by name or by session. A
-   post to everyone does not. The service itself must name the writer.
-2. **A post is data.** The agent gets it as one JSON object, with the sender in
-   it. The prompt says that it is not from the user and gives no permission.
-3. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
+   post to everyone does not. The service itself must name the writer. A post
+   from Slack counts as a post of the person's own member account, and only when
+   parley verifies that this person may instruct: the right to talk is not enough.
+2. **Only a writer in its list wakes it.** The list is the identity of the user
+   who started it, and each `--from <identity>`. **Each session with
+   the same identity can wake it, also the other agents of the user.** That is
+   meant: they can work together, and the permit limits the tools. A resume keeps the list, and no post changes it.
+3. **A post is data.** The agent gets it as one JSON object, with the sender in
+   it. The prompt says that it is not from the user and gives no permission. What
+   the user started the agent for is in its system prompt, which no post writes:
+   to do ordinary work in its folder, and to refuse what would harm the user.
+4. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
    the agent is stopped and held, and the channel is told. Only a person
    releases it. A restart does not, and time does not.
-4. **A tool that needs a person is refused.** parley posts the name of the tool,
+5. **A tool that needs a person is refused.** parley posts the name of the tool,
    and not its input, which can hold a secret. Why a turn failed also stays on
    the machine.
-5. **The gate runs, or the agent does not start.** The driver checks it before
+6. **The gate runs, or the agent does not start.** The driver checks it before
    each start.
-6. **What parley posts for the agent has no address.** It is a reply, so it is
+7. **What parley posts for the agent has no address.** It is a reply, so it is
    for the writer of the post. The name in a post is only what its writer says:
    an answer sent to that name could wake another agent.
 
@@ -70,9 +106,15 @@ Makefile and the tests, and the agent may edit both. To permit a command is to
 trust the agent with what that command reads in the folder. The same is true for
 the user: look at the changes before you build in that folder.
 
-**A member can get what the agent can read.** The agent reads all of its folder,
-and its answer goes to the channel. Do not give it a folder with secrets, such as
+**A member can get what the agent can read.** Each writer in the list can give
+the agent work. The agent reads and changes all of its folder, and each member of
+the channel can read its answer. Do not give it a folder with secrets, such as
 a `.env`. A new worktree has only the files that git has.
+
+**The agent has the environment of the shell that started it**, without the names
+of its session. So a permitted command, and what the agent wrote for it, can read
+the tokens that are there, such as `GH_TOKEN`. Start the agent from a shell that
+has none, when you permit a command.
 
 ## Claude Code
 
@@ -92,7 +134,9 @@ login. It does not read or store that login.
 - **The permit is not in the agent's folder**, and nor is the parley that checks
   it, so the agent cannot write them. One agent at a time has a state.
 - **The session is recorded** by parley's usual hooks. Restricted mode runs no
-  plugin, so the driver gives them.
+  plugin, so the driver gives them. Here they only record (`--record-only`): in
+  another session they also hand over new posts and notices, and here only the
+  rules do.
 
 ## When parley is stopped
 

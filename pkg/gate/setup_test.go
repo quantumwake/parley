@@ -8,7 +8,7 @@ import (
 // Each line of the list runs while the gates are on, and nothing near it does.
 func TestTheLinesThatSetUpAShell(t *testing.T) {
 	states := []Gates{{}, {GitHubOff: true}, {KubernetesOff: true}, {GitHubOff: true, Contexts: []string{"dev"}}}
-	if len(setupCommands) != 41 {
+	if len(setupCommands) != 35 {
 		t.Errorf("%d commands on the list: is the new one safe?", len(setupCommands))
 	}
 
@@ -50,7 +50,7 @@ func TestTheLinesThatSetUpAShell(t *testing.T) {
 		}
 	}
 
-	for _, c := range []string{"echo x", "printf x", "cat f", "bash -c x", "python3 -c x", "starship init fish", "brew", "brew list"} {
+	for _, c := range []string{"echo x", "printf x", "cat f", "bash -c x", "python3 -c x", "starship init fish", "direnv export bash", "mise activate zsh", "brew", "brew list"} {
 		r := gated1(Gates{GitHubOff: true}, `eval "$(`+c+`)"`)
 		if r.Allow || !strings.Contains(r.Reason, "parley gates off kubernetes") {
 			t.Errorf("%s: %+v", c, r)

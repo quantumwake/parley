@@ -77,6 +77,9 @@ type Env struct {
 	// hook beside this one (hooks/hooks.json), so on Claude Code the hook
 	// is the session's listener and nobody is told to run `parley wait`.
 	Rewake bool
+	// RecordOnly: parley hook --record-only, for a background agent. The hook
+	// records and gives the agent nothing: pkg/seat says which post it gets.
+	RecordOnly bool
 	// Reindex hears when a read rebuilds a channel's work from its posts
 	// (reindex.go). nil, the default, reports nothing: hooks and waits
 	// leave it unset, because their output is an agent's context.
@@ -323,6 +326,17 @@ func kasOrClaude(in *capture.HookInput) capture.Host {
 // surface it as a hook failure and block); problems go into the context
 // message and the log instead.
 func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) error {
+	if !env.RecordOnly {
+		return runHook(ctx, env, stdin, stdout)
+	}
+
+	// Whatever a path below answers, this agent gets nothing of it.
+	err := runHook(ctx, env, stdin, io.Discard)
+	_, werr := fmt.Fprintln(stdout, "{}")
+	return errors.Join(err, werr)
+}
+
+func runHook(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) error {
 	started := time.Now()
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
@@ -369,9 +383,9 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	setProfileHints(in.SessionID, in.CWD)
 	defer setProfileHints("", "")
 	if p := CurrentProfile(); !sameProfile(p, env.Profile) {
-		hookEvent, rewake := env.HookEvent, env.Rewake
+		hookEvent, rewake, recordOnly := env.HookEvent, env.Rewake, env.RecordOnly
 		env = EnvFromProcess()
-		env.HookEvent, env.Rewake = hookEvent, rewake
+		env.HookEvent, env.Rewake, env.RecordOnly = hookEvent, rewake, recordOnly
 	}
 
 	if in.SessionID != "" {
@@ -469,7 +483,12 @@ func Handle(ctx context.Context, env Env, stdin io.Reader, stdout io.Writer) err
 	// have no transcript; the daemon is still what pushes the hook spool.
 	tailTranscript := host == capture.HostClaude || host == capture.HostCodex || host == capture.HostAntigravity
 	held := "" // this turn's held copy (injectTurn)
-	switch in.HookEventName {
+	tells := in.HookEventName
+	if env.RecordOnly && tells != "SessionEnd" {
+		tells = "" // also reads no post, which would count as handled
+	}
+
+	switch tells {
 	case "SessionStart":
 		// A Claude Code session started without parley's rewake hook (an
 		// older plugin, or the hook removed) loses the marker an earlier

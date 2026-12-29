@@ -24,6 +24,11 @@ import (
 // The release check gets the same treatment: no test asks GitHub, and no
 // test starts the detached `upgrade-check` (it would run this test binary).
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "stub-claude" { // bgrun_test.go
+		stubClaude(os.Args[2:])
+		os.Exit(0)
+	}
+
 	defaultDirectory = "http://127.0.0.1:1"
 	plugin.ReleaseAPI = "http://127.0.0.1:1/repos/quantumwake/parley/releases/latest"
 	plugin.UpgradeSpawn = func(plugin.Env) error { return nil }

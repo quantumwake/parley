@@ -76,6 +76,19 @@ next command:   parley --> cache --> member 2`,
 "parley 0.6.0 is released"   (no download, no change)`,
 		Docs: "docs/guides/02_using-parley.md",
 	},
+	BackgroundFeature: {
+		About: []string{
+			"parley bg starts an agent with no terminal, on this machine.",
+			"A post to its name wakes it, and its last message is posted as the answer.",
+			"It is your own claude with your own login, so it counts against your own limits.",
+			"At most three run at once, and only you can start one.",
+		},
+		Diagram: `post to @scout --> parley --> claude, in a worktree
+                     |            |
+  the answer <-------+------------+`,
+		After: "Start one: parley bg start --name scout --channel <channel>",
+		Docs:  "docs/design/13_background-agents.md",
+	},
 	SteFeature: {
 		About: []string{
 			"Agents write their parley posts in ASD-STE100 Simplified Technical English.",

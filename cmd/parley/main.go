@@ -138,6 +138,7 @@ func main() {
 		}
 
 		env.Rewake = hookFlag(os.Args[2:], "--rewake")
+		env.RecordOnly = hookFlag(os.Args[2:], "--record-only")
 		err = plugin.Handle(ctx, env, os.Stdin, os.Stdout)
 	case "listen":
 		err = cmdListen()
@@ -184,6 +185,10 @@ func main() {
 		err = cmdFeatures(os.Args[2:])
 	case "gates":
 		err = cmdGates(os.Args[2:], os.Stdout)
+	case "bg":
+		err = cmdBg(ctx, os.Args[2:], os.Stdout)
+	case "bg-run":
+		err = cmdBgRun(ctx, os.Args[2:])
 	case "enable":
 		err = cmdEnableFeature(os.Args[2:], true)
 	case "disable":
@@ -489,6 +494,14 @@ SETUP
                                   parley gates on|off kubernetes  kubectl, helm
                                   parley gates allow kubernetes --context <name>   only that cluster
                                   a person runs these; they count from the next command
+  parley bg list                agents with no terminal, which a post wakes (parley enable bg-agents first)
+                                  parley bg start --name N --channel C [--channel C2] [--model M]
+                                    [--allow 'make test']  a command that it may run, exactly so; repeatable
+                                    [--from ID]  one more identity whose posts wake it; without it, only yours
+                                    [--here]  work in this folder; without it, in a new git worktree
+                                  parley bg stop|resume|logs <name>; resume keeps the context
+                                  parley bg send <name> --text T   post to it in its first channel
+                                  a person starts and resumes one; it is your own claude, with your login
   parley features               the optional paths, what they do, and whether they are on here
   parley enable <name>          turn one on for this machine; parley disable <name> turns it off
                                   each has a default; parley features shows it
@@ -646,6 +659,7 @@ INTERNAL (called by the Claude Code plugin)
   parley cleanup-conformance [--dry-run]             delete purpose:conformance namespaces only
   parley version [--check]      this build; --check asks GitHub for the newest release now
                                   (parley --version and parley -v are the same)
+  parley bg-run <name>          the process that holds a background agent (parley bg starts it)
   parley upgrade-check          the detached once-a-day release check a hook starts
 
 EXAMPLES

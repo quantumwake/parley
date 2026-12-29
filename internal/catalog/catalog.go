@@ -125,6 +125,7 @@ var Commands = []Command{
 	{Name: "settings enable", Args: "<feature>", Group: GroupSettings, Short: "turn a feature on", Ask: true},
 	{Name: "settings disable", Args: "<feature>", Group: GroupSettings, Short: "turn a feature off", Ask: true},
 	{Name: "gates", Args: "[on|off|allow] [gate]", Group: GroupSettings, Short: "which commands of an agent are checked: github, kubernetes", AskMore: true},
+	{Name: "bg", Args: "<start|list|stop|resume|send|logs>", Group: GroupSettings, Short: "agents with no terminal, which a post wakes", AskMore: true, Advanced: true},
 	{Name: "settings directory", Group: GroupSettings, Short: "the directory and the delivery gates", AskMore: true, Advanced: true},
 
 	// The older spellings.
