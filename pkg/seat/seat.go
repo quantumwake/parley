@@ -37,6 +37,7 @@ type Spec struct {
 	SessionID string
 	Dir       string // the agent works here; absolute
 	Model     string // "" is the harness's own choice
+	Brief     string // what the user started the agent for: a part of its system prompt
 	// Commands are what the agent may run, each exactly as it is here.
 	Commands []string
 	// Parley is this parley's file: it guards the harness and checks its tools.

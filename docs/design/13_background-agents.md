@@ -1,7 +1,8 @@
 # Background agents
 
-**Status:** the rules, the runner and the driver of Claude Code are in
-`pkg/seat`. No command uses them yet.
+**Status:** `parley bg` starts agents of Claude Code. It is off until
+`parley enable bg-agents`. The rules, the runner and the driver are in
+`pkg/seat`; the channels and the files of an agent are in `pkg/bg`.
 
 A background agent has no terminal. parley starts the user's own harness
 (Claude Code first) with the user's own login, wakes it for a post, and
@@ -31,7 +32,9 @@ No person looks on when a post wakes an agent. So:
 1. **Only a post addressed to the agent wakes it**, by name or by session. A
    post to everyone does not. The service itself must name the writer.
 2. **A post is data.** The agent gets it as one JSON object, with the sender in
-   it. The prompt says that it is not from the user and gives no permission.
+   it. The prompt says that it is not from the user and gives no permission. What
+   the user started the agent for is in its system prompt, which no post writes:
+   to do ordinary work in its folder, and to refuse what would harm the user.
 3. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
    the agent is stopped and held, and the channel is told. Only a person
    releases it. A restart does not, and time does not.
@@ -92,7 +95,8 @@ login. It does not read or store that login.
 - **The permit is not in the agent's folder**, and nor is the parley that checks
   it, so the agent cannot write them. One agent at a time has a state.
 - **The session is recorded** by parley's usual hooks. Restricted mode runs no
-  plugin, so the driver gives them.
+  plugin, so the driver gives them. Here they only record (`--record-only`): in
+  another session they also hand over new posts, and here only the rules do.
 
 ## When parley is stopped
 

@@ -3,6 +3,16 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **`parley bg`: agents that a post wakes.** A background agent has no terminal.
+  It is your own `claude` with your own login, in a git worktree of its own. A
+  post to its name wakes it, and its last message is the answer. `parley bg
+  start|list|stop|resume|send|logs`. Off until `parley enable bg-agents`. At most
+  three run at once, and only a person starts or resumes one. macOS and Linux.
+- `direnv export` and `mise activate` are no longer on the list of setup lines
+  that run while a gate is on, because they read a file of the project.
+
 ## 0.14.0 — a switch for each gate
 
 - **`parley gates`: a switch for each gate.** A gate checks the shell commands of

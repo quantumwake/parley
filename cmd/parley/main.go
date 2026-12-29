@@ -138,6 +138,7 @@ func main() {
 		}
 
 		env.Rewake = hookFlag(os.Args[2:], "--rewake")
+		env.RecordOnly = hookFlag(os.Args[2:], "--record-only")
 		err = plugin.Handle(ctx, env, os.Stdin, os.Stdout)
 	case "listen":
 		err = cmdListen()

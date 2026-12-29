@@ -24,6 +24,7 @@ import (
 
 	"github.com/quantumwake/parley/pkg/bg"
 	"github.com/quantumwake/parley/pkg/event"
+	"github.com/quantumwake/parley/pkg/netfence"
 	"github.com/quantumwake/parley/pkg/plugin"
 	"github.com/quantumwake/parley/pkg/profile"
 	bgseat "github.com/quantumwake/parley/pkg/seat"
@@ -75,6 +76,13 @@ func cmdBg(ctx context.Context, args []string, w io.Writer) error {
 	a, plan, err := bgAgent(args[1])
 	if err != nil {
 		return err
+	}
+
+	// The agent belongs to the profile that it was started with, whatever folder
+	// this is run in.
+	if plan.Profile != "" {
+		plugin.SetProfileFlag(plan.Profile)
+		netfence.Set(plugin.CurrentProfile().Policy())
 	}
 
 	if args[0] == "send" {
@@ -360,7 +368,7 @@ func cmdBgRun(ctx context.Context, args []string) error {
 
 	r := &bgseat.Runner{
 		Driver: bgseat.Claude{},
-		Spec: bgseat.Spec{SessionID: plan.Session, Dir: plan.Dir, Model: plan.Model, Commands: plan.Commands,
+		Spec: bgseat.Spec{SessionID: plan.Session, Dir: plan.Dir, Model: plan.Model, Commands: plan.Commands, Brief: bgseat.Brief(plan.Name),
 			Parley: self, State: a.State(), Env: os.Environ(), Log: os.Stderr},
 		Rules:      bgseat.Rules{Name: plan.Name, Session: plan.Session},
 		Inbox:      in,

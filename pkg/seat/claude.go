@@ -183,7 +183,7 @@ func (d Claude) prepare(spec Spec) error {
 	// Restricted mode leaves out parley's plugin, which records a session.
 	hooks := map[string][]any{}
 	for _, event := range recorded {
-		hooks[event] = hook(shellQuote(spec.Parley) + " hook")
+		hooks[event] = hook(shellQuote(spec.Parley) + " hook --record-only")
 	}
 
 	hooks["SessionStart"] = append(hooks["SessionStart"], hook(checkHook(spec, "ready"))...)
@@ -237,6 +237,10 @@ func (d Claude) argv(spec Spec, flag string) []string {
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none", flag, spec.SessionID}
 	if spec.Model != "" {
 		argv = append(argv, "--model", spec.Model)
+	}
+
+	if spec.Brief != "" {
+		argv = append(argv, "--append-system-prompt", spec.Brief)
 	}
 
 	if len(spec.Commands) > 0 {
