@@ -10,8 +10,8 @@ its GitHub release.
   post to its name wakes it, and its last message is the answer. `parley bg
   start|list|stop|resume|send|logs`. Off until `parley enable bg-agents`. At most
   three run at once, and only a person starts or resumes one. macOS and Linux.
-- `direnv export` and `mise activate` are no longer on the list of setup lines
-  that run while a gate is on, because they read a file of the project.
+- While a gate is on, a line that sets up the shell from `direnv export` or
+  `mise activate` is refused: the two read a file of the project.
 
 ## 0.14.0 — a switch for each gate
 

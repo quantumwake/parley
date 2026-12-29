@@ -12,6 +12,27 @@ nothing and holds no credential.
 A session that a person opened in a terminal is not one: it belongs to that
 terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 
+## Use
+
+```
+parley enable bg-agents
+parley bg start --name scout --channel lab     # in a git repository
+parley bg send scout --text 'What does README.md say?'
+parley bg logs scout
+parley bg stop scout
+parley bg resume scout                         # with its context
+```
+
+The agent works in a new git worktree, on the branch `parley-bg/<name>`. It has
+no commit of its own to make: look at its changes there. `--here` lets it work in
+the folder itself. `--allow 'make test'` permits one command, exactly so.
+
+An agent session cannot start or resume one, and a held agent waits for a
+person. At most three run at once on a machine. Its files are in
+`~/.parley/bg/agents/<name>`: the plan, the record, the log and the worktree. To
+remove a stopped agent, run `git worktree remove` for its `work` folder, then
+delete the folder.
+
 ## Parts
 
 | Part | What it does |
@@ -20,6 +41,7 @@ terminal. It is woken as before (`docs/architecture/04_hooks-and-tools.md`).
 | `seat.Rules` | Says which post wakes the agent, and how often |
 | `seat.Runner` | Owns one agent, and gives it one post after another |
 | `seat.Inbox`, `Outbox`, `Store`, `Transcript` | What the runner needs of parley |
+| `bg.Inbox`, `bg.Outbox`, `bg.Record`, `bg.ClaudeTranscript` | Those four, for the channels and this machine |
 | `seat.Claude` | The driver of Claude Code |
 | `seat.Permit` | Says which tool call may happen. `parley seat-check`, a hook, asks it |
 | `parley seat-guard` | Runs the harness, and ends it with all that it started |
