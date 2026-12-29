@@ -164,6 +164,23 @@ parley --once a day--> GitHub releases
 
 More: [using parley](02_using-parley.md).
 
+## bg-agents
+
+Default off. This machine only.
+
+`parley bg` starts an agent that has no terminal. A post to its name wakes it,
+and parley posts its last message as the answer. The agent is your own `claude`
+with your own login, so it counts against your own limits. At most three run at
+once. Only a person starts or resumes one.
+
+```
+post to @scout --> parley --> claude, in a worktree
+                     |            |
+  the answer <-------+------------+
+```
+
+More: [background agents](../design/13_background-agents.md).
+
 ## The gates
 
 A gate is not a feature. `parley gates` shows the two, and only a person changes

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // MaxAgents is how many background agents run at once on a machine.
@@ -61,11 +62,14 @@ func (h Home) Agents() ([]Agent, error) {
 	return all, nil
 }
 
-// Record, Inbox and Outbox are the files of the runner. State is the folder of
+// Plan is what a person asked for. Record, Inbox and Outbox are the files of the runner. State is the folder of
 // the driver. Work is where the agent works when it has a worktree of its own.
 func (a Agent) Record() File  { return File(filepath.Join(a.Dir, "record.json")) }
 func (a Agent) Inbox() File   { return File(filepath.Join(a.Dir, "inbox.json")) }
 func (a Agent) Outbox() File  { return File(filepath.Join(a.Dir, "outbox.json")) }
+func (a Agent) Plan() File    { return File(filepath.Join(a.Dir, "plan.json")) }
+func (a Agent) PID() File     { return File(filepath.Join(a.Dir, "pid.json")) }
+func (a Agent) Log() string   { return filepath.Join(a.Dir, "log") }
 func (a Agent) State() string { return filepath.Join(a.Dir, "state") }
 func (a Agent) Work() string  { return filepath.Join(a.Dir, "work") }
 
@@ -77,6 +81,15 @@ func (h Home) Claim(a Agent) (release func(), err error) {
 	}
 
 	own, err := lockFile(filepath.Join(a.Dir, "lock"))
+	for range 20 { // Runs has it for a moment
+		if !errors.Is(err, errLocked) {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
+		own, err = lockFile(filepath.Join(a.Dir, "lock"))
+	}
+
 	if errors.Is(err, errLocked) {
 		return nil, fmt.Errorf("%w: %s", ErrRuns, a.Name)
 	}

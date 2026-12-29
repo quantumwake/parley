@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/quantumwake/parley/pkg/seat"
 )
@@ -72,7 +73,10 @@ func (f File) Write(v any) (err error) {
 }
 
 // Record keeps the record of an agent in a file.
-type Record struct{ File File }
+type Record struct {
+	File File
+	Log  func(line string) // gets each change of what the agent does; nil drops it
+}
 
 // Load implements seat.Store.
 func (r Record) Load(context.Context) (rec seat.Record, err error) {
@@ -81,4 +85,46 @@ func (r Record) Load(context.Context) (rec seat.Record, err error) {
 }
 
 // Save implements seat.Store.
-func (r Record) Save(_ context.Context, rec seat.Record) error { return r.File.Write(rec) }
+func (r Record) Save(_ context.Context, rec seat.Record) error {
+	if r.Log != nil {
+		var was seat.Record
+		if err := r.File.Read(&was); err != nil {
+			return err
+		}
+
+		for _, line := range changes(was, rec) {
+			r.Log(line)
+		}
+	}
+
+	return r.File.Write(rec)
+}
+
+// changes says what is new in rec, for the log. The text of a post stays out.
+func changes(was, rec seat.Record) (lines []string) {
+	if rec.Working != nil && (was.Working == nil || was.Working.ID != rec.Working.ID) {
+		p := rec.Working
+		lines = append(lines, fmt.Sprintf("works on the post %s of %.64q in %.64q", p.ID, p.From, p.Channel))
+	}
+
+	if rec.Trouble != was.Trouble {
+		lines = append(lines, fmt.Sprintf("the turn failed: %.300q", rec.Trouble))
+	}
+
+	for _, m := range rec.Out {
+		if !slices.ContainsFunc(was.Out, func(o seat.Message) bool { return o.ID == m.ID }) {
+			lines = append(lines, fmt.Sprintf("to post: %s, %d bytes, as %s", m.Kind, len(m.Text), m.ID))
+		}
+	}
+
+	if rec.State != was.State && rec.State != seat.Working {
+		line := string(rec.State)
+		if rec.Reason != "" {
+			line += fmt.Sprintf(": %.300q", rec.Reason)
+		}
+
+		lines = append(lines, line)
+	}
+
+	return lines
+}

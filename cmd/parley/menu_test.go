@@ -126,7 +126,7 @@ func TestEveryCommandIsListed(t *testing.T) {
 		t.Fatal("cannot find the commands in main.go")
 	}
 
-	internal := []string{"hook", "listen", "console", "conversation", "daemon", "cleanup-conformance", "fakedir", "presence", "mcp", "upgrade-check"}
+	internal := []string{"hook", "listen", "console", "conversation", "daemon", "cleanup-conformance", "fakedir", "presence", "mcp", "upgrade-check", "bg-run"}
 	for _, m := range regexp.MustCompile(`(?m)^	case "([a-z-]+)"(.*):$`).FindAllStringSubmatch(body, -1) {
 		names := []string{m[1]}
 		if m[1] == "create" { // the channel commands share one line; elsewhere the others are other spellings

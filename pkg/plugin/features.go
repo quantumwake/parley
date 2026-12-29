@@ -72,6 +72,7 @@ var Features = []Feature{
 	{"ticket-cache", "reuse a grant ticket until it expires, instead of minting one per command", true, true},
 	{"daemon-relay", "a short command reuses the session daemon's open connection to the member, through a local socket (leave off)", false, false},
 	{"upgrade-check", "once a day, ask GitHub whether a newer parley is released and say so (never upgrades by itself)", true, false},
+	{BackgroundFeature, "parley bg: agents with no terminal, which a post wakes, with your own claude login", false, false},
 	{SteFeature, "agents write their parley posts in ASD-STE100 Simplified Technical English (best set per project)", false, true},
 }
 
@@ -79,6 +80,9 @@ var Features = []Feature{
 // before `parley gates` (commandgates.go). It is no feature now: parley enable and
 // parley disable take it and change the gate.
 const GitHubGateFeature = "github-gate"
+
+// BackgroundFeature is the name of the switch of background agents (parley bg).
+const BackgroundFeature = "bg-agents"
 
 // SteFeature is the name of the writing standard switch (ste.go).
 const SteFeature = "ste"
