@@ -303,3 +303,25 @@ func TestRecordSurvives(t *testing.T) {
 		t.Fatalf("left %v", left)
 	}
 }
+
+func TestAWriterThatIsBarredDoesNotWake(t *testing.T) {
+	r := newRoom(t, "a")
+	in := r.inbox()
+	in.Bar = func(e event.Event) string {
+		if e.Participant == "slack:dana" {
+			return "may only talk"
+		}
+
+		return ""
+	}
+	rules := seat.Rules{Name: "scout", Session: "s-scout"}
+	for from, want := range map[string]bool{"slack:dana": false, "bo": true} {
+		id := r.say(0, "scout", "do it", func(e *event.Event) { e.Participant = from })
+		p := r.next(in)
+		if wakes, why := rules.Wakes(p); wakes != want || !wakes && why != "may only talk" {
+			t.Errorf("%s: wakes %v, %q", from, wakes, why)
+		}
+
+		r.done(in, id)
+	}
+}

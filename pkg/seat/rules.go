@@ -21,6 +21,8 @@ type Post struct {
 	// Member says that the service itself named Identity as the writer, and
 	// that it may write in the channel. A name in the row alone is a claim.
 	Member bool
+	// Barred is why the writer may give no work, "" when nothing says so.
+	Barred string
 }
 
 // postID is an id that says nothing in a prompt: its writer chose it.
@@ -58,6 +60,8 @@ func (r Rules) Wakes(p Post) (bool, string) {
 		return false, "it is the agent's own"
 	case !p.Member:
 		return false, "its writer is not a member that the service vouches for"
+	case p.Barred != "":
+		return false, p.Barred
 	}
 
 	return true, ""

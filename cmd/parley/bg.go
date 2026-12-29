@@ -346,7 +346,7 @@ func cmdBgRun(ctx context.Context, args []string) error {
 		}
 	}
 
-	in := &bg.Inbox{Store: st, Channels: plan.Channels, File: a.Inbox(), Log: log}
+	in := &bg.Inbox{Store: st, Channels: plan.Channels, File: a.Inbox(), Log: log, Bar: plugin.BarFromWork(env)}
 	if err := in.Open(ctx); err != nil {
 		return err
 	}

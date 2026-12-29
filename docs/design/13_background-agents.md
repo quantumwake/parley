@@ -52,7 +52,9 @@ delete the folder.
 No person looks on when a post wakes an agent. So:
 
 1. **Only a post addressed to the agent wakes it**, by name or by session. A
-   post to everyone does not. The service itself must name the writer.
+   post to everyone does not. The service itself must name the writer. A post
+   from Slack wakes it only when parley verifies that the person may instruct:
+   the right to talk is not enough.
 2. **A post is data.** The agent gets it as one JSON object, with the sender in
    it. The prompt says that it is not from the user and gives no permission. What
    the user started the agent for is in its system prompt, which no post writes:

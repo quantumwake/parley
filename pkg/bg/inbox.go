@@ -33,6 +33,8 @@ type Inbox struct {
 	Channels []Channel
 	File     File
 	Log      func(line string) // nil drops it
+	// Bar says why the writer of a row may give no work, "" when they may.
+	Bar func(event.Event) string
 
 	poll, patience time.Duration // tests shorten them
 	at             *inboxState
@@ -147,6 +149,10 @@ func (in *Inbox) look(ctx context.Context, ch Channel) (post seat.Post, found bo
 
 		if err == nil && e.IsPost() && (e.To != "" || len(e.CC) > 0) {
 			post = postOf(e, ch)
+			if in.Bar != nil {
+				post.Barred = in.Bar(e)
+			}
+
 			in.at.Next[ch.ID] = pos
 			in.at.Given = &given{Post: post, ID: ch.ID, Pos: pos}
 			return post, true, in.File.Write(in.at)
