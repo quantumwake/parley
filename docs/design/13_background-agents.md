@@ -106,6 +106,10 @@ Makefile and the tests, and the agent may edit both. To permit a command is to
 trust the agent with what that command reads in the folder. The same is true for
 the user: look at the changes before you build in that folder.
 
+Such a command runs as the user, so it can also write outside the folder. A broad
+one can change the agent's own plan, with the list of who wakes it, and that
+counts from the next resume. Permit narrow commands.
+
 **A member can get what the agent can read.** Each writer in the list can give
 the agent work. The agent reads and changes all of its folder, and each member of
 the channel can read its answer. Do not give it a folder with secrets, such as
