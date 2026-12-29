@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quantumwake/parley/pkg/bg"
 	"github.com/quantumwake/parley/pkg/plugin"
@@ -114,5 +117,67 @@ func TestTheLogOfAnAgentCannotDriveTheTerminal(t *testing.T) {
 func TestNewUUID(t *testing.T) {
 	if id := newUUID(); !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id) || id == newUUID() {
 		t.Error(id)
+	}
+}
+
+func TestWhoIsInTheListOfAnAgent(t *testing.T) {
+	home := gatesMachine(t)
+	t.Setenv("PARLEY_FEATURES", plugin.BackgroundFeature)
+	t.Setenv("STATEFS_AI_STORE", "file:"+filepath.Join(home, "store"))
+	t.Setenv("STATEFS_AI_DATA", filepath.Join(home, "data"))
+	t.Setenv("STATEFS_AI_CONFIG", filepath.Join(home, "config.json"))
+	t.Setenv("STATEFS_KEY_FILE", filepath.Join(home, "no-key"))
+	start := []string{"start", "--name", "scout", "--channel", "lab"}
+	for name, why := range map[string]string{"acme.slack-gateway-acme": "is a Slack gateway", "@bo": "is not the name of an identity"} {
+		if _, err := bgSays(t, append(start, "--from", name)...); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("--from %s: %v", name, err)
+		}
+	}
+
+	// With no identity of the user, nobody is known who could wake it.
+	if _, err := bgSays(t, start...); err == nil || !strings.Contains(err.Error(), "no identity of yours can wake the agent") {
+		t.Errorf("no identity: %v", err)
+	}
+
+	if all, err := bgHome().Agents(); err != nil || len(all) != 0 {
+		t.Errorf("a refused start left %v, %v", all, err)
+	}
+}
+
+// A run that has just begun has the lock, and the file still has the number of
+// the run before, which another process can have by now.
+func TestStopSignalsOnlyTheAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("background agents do not run there")
+	}
+
+	gatesMachine(t)
+	a, _ := bgHome().Agent("scout")
+	release, err := bgHome().Claim(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer release()
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	ended := make(chan error, 1)
+	go func() { ended <- other.Wait() }()
+	defer func() { _ = other.Process.Kill() }()
+	if err := errors.Join(a.Plan().Write(bgPlan{Name: "scout"}), a.PID().Write(other.Process.Pid)); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := bgSays(t, "stop", "scout"); err == nil || !strings.Contains(err.Error(), "is starting") {
+		t.Errorf("%q, %v", out, err)
+	}
+
+	select {
+	case err := <-ended:
+		t.Fatalf("the other process got the signal: %v", err)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
