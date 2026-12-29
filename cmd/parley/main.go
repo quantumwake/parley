@@ -497,6 +497,7 @@ SETUP
   parley bg list                agents with no terminal, which a post wakes (parley enable bg-agents first)
                                   parley bg start --name N --channel C [--channel C2] [--model M]
                                     [--allow 'make test']  a command that it may run, exactly so; repeatable
+                                    [--from ID]  one more identity whose posts wake it; without it, only yours
                                     [--here]  work in this folder; without it, in a new git worktree
                                   parley bg stop|resume|logs <name>; resume keeps the context
                                   parley bg send <name> --text T   post to it in its first channel

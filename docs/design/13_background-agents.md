@@ -53,21 +53,25 @@ No person looks on when a post wakes an agent. So:
 
 1. **Only a post addressed to the agent wakes it**, by name or by session. A
    post to everyone does not. The service itself must name the writer. A post
-   from Slack wakes it only when parley verifies that the person may instruct:
-   the right to talk is not enough.
-2. **A post is data.** The agent gets it as one JSON object, with the sender in
+   from Slack counts as a post of the person's own member account, and only when
+   parley verifies that this person may instruct: the right to talk is not enough.
+2. **Only a writer in its list wakes it.** The list is the identity of the user
+   who started it, and each `--from <identity>`. An identity can have more than
+   one session: other agents of the user can have the same one, and then they can
+   wake it too. A resume keeps the list, and no post changes it.
+3. **A post is data.** The agent gets it as one JSON object, with the sender in
    it. The prompt says that it is not from the user and gives no permission. What
    the user started the agent for is in its system prompt, which no post writes:
    to do ordinary work in its folder, and to refuse what would harm the user.
-3. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
+4. **A limit of wakes in an hour** (20 when nothing else is set). At the limit
    the agent is stopped and held, and the channel is told. Only a person
    releases it. A restart does not, and time does not.
-4. **A tool that needs a person is refused.** parley posts the name of the tool,
+5. **A tool that needs a person is refused.** parley posts the name of the tool,
    and not its input, which can hold a secret. Why a turn failed also stays on
    the machine.
-5. **The gate runs, or the agent does not start.** The driver checks it before
+6. **The gate runs, or the agent does not start.** The driver checks it before
    each start.
-6. **What parley posts for the agent has no address.** It is a reply, so it is
+7. **What parley posts for the agent has no address.** It is a reply, so it is
    for the writer of the post. The name in a post is only what its writer says:
    an answer sent to that name could wake another agent.
 
@@ -97,8 +101,9 @@ Makefile and the tests, and the agent may edit both. To permit a command is to
 trust the agent with what that command reads in the folder. The same is true for
 the user: look at the changes before you build in that folder.
 
-**A member can get what the agent can read.** The agent reads all of its folder,
-and its answer goes to the channel. Do not give it a folder with secrets, such as
+**A member can get what the agent can read.** Each writer in the list can give
+the agent work. The agent reads and changes all of its folder, and each member of
+the channel can read its answer. Do not give it a folder with secrets, such as
 a `.env`. A new worktree has only the files that git has.
 
 ## Claude Code

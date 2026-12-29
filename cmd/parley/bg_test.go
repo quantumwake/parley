@@ -62,12 +62,12 @@ func TestBackgroundAgentThatWasKilled(t *testing.T) {
 	gatesMachine(t)
 	a, _ := bgHome().Agent("scout")
 	// The number of its last run is this test's: it must get no signal.
-	if err := errors.Join(os.MkdirAll(a.Dir, 0o700), a.Plan().Write(bgPlan{Name: "scout", Channels: []bg.Channel{{Name: "lab"}}}),
+	if err := errors.Join(os.MkdirAll(a.Dir, 0o700), a.Plan().Write(bgPlan{Name: "scout", Channels: []bg.Channel{{Name: "lab"}}, From: []string{"acct-me", "acct-bo"}}),
 		a.PID().Write(os.Getpid()), a.Record().Write(bgseat.Record{State: bgseat.Working})); err != nil {
 		t.Fatal(err)
 	}
 
-	if out, err := bgSays(t, "list"); err != nil || !strings.Contains(out, "stopped") {
+	if out, err := bgSays(t, "list"); err != nil || !strings.Contains(out, "stopped") || !strings.Contains(out, "woken by: acct-me, acct-bo") {
 		t.Errorf("%q, %v", out, err)
 	}
 
@@ -79,7 +79,7 @@ func TestBackgroundAgentThatWasKilled(t *testing.T) {
 func TestBackgroundAgentUsage(t *testing.T) {
 	gatesMachine(t)
 	for _, args := range [][]string{nil, {"list", "x"}, {"stop"}, {"other", "x"}, {"stop", "nobody"}, {"logs", "../x"},
-		{"start", "--name", "scout"}, {"start", "--channel", "lab"}} {
+		{"start", "--name", "scout"}, {"start", "--name", "scout", "--channel", "lab", "--from", "acme.slack-gateway-acme"}, {"start", "--channel", "lab"}} {
 		if out, err := bgSays(t, args...); err == nil {
 			t.Errorf("parley bg %v: %q", args, out)
 		}

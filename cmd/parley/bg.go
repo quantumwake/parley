@@ -49,9 +49,19 @@ type bgPlan struct {
 	Dir      string       `json:"dir"`
 	Repo     string       `json:"repo,omitempty"` // whose worktree Dir is; "" with --here
 	Channels []bg.Channel `json:"channels"`
+	From     []string     `json:"from"` // the identities that can wake it
 	Commands []string     `json:"commands,omitempty"`
 	Model    string       `json:"model,omitempty"`
 	Profile  string       `json:"profile,omitempty"`
+}
+
+func (p bgPlan) channelNames() string {
+	names := make([]string, len(p.Channels))
+	for i, c := range p.Channels {
+		names[i] = c.Name
+	}
+
+	return strings.Join(names, ", ")
 }
 
 func bgHome() bg.Home { return bg.Home(filepath.Join(profile.Home(), "bg")) }
@@ -138,20 +148,21 @@ func bgMayStart() error {
 
 func bgStart(ctx context.Context, args []string, w io.Writer) error {
 	var plan bgPlan
-	var channels []string
+	var channels, from []string
 	fs := flag.NewFlagSet("bg start", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&plan.Name, "name", "", "")
 	fs.StringVar(&plan.Model, "model", "", "")
 	here := fs.Bool("here", false, "")
 	fs.Func("channel", "", func(s string) error { channels = append(channels, s); return nil })
+	fs.Func("from", "", func(s string) error { from = append(from, s); return plugin.WriterName(s) })
 	fs.Func("allow", "", func(s string) error { plan.Commands = append(plan.Commands, s); return nil })
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	if fs.NArg() > 0 || plan.Name == "" || len(channels) == 0 {
-		return errors.New("usage: parley bg start --name <name> --channel <channel> [--allow <command>] [--here] [--model <model>]")
+		return errors.New("usage: parley bg start --name <name> --channel <channel> [--from <identity>] [--allow <command>] [--here] [--model <model>]")
 	}
 
 	if err := bgMayStart(); err != nil {
@@ -171,6 +182,18 @@ func bgStart(ctx context.Context, args []string, w io.Writer) error {
 	st, err := plugin.StoreFromEnv(env)
 	if err != nil {
 		return err
+	}
+
+	own := plugin.Author(env)
+	if err := plugin.WriterName(own); err != nil {
+		return fmt.Errorf("no identity of yours can wake the agent: %w", err)
+	}
+
+	plan.From = []string{own}
+	for _, name := range from {
+		if !slices.Contains(plan.From, name) {
+			plan.From = append(plan.From, name)
+		}
 	}
 
 	for _, name := range channels {
@@ -277,12 +300,9 @@ func bgSpawn(ctx context.Context, a bg.Agent, plan bgPlan, w io.Writer) error {
 	go func() { ended <- cmd.Wait() }()
 	for wait := time.After(bgStartWait); ; {
 		if b, err := os.ReadFile(a.Log()); err == nil && int64(len(b)) > begin && bytes.Contains(b[begin:], []byte(bgReady)) {
-			names := make([]string, len(plan.Channels))
-			for i, c := range plan.Channels {
-				names[i] = c.Name
-			}
-
-			fmt.Fprintf(w, "%s is ready. A post to %s in %s wakes it.\nIt works in %s\n", a.Name, a.Name, strings.Join(names, ", "), plan.Dir)
+			fmt.Fprintf(w, "%s is ready. A post to %s in %s wakes it.\n", a.Name, a.Name, plan.channelNames())
+			fmt.Fprintf(w, "Who can give it work: %s. That is each session with one of these identities.\n", strings.Join(plan.From, ", "))
+			fmt.Fprintf(w, "It can read and change the files in %s\nIts answers go to the channel, so each member can read them.\n", plan.Dir)
 			fmt.Fprintf(w, "See what it does: parley bg logs %s. Stop it: parley bg stop %s\n", a.Name, a.Name)
 			return nil
 		}
@@ -346,7 +366,7 @@ func cmdBgRun(ctx context.Context, args []string) error {
 		}
 	}
 
-	in := &bg.Inbox{Store: st, Channels: plan.Channels, File: a.Inbox(), Log: log, Bar: plugin.BarFromWork(env)}
+	in := &bg.Inbox{Store: st, Channels: plan.Channels, File: a.Inbox(), Log: log, Bar: plugin.BarFromWork(env, plan.From)}
 	if err := in.Open(ctx); err != nil {
 		return err
 	}
@@ -441,12 +461,7 @@ func bgList(w io.Writer) error {
 			state = "stopped" // it was killed, so it could not say so
 		}
 
-		names := make([]string, len(plan.Channels))
-		for i, c := range plan.Channels {
-			names[i] = c.Name
-		}
-
-		fmt.Fprintf(w, "%-16s %-8s %s\n%17s%s\n", a.Name, state, strings.Join(names, ", "), "", plan.Dir)
+		fmt.Fprintf(w, "%-16s %-8s %s\n%17swoken by: %s\n%17s%s\n", a.Name, state, plan.channelNames(), "", strings.Join(plan.From, ", "), "", plan.Dir)
 		if rec.Reason != "" {
 			fmt.Fprintf(w, "%17s%.300q\n", "", rec.Reason)
 		}

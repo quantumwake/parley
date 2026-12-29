@@ -9,7 +9,8 @@ its GitHub release.
   It is your own `claude` with your own login, in a git worktree of its own. A
   post to its name wakes it, and its last message is the answer. `parley bg
   start|list|stop|resume|send|logs`. Off until `parley enable bg-agents`. At most
-  three run at once, and only a person starts or resumes one. macOS and Linux.
+  three run at once, and only a person starts or resumes one. Only your own
+  identity can wake it, and each one that you name with `--from`. macOS and Linux.
 - While a gate is on, a line that sets up the shell from `direnv export` or
   `mise activate` is refused: the two read a file of the project.
 

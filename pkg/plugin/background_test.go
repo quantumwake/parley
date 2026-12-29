@@ -7,10 +7,13 @@ import (
 	"github.com/quantumwake/parley/pkg/event"
 )
 
-func TestWhoFromSlackMayGiveWork(t *testing.T) {
+func TestWhoMayGiveWork(t *testing.T) {
 	pin, none := pinned(t).env, pinEnv(t)
 	right := func(r string) func(*event.Event) {
 		return func(e *event.Event) { withSlack(e, `{"member":"dana","right":"`+r+`"}`) }
+	}
+	plain := func(by, act string) event.Event {
+		return event.Event{Kind: event.KindPostComment, By: by, Act: act, Content: []byte(`{"text":"hi"}`)}
 	}
 	for _, c := range []struct {
 		name string
@@ -34,11 +37,33 @@ func TestWhoFromSlackMayGiveWork(t *testing.T) {
 		{"another writer says it is Slack", pin, slackRow(func(e *event.Event) { e.By = "player-two" }), false},
 		{"a day old", pin, slackRow(func(e *event.Event) { e.TSMs = testNow.Add(-25 * time.Hour).UnixMilli() }), false},
 		{"no pin", none, slackRow(nil), false},
-		{"not from Slack", pin, event.Event{Kind: event.KindPostComment, By: "acct-bo", Participant: "bo", Content: []byte(`{"text":"hi"}`)}, true},
-		{"not from Slack, no pin", none, event.Event{Kind: event.KindPostComment, By: "acct-bo", Content: []byte(`{"text":"hi"}`)}, true},
+		{"may instruct, and is not in the list", pin, slackRow(func(e *event.Event) { withSlack(e, `{"member":"eve","right":"instruct"}`) }), false},
+		{"another account, with the name of one in the list", pin, slackRow(func(e *event.Event) {
+			withSlack(e, `{"member":"eve","right":"instruct"}`)
+			e.Participant, e.Identity = "slack:dana", "dana"
+		}), false},
+		{"the user", pin, plain("me", ""), true},
+		{"the user, no pin", none, plain("me", ""), true},
+		{"in the list", pin, plain("acct-bo", ""), true},
+		{"not in the list", pin, plain("eve", ""), false},
+		{"not in the list, and says it is the user", pin, func() event.Event {
+			e := plain("eve", "")
+			e.Identity, e.Participant = "me", "me"
+			return e
+		}(), false},
+		{"no stamp", pin, plain("", ""), false},
+		{"an application for the user", pin, plain("me", "app"), false},
 	} {
-		if why := BarFromWork(c.env)(c.row); (why == "") != c.may {
+		if why := BarFromWork(c.env, []string{"me", "acct-bo", "dana", testGW})(c.row); (why == "") != c.may {
 			t.Errorf("%s: %q", c.name, why)
+		}
+	}
+}
+
+func TestWriterName(t *testing.T) {
+	for name, ok := range map[string]bool{"acct-bo-1": true, "acme.dana": true, "": false, "@bo": false, "a b": false, testGW: false, testGW2: false} {
+		if err := WriterName(name); (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
 		}
 	}
 }
