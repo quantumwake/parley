@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.15.0 — agents that a post wakes
 
 - **`parley bg`: agents that a post wakes.** A background agent has no terminal.
   It is your own `claude` with your own login, in a git worktree of its own. A
