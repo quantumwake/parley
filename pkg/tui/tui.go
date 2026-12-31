@@ -290,6 +290,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "e":
 			if m.view == viewControls && m.cursor == 0 {
 				m.editing, m.handle, m.flash = true, plugin.Participant(m.env), ""
+				m.guideOpen = false // the name is typed in the list
 			}
 			return m, nil
 		case " ", "space":

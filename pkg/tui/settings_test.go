@@ -116,3 +116,19 @@ func TestTheMessageGoesWithItsLine(t *testing.T) {
 		t.Errorf("it still says %q", f)
 	}
 }
+
+// The name is typed in the list, so an edit from the whole guide goes back to
+// it. In a small window the row must be there too.
+func TestTheTypedNameShows(t *testing.T) {
+	t.Setenv("PARLEY_HOME", t.TempDir())
+	for _, height := range []int{0, 24, 9} {
+		var m tea.Model = model{view: viewControls, width: 80, height: height}
+		for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune("e")}, {Type: tea.KeyRunes, Runes: []rune("zed")}} {
+			m, _ = m.Update(k)
+		}
+
+		if out := visible(m.View()); !strings.Contains(out, "zed█") {
+			t.Errorf("height %d: the typed name does not show:\n%s", height, out)
+		}
+	}
+}
