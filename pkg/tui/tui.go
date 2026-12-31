@@ -10,7 +10,7 @@
 //	              in use, the names: make, use, sign in and out, organizations, who acts
 //	              (identities.go, account.go, newprofile.go)
 //	3 SESSIONS    who is on this machine and what each is doing (center.go)
-//	4 SETTINGS    the handle and the optional paths (center.go)
+//	4 SETTINGS    the name, the features and the gates (settings.go)
 //
 // Each part of a screen is in a box (frame.go).
 //
@@ -83,7 +83,12 @@ type model struct {
 	editing bool        // typing a name
 	handle  string      // what has been typed
 	flash   string      // what just happened, said once
-	reindex string      // a post's read rebuilding the channel's work, while it runs (compose.go)
+
+	top       int  // the first line of the settings list that shows (settings.go)
+	guideOpen bool // the whole guide of a setting is in front
+	guideTop  int  // its first line that shows
+
+	reindex string // a post's read rebuilding the channel's work, while it runs (compose.go)
 
 	setup    Setup                   // what making a profile needs from cmd/parley (newprofile.go)
 	help1    func(cmd string) string // one command's help lines
@@ -271,6 +276,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		if m.view == viewControls && m.guideOpen {
+			if next, ok := m.guideKey(msg); ok {
+				return next, nil
+			}
+		}
+
 		switch msg.String() {
 		case "1", "2", "3", "4":
 			return m.goTab(int(msg.String()[0] - '1'))
@@ -366,11 +377,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor > 0 {
 				m.cursor--
 			}
+
+			if m.view == viewControls {
+				return m.settingsMoved(), nil
+			}
 		case "down", "j":
 			if m.cursor+1 < m.rowCount() {
 				m.cursor++
 			}
+
+			if m.view == viewControls {
+				return m.settingsMoved(), nil
+			}
 		case "enter":
+			if m.view == viewControls {
+				m.guideOpen, m.guideTop = true, 0
+				return m, nil
+			}
+
 			if m.view == viewIdentities {
 				return m.identityEnter()
 			}
@@ -438,12 +462,7 @@ func (m model) View() string {
 		body = box("Sessions on this machine", seatsHint(m.seats), seatsPanel(m.seats, m.cursor, width)+"\n"+
 			dim.Render("  a session with no name posts as this machine's identity: 4, then e"), width)
 	case m.view == viewControls:
-		inner := controlsPanel(m.env, workDir(), m.cursor, width)
-		if m.editing {
-			inner += "\n" + amber.Render("  name: ") + m.handle + invert.Render(" ") + dim.Render("   enter to set · esc to cancel")
-		}
-
-		body = box("Settings", "this session's name, and the features", inner, width)
+		body = m.settingsScreen(workDir(), width)
 	case m.view == viewIdentities:
 		body = m.accountsScreen(width)
 		if m.galactic && m.cursor < len(m.ids) && !m.as.orgsOpen {
@@ -561,8 +580,10 @@ func (m model) statusBar(width int) string {
 		keys = " /" + m.filter + "█"
 	case m.editing:
 		keys = " typing a name · enter to set · esc to cancel"
+	case m.view == viewControls && m.guideOpen:
+		keys = " j/k scroll · space on/off · esc goes back"
 	case m.view == viewControls:
-		keys = " space: machine · p: project · e edits the name · tab/1-4 tabs · ? help · q quit"
+		keys = " space on/off · p for this project · enter: more · e edits the name · ? help · q quit"
 	case m.view == viewList:
 		keys = " enter opens · + join · - leave · / filters · : commands · ? help · q quit"
 	case m.view == viewIdentities && m.as.busy != "":
@@ -581,6 +602,7 @@ func (m model) statusBar(width int) string {
 // goTab puts tab i in front, with what it shows read again.
 func (m model) goTab(i int) (tea.Model, tea.Cmd) {
 	m.view, m.cursor, m.flash = tabOrder[i], 0, ""
+	m.top, m.guideOpen = 0, false
 	switch m.view {
 	case viewSeats:
 		m.seats = plugin.Seats(m.env)

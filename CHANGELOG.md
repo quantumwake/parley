@@ -3,6 +3,13 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- **The SETTINGS tab of `parley tui` stays still.** The arrow keys no longer move
+  the list. The whole row that you are on is highlighted, and it is always on the
+  screen, also in a small window. Its text is in a box below the list. Enter shows
+  all of that text.
+
 ## 0.15.0 — agents that a post wakes
 
 - **`parley bg`: agents that a post wakes.** A background agent has no terminal.
