@@ -46,12 +46,18 @@ jobs:
         with: { go-version: '1.25' }
       - name: vet
         run: go vet ./...
+      # Coverage is the part of parley's own code that any test runs, also a
+      # test of another package. The e2e programs, the examples, the scripts
+      # and the test helpers are tests themselves, so they are not counted.
       - name: test (race + coverage)
-        run: go run ./internal/testcount -race -covermode=atomic -coverprofile=coverage.out ./...
+        run: |
+          own=$(go list ./... | grep -vE '/(test|examples|scripts)/|/(storetest|seattest)$' | paste -sd, -)
+          go run ./internal/testcount -race -covermode=atomic -coverpkg="$own" -coverprofile=coverage.out ./...
       - name: coverage
         id: cov
         run: |
           pct=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$3); print $3}')
+          echo "total coverage: ${pct}%" # the line that go test prints for cmd/parley can be of a child process
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
           echo "### Test coverage: ${pct}%" >> "$GITHUB_STEP_SUMMARY"
       - name: windows builds
