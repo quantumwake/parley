@@ -3,6 +3,11 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- When a directory only redirects to another address, the error of a command now
+  says what to do.
+
 ## 0.15.1 — a settings screen that stays still, and channels that move
 
 - **The SETTINGS tab of `parley tui` stays still.** The arrow keys no longer move

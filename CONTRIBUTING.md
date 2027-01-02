@@ -49,7 +49,12 @@ clone or a marketplace copy builds with no network. After you change
 `go.mod`, run `make vendor`.
 
 CI fails a package whose tests did not all run. On `main`, CI also redraws
-the coverage badge in [`badges/`](badges).
+the coverage badge in [`badges/`](badges). The number is the part of parley's
+own code that any test runs, also a test of another package. The e2e programs,
+the examples, the scripts and the test helpers are not in it. CI fails when it
+is below 80%, or when `cmd/parley` alone is below its own floor (`ci.yml`).
+Raise a floor when the number goes up; do not lower one to get a pull request
+through.
 
 ## Releases
 

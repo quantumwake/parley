@@ -226,6 +226,14 @@ func SponsorAway(err error) bool {
 	return err != nil && (DirectoryCode(err) == "sponsor_inactive" || strings.Contains(err.Error(), `"sponsor_inactive"`))
 }
 
+// OldDirectoryAddress says err is a sign-in or an enrollment that the
+// directory answered with a redirect. The statefs client does not follow one:
+// the request holds the proof of who asks, and it is for the address that
+// parley has.
+func OldDirectoryAddress(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "a redirect to ") && strings.Contains(err.Error(), "which this client does not follow")
+}
+
 // actingCall is directoryCall with env's acting token.
 func actingCall(ctx context.Context, env Env, method, path string, body, out any) error {
 	tok, err := actingToken(ctx, env)

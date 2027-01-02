@@ -2,6 +2,8 @@
 package actionpins
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,12 +12,13 @@ import (
 )
 
 var (
-	uses   = regexp.MustCompile(`^\s*(?:-\s+)?["']?uses["']?\s*:\s*(.*)$`)
+	uses   = regexp.MustCompile(`^\s*(?:-\s+)?(?:\{.*[\s,{])?["']?uses["']?\s*:\s*(.*)$`)
 	pinned = regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`)
 )
 
 // unpinned answers the actions of a workflow that are not named by a full
-// commit with the version in a comment. A tag can be moved to other code.
+// commit with the version in a comment. A tag can be moved to other code. A
+// step in braces has no place for the comment, so it is never a pin.
 // An action in this repository (./path) is of the same commit already.
 func unpinned(workflow string) []string {
 	var out []string
@@ -37,6 +40,22 @@ func TestEachActionIsPinnedToACommit(t *testing.T) {
 	files, err := filepath.Glob("../../.github/workflows/*.y*ml")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no workflows found: %v", err)
+	}
+
+	// An action of this repository can use other actions.
+	err = filepath.WalkDir("../../.github/actions", func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // there is none today
+		}
+
+		if err == nil && !d.IsDir() && strings.Contains(filepath.Ext(path), "ml") {
+			files = append(files, path)
+		}
+
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	for _, f := range files {
@@ -63,6 +82,10 @@ func TestATagABranchAndAShortCommitAreNotPins(t *testing.T) {
 		"      - uses: actions/checkout@" + sha:               false,
 		`      - "uses": actions/checkout@v4`:                 false,
 		"        uses : actions/checkout@v4":                  false,
+		"      - { uses: actions/checkout@v4 }":               false,
+		"      - {name: x, uses: actions/checkout@v4}":        false,
+		"      - { \"uses\": actions/checkout@v4 }":           false,
+		"      - name: what an action uses":                   true,
 	} {
 		if got := len(unpinned(line)) == 0; got != want {
 			t.Errorf("%q: pinned %v, want %v", line, got, want)

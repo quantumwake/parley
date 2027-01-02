@@ -286,6 +286,9 @@ func main() {
 		if plugin.SponsorAway(err) {
 			fmt.Fprintln(os.Stderr, "parley: this agent is stopped until the person who made it uses their sign-in again: they run `parley whoami` with their own profile, on any machine, or `parley login` when that says to. If they left the organization, make a new agent")
 		}
+		if plugin.OldDirectoryAddress(err) {
+			fmt.Fprintln(os.Stderr, oldAddressHint)
+		}
 		switch {
 		case errors.Is(err, enroll.ErrTokenRejected), errors.Is(err, enroll.ErrAlreadyEnrolled),
 			errors.Is(err, enroll.ErrPassphraseRequired), errors.Is(err, enroll.ErrPassphraseInvalid),
@@ -296,6 +299,11 @@ func main() {
 		os.Exit(4)
 	}
 }
+
+// oldAddressHint does not repeat the address of the redirect as a command: a
+// person must check where the sign-in goes.
+const oldAddressHint = "parley: this directory has another address now. Ask the person who runs it for the address. " +
+	"Then, in your own terminal: `parley settings directory --directory <address>`, or enroll again there with a new link"
 
 // runHelp is help that was asked for, and its exit code. An error says no link.
 func runHelp(asked []string, out, errs io.Writer) int {
