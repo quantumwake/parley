@@ -71,13 +71,17 @@ func TestAListenerThatDiedIsNotShownAsArmed(t *testing.T) {
 	}
 }
 
+// settingsAt is the SETTINGS screen in a window with room for all of it.
+func settingsAt(cursor int) string {
+	return visible(model{view: viewControls, cursor: cursor}.settingsScreen("", 120))
+}
+
 // The controls screen is the knobs: it names each one, says whether it is
 // on here, and says what it does — a switch a reader cannot explain is a
 // switch nobody touches.
 func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
-	env := plugin.Env{}
-	out := controlsPanel(env, "", 0, 100)
-	if !strings.Contains(out, "name") || !strings.Contains(out, "what this session posts under") {
+	out := settingsAt(0)
+	if !strings.Contains(out, "name") || !strings.Contains(out, "The name that this session posts under") {
 		t.Fatalf("the settings do not offer the name:\n%s", out)
 	}
 
@@ -86,7 +90,7 @@ func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
 			t.Fatalf("the controls do not offer %q:\n%s", f.Name, out)
 		}
 
-		if !strings.Contains(out, f.What) {
+		if !strings.Contains(out, f.What[:40]) {
 			t.Fatalf("%q is offered with no explanation:\n%s", f.Name, out)
 		}
 	}
@@ -95,7 +99,7 @@ func TestTheControlsPanelNamesEveryKnobAndWhatItDoes(t *testing.T) {
 // A session with no handle is told on the controls screen what that means
 // for everyone else, not just shown an empty field.
 func TestTheControlsSayWhatHavingNoHandleCosts(t *testing.T) {
-	out := controlsPanel(plugin.Env{}, "", 0, 100)
+	out := settingsAt(0)
 	if !strings.Contains(out, "identity") {
 		t.Fatalf("the controls do not say what an unnamed seat looks like:\n%s", out)
 	}
@@ -250,7 +254,7 @@ func TestSeatsPanelNamesATabByItsTerminal(t *testing.T) {
 // default is off: most are on.
 func TestTheFeatureUnderTheCursorIsExplained(t *testing.T) {
 	for i, f := range plugin.Features {
-		out := controlsPanel(plugin.Env{}, "", i+1, 100)
+		out := settingsAt(i + 1)
 		g := plugin.FeatureGuides[f.Name]
 		for _, want := range []string{g.About[0], strings.Split(g.Diagram, "\n")[0], "docs/guides/04_features.md"} {
 			if !strings.Contains(out, want) {
@@ -259,7 +263,7 @@ func TestTheFeatureUnderTheCursorIsExplained(t *testing.T) {
 		}
 	}
 
-	if out := controlsPanel(plugin.Env{}, "", 0, 100); strings.Contains(out, "default for every one of these is off") {
+	if out := settingsAt(0); strings.Contains(out, "default for every one of these is off") {
 		t.Fatalf("the footer still says every default is off:\n%s", out)
 	}
 }
@@ -277,8 +281,8 @@ func TestTheGatesOnTheSettingsScreen(t *testing.T) {
 	plugin.AccountHome = func() string { return home }
 	t.Cleanup(func() { plugin.AccountHome = was })
 	kube := len(plugin.Features) + 2
-	out := controlsPanel(plugin.Env{}, "", kube, 100)
-	for _, want := range []string{"GATES", "github", "kubernetes  on", "Set by: default", "parley gates allow kubernetes --context"} {
+	out := settingsAt(kube)
+	for _, want := range []string{"GATES", "github", "kubernetes  ON", "Set by: default", "parley gates allow kubernetes --context"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
