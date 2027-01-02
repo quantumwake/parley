@@ -23,7 +23,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }
       - name: test the check (stand-ins for gh and git)
         run: scripts/check-commit-emails_test.sh
@@ -41,8 +41,8 @@ jobs:
     env:
       GOFLAGS: -mod=vendor
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version: '1.25' }
       - name: vet
         run: go vet ./...
@@ -67,8 +67,8 @@ jobs:
     env:
       GOFLAGS: -mod=vendor
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version: '1.25' }
       - name: launcher and parley.ps1 tests
         run: go test -count=1 -v -run 'TestWindows|TestPowerShell' ./pkg/plugin
@@ -81,7 +81,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: write badges/coverage.svg and commit it when it changed
         env:
           PCT: ${{ needs.test.outputs.pct }}
