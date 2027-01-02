@@ -5,6 +5,10 @@ its GitHub release.
 
 ## Unreleased
 
+- **The SETTINGS tab of `parley tui` stays still.** The arrow keys no longer move
+  the list. The whole row that you are on is highlighted, and it is always on the
+  screen, also in a small window. Its text is in a box below the list. Enter shows
+  all of that text.
 - parley follows a channel that an operator moved to another node group. A read,
   a post and a wait continue there. The statefs client is now v0.7.10.
 - A sign-in or an enrollment does not follow a redirect of the directory. Give
