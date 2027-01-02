@@ -3,7 +3,7 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
-## Unreleased
+## 0.15.1 — a settings screen that stays still, and channels that move
 
 - **The SETTINGS tab of `parley tui` stays still.** The arrow keys no longer move
   the list. The whole row that you are on is highlighted, and it is always on the
@@ -11,6 +11,10 @@ its GitHub release.
   all of that text.
 - parley follows a channel that an operator moved to another node group. A read,
   a post and a wait continue there. The statefs client is now v0.7.10.
+- A channel that the directory does not find is now an error of that channel only.
+  Before, it could stop each other channel of the same process until a restart.
+  Each release before this one has the fault, and parley never upgrades itself:
+  run `parley upgrade`.
 - A sign-in or an enrollment does not follow a redirect of the directory. Give
   parley the final address, for example `https://` and not `http://`.
 
