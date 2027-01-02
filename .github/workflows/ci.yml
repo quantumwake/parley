@@ -27,6 +27,8 @@ jobs:
         with: { fetch-depth: 0 }
       - name: test the check (stand-ins for gh and git)
         run: scripts/check-commit-emails_test.sh
+      - name: test the coverage floor
+        run: scripts/coverage-floor_test.sh
       - name: commit authors are organization members
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,6 +62,10 @@ jobs:
           echo "total coverage: ${pct}%" # the line that go test prints for cmd/parley can be of a child process
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
           echo "### Test coverage: ${pct}%" >> "$GITHUB_STEP_SUMMARY"
+      - name: coverage floors
+        run: |
+          scripts/coverage-floor.sh coverage.out github.com/quantumwake/parley/ 80
+          scripts/coverage-floor.sh coverage.out github.com/quantumwake/parley/cmd/parley/ 71
       - name: windows builds
         run: GOOS=windows go build ./...
     outputs:

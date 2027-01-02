@@ -39,6 +39,9 @@ type directory struct {
 	metas []map[string]any // what the directory lists
 	asked []string         // "<group> <verb>" of each member request
 
+	frozen bool // a move runs: the group that has the rows refuses writes
+	tails  int  // how many live tails are open
+
 	// afterPage runs once, after a member answered a page with rows.
 	afterPage func()
 	// refuse, when set, answers a request instead of the routes below.
@@ -64,11 +67,13 @@ func newDirectory(t *testing.T) (*directory, *Store) {
 	return d, New(Config{Directory: d.srv.URL, Credentials: sfs.Credentials{APIKey: "key"}, ScanPage: 2})
 }
 
-func (d *directory) move(to string) {
+func (d *directory) set(f func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.owner = to
+	f()
 }
+
+func (d *directory) move(to string) { d.set(func() { d.owner = to }) }
 
 func (d *directory) seen() []string {
 	d.mu.Lock()
@@ -149,6 +154,16 @@ func (d *directory) member(group string) http.HandlerFunc {
 			return
 		}
 
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			d.tail(w, r, group)
+			return
+		}
+
+		if r.Method == http.MethodPost && d.frozen {
+			answer(w, http.StatusLocked, map[string]any{"error": "namespace is cordoned (writes frozen)"})
+			return
+		}
+
 		if r.Method == http.MethodPost {
 			var in []map[string]any
 			_ = json.NewDecoder(bytes.NewReader(body)).Decode(&in)
@@ -169,6 +184,33 @@ func (d *directory) member(group string) http.HandlerFunc {
 			then()
 			d.mu.Lock()
 		}
+	}
+}
+
+// tail sends the rows as they come, and ends with "moved" when the group no
+// longer has the namespace. The caller holds d.mu.
+func (d *directory) tail(w http.ResponseWriter, r *http.Request, group string) {
+	at, _ := strconv.Atoi(r.URL.Query().Get("from"))
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	d.tails++
+	defer func() { d.tails-- }()
+	for r.Context().Err() == nil {
+		if d.owner != group {
+			fmt.Fprint(w, "event: moved\ndata: {\"reason\":\"wrong_group\"}\n\n")
+			return
+		}
+
+		if at < len(d.rows) {
+			raw, _ := json.Marshal(map[string]any{"offset": at, "records": d.rows[at:]})
+			at = len(d.rows)
+			fmt.Fprintf(w, "id: %d\nevent: rows\ndata: %s\n\n", at, raw)
+		}
+
+		_ = http.NewResponseController(w).Flush()
+		d.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		d.mu.Lock()
 	}
 }
 
@@ -253,6 +295,66 @@ func TestANamespaceThatMovedIsFollowed(t *testing.T) {
 			t.Fatalf("requests %s: the pages after the move go to the new group", log)
 		}
 	})
+}
+
+// While a move runs, the old group answers reads and refuses writes. The
+// refusal is an error, so a writer keeps its rows, and the same write is
+// stored one time in the new group after the move.
+func TestAWriteDuringAMoveIsRefusedAndNotLost(t *testing.T) {
+	d, st := newDirectory(t)
+	write(t, st, "one")
+	d.set(func() { d.frozen = true })
+	_, err := st.Append(context.Background(), "ns", []event.Event{prompt("two")}, true)
+	if !errors.Is(err, store.ErrRefused) || !strings.Contains(err.Error(), "HTTP 423") {
+		t.Fatalf("append during the move: %v, want a refusal", err)
+	}
+
+	if got := texts(t, st); strings.Join(got, " ") != "one" {
+		t.Fatalf("rows during the move: %v", got)
+	}
+
+	d.set(func() { d.frozen, d.owner = false, "b" })
+	write(t, st, "two")
+	if got := texts(t, st); strings.Join(got, " ") != "one two" {
+		t.Fatalf("rows after the move: %v", got)
+	}
+}
+
+// A session that waits on the live tail hears a post that comes after the
+// move, and does not need a restart.
+func TestTheLiveTailFollowsAMove(t *testing.T) {
+	d, st := newDirectory(t)
+	write(t, st, "one")
+	ctx, cancel := context.WithCancel(context.Background())
+	bell, err := st.Ring(ctx, "ns", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer stopped(t, bell)
+	defer cancel()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		open := 0
+		d.set(func() { open = d.tails })
+		if open == 1 {
+			break
+		}
+
+		if time.Now().After(end) {
+			t.Fatal("no live tail opened")
+		}
+	}
+
+	d.move("b")
+	write(t, st, "two")
+	select {
+	case _, ok := <-bell:
+		if !ok {
+			t.Fatal("the live tail ended")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no bell for the post after the move; requests: %v", d.seen())
+	}
 }
 
 // A directory that still names the group that refuses ends the request with
