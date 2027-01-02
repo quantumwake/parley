@@ -482,9 +482,12 @@ func (c *Client) Scan(
 
 		var res types.ReadResult
 		url := base + "?offset=" + strconv.FormatInt(cur, 10) + "&limit=" + strconv.FormatInt(limit, 10)
-		if err := c.getJSONData(ctx, url, namespace, &res); err != nil {
+		served, err := c.getJSONDataAt(ctx, url, namespace, &res)
+		if err != nil {
 			return delivered, fmt.Errorf("scan %s at %d: %w", namespace, cur, err)
 		}
+
+		base, _, _ = strings.Cut(served, "?") // the next page goes where this one was answered
 
 		normalizeNumbers(res.Records)
 
@@ -505,30 +508,16 @@ func (c *Client) Scan(
 }
 
 // normalizeNumbers rewrites each record's json.Number values (getJSON
-// decodes with UseNumber — see below) into int64 when integral, float64
-// otherwise. Without this, every JSON number lands as float64 and int64
+// decodes with UseNumber — see below) into int64 for an integer, float64
+// otherwise, by types.ReadNumber: the member's append rule, made lenient
+// for a read. Without this, every JSON number lands as float64 and int64
 // values past 2^53 — sequence numbers, nanosecond timestamps — silently
-// lose precision (1785086675490691000 became 1.785086675490691e+18).
+// lose precision (1785086675490691000 became 1.785086675490691e+18). A
+// whole float64 at or above 2^63 (written as 10000000000000000000) reads
+// back as that float64.
 func normalizeNumbers(records []types.Record) {
 	for _, rec := range records {
-		for k, v := range rec {
-			num, ok := v.(json.Number)
-			if !ok {
-				continue
-			}
-
-			if i, err := num.Int64(); err == nil {
-				rec[k] = i
-				continue
-			}
-
-			if f, err := num.Float64(); err == nil {
-				rec[k] = f
-				continue
-			}
-
-			rec[k] = num.String()
-		}
+		types.ReadNumbers(rec)
 	}
 }
 
@@ -730,6 +719,7 @@ func (a *Appender) Append(ctx context.Context, records []types.Record) (types.Ap
 		return res, err
 	}
 
+	moved := false // this append already followed a move to another group once
 	for attempt := 0; attempt < 5; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 			strings.TrimRight(a.url, "/")+"/api/v1/state/"+a.namespace, strings.NewReader(string(body)))
@@ -791,6 +781,27 @@ func (a *Appender) Append(ctx context.Context, records []types.Record) (types.Ap
 				a.url = t.ReadURL()
 			}
 
+		case http.StatusMisdirectedRequest:
+			// The namespace moved to another node group (RFC-0036). Nothing
+			// was stored. Ask the directory who owns it, and write there.
+			msg, text := readRefusalBody(resp.Body)
+			resp.Body.Close()
+			refused := fmt.Errorf("append %s: HTTP 421: %s", a.namespace, text)
+			if moved || parseCapCode(msg) != ticket.CodeWrongGroup {
+				return res, refused // a second one: the directory still names a group that refuses
+			}
+
+			moved = true
+			a.c.forgetOwner(a.namespace)
+			t, err := a.c.resolveForCredential(ctx, a.namespace)
+			if err != nil {
+				return res, fmt.Errorf("%w; asking the directory for the new group: %w", refused, err)
+			}
+
+			if t.ReadURL() != "" {
+				a.url = t.ReadURL()
+			}
+
 		case http.StatusUnauthorized:
 			// A refused ticket (revoked, or expired mid-flight) earns ONE
 			// refresh; a second 401 is an honest authorization failure.
@@ -840,9 +851,20 @@ func (a *Appender) Append(ctx context.Context, records []types.Record) (types.Ap
 			}
 
 		default:
-			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+			// The whole body is read, because a kind refusal (RFC-0035)
+			// names the row after its message.
+			msg, text := readRefusalBody(resp.Body)
 			resp.Body.Close()
-			return res, fmt.Errorf("append %s: HTTP %d: %s", a.namespace, resp.StatusCode, strings.TrimSpace(string(msg)))
+			plain := fmt.Errorf("append %s: HTTP %d: %s", a.namespace, resp.StatusCode, text)
+			err := wrapIfKindNotAllowed(plain, resp.StatusCode, msg)
+			if IsKindNotAllowed(err) {
+				// The ticket's kinds can be older than the rules. Nothing
+				// was stored, and this append is not sent again, but the
+				// next append and WriteKinds mint a new ticket.
+				a.c.dropTicketVerb(a.namespace, ticket.VerbWrite)
+			}
+
+			return res, err
 		}
 	}
 
@@ -1065,12 +1087,64 @@ func (c *Client) Redeem(ctx context.Context, req Redemption) (map[string]any, er
 		body["caps"] = req.Caps
 	}
 
+	return c.postEnrollment(ctx, body)
+}
+
+// postEnrollment is POST /auth/enroll. The token in the body is the only
+// proof, so an enrollment sends no credential of the caller: not
+// Credentials, not Bearer, not Token. An enrollment URL can come from
+// anyone, and it names the host.
+//
+// It follows no redirect (sendProof).
+func (c *Client) postEnrollment(ctx context.Context, body map[string]any) (map[string]any, error) {
+	const path = "/auth/enroll"
+	if c.Directory == "" {
+		return nil, fmt.Errorf("client: no directory URL configured")
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Directory+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.sendProof(req)
+	if err != nil {
+		return nil, err
+	}
+
+	defer resp.Body.Close()
 	var out map[string]any
-	if err := c.doJSON(ctx, http.MethodPost, "/auth/enroll", body, &out); err != nil {
+	if err := readJSON(resp, http.MethodPost, path, &out); err != nil {
 		return nil, err
 	}
 
 	return out, nil
+}
+
+// sendProof sends a request whose body proves who the caller is: an
+// enrollment or a token exchange. It never follows a redirect, also when
+// the caller's http.Client does: the proof is for the directory that this
+// client names. A redirect is an error that says where it points.
+func (c *Client) sendProof(req *http.Request) (*http.Response, error) {
+	hc := *c.HTTP
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return resp, nil
+	}
+
+	resp.Body.Close()
+	return nil, fmt.Errorf("%s %s: HTTP %d: a redirect to %q, which this client does not follow", req.Method, req.URL.Path, resp.StatusCode, resp.Header.Get("Location"))
 }
 
 // doJSON is the shared write-verb helper (POST/PATCH/DELETE + decode).
@@ -1114,9 +1188,15 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 
 	defer resp.Body.Close()
+	return readJSON(resp, method, path, out)
+}
+
+// readJSON decodes a 200 into out (nil = ignore the body) and turns every
+// other status into an error with the server's words.
+func readJSON(resp *http.Response, method, path string, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		err := fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, Printable(strings.TrimSpace(string(msg))))
 		// The server tags refusals a caller can act on with a stable code;
 		// `passphrase_required` is the one that means "ask and retry".
 		var body struct {
@@ -1146,6 +1226,8 @@ type NamespaceMeta struct {
 	DisplayName string         `json:"display_name"` // RFC-0011 v2 human name ("" = unnamed)
 	// RFC-0011 v2 ownership: the owning membership ("" = tenant-wide).
 	OwnerMembershipID string `json:"owner_membership_id,omitempty"`
+	// AllowedKinds is the rules for row kinds (RFC-0035). nil = no rules.
+	AllowedKinds *AllowedKinds `json:"allowed_kinds,omitempty"`
 }
 
 // CreateNamespace mints a namespace: name "" takes a server-side UUID;

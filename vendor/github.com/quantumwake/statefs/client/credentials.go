@@ -52,7 +52,7 @@ type Credentials struct {
 	Password       string
 	KeyFile        string             // path to an identity file
 	Identity       *identityfile.File // an already-loaded identity (inline env form)
-	Tenant         string             // acting tenant; required when the identity sits in several
+	Tenant         string             // acting tenant; a password or a key signs in only to the tenant where it was made
 }
 
 // Configured answers whether any authenticator is present.
@@ -91,9 +91,6 @@ type actingToken struct {
 	mu    sync.Mutex
 	token string
 	exp   time.Time
-	// disabled: the directory has no exchange (pre-identity deployment)
-	// — the durable credential is sent as the bearer, as before.
-	disabled bool
 }
 
 // bearer answers the credential to put on Authorization: a pre-issued
@@ -110,10 +107,6 @@ func (c *Client) bearer(ctx context.Context) (string, error) {
 
 	c.acting.mu.Lock()
 	defer c.acting.mu.Unlock()
-	if c.acting.disabled {
-		return c.Credentials.APIKey, nil
-	}
-
 	if c.acting.token != "" && time.Now().Before(c.acting.exp.Add(-30*time.Second)) {
 		return c.acting.token, nil
 	}
@@ -164,23 +157,26 @@ func (c *Client) exchange(ctx context.Context) (string, time.Time, error) {
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.sendProof(req)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 
 	defer resp.Body.Close()
 
-	// No exchange on this deployment: fall back to the key-as-bearer
-	// contract for the client's lifetime.
-	if resp.StatusCode == http.StatusNotFound && c.Credentials.APIKey != "" && !c.Credentials.usesIDToken() {
-		c.acting.disabled = true
-		return c.Credentials.APIKey, time.Now().Add(365 * 24 * time.Hour), nil
-	}
-
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", time.Time{}, fmt.Errorf("token exchange: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		// A directory that is older than the exchange has no such route, and
+		// takes the key itself as the bearer. The key is for this request only
+		// (a zero expiry): a wrong turn in front of a directory can give the
+		// same answer, so the next request asks again. A directory with its
+		// identity turned off answers 503, which is an error like any other.
+		if resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(msg)) == noRouteText &&
+			c.Credentials.APIKey != "" && !c.Credentials.usesIDToken() {
+			return c.Credentials.APIKey, time.Time{}, nil
+		}
+
+		return "", time.Time{}, fmt.Errorf("token exchange: HTTP %d: %s", resp.StatusCode, Printable(strings.TrimSpace(string(msg))))
 	}
 
 	var out struct {
@@ -239,8 +235,8 @@ func (c *Client) exchangeBody(ctx context.Context) ([]byte, error) {
 }
 
 // Whoami presents the durable credential once and answers the seat it
-// opens: the acting claims (sub, tenant, kind, is_admin, caps) and every
-// tenant the identity is seated in. Nothing is cached — it is the
+// opens: the acting claims (sub, tenant, kind, is_admin, caps) and the
+// tenants this credential signs in to. Nothing is cached — it is the
 // `whoami` verb, not a request path.
 func (c *Client) Whoami(ctx context.Context) (Whoami, error) {
 	if c.Directory == "" {
@@ -258,7 +254,7 @@ func (c *Client) Whoami(ctx context.Context) (Whoami, error) {
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.sendProof(req)
 	if err != nil {
 		return Whoami{}, err
 	}
@@ -266,7 +262,7 @@ func (c *Client) Whoami(ctx context.Context) (Whoami, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return Whoami{}, fmt.Errorf("token exchange: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return Whoami{}, fmt.Errorf("token exchange: HTTP %d: %s", resp.StatusCode, Printable(strings.TrimSpace(string(msg))))
 	}
 
 	var out Whoami

@@ -9,6 +9,10 @@ its GitHub release.
   the list. The whole row that you are on is highlighted, and it is always on the
   screen, also in a small window. Its text is in a box below the list. Enter shows
   all of that text.
+- parley follows a channel that an operator moved to another node group. A read,
+  a post and a wait continue there. The statefs client is now v0.7.10.
+- A sign-in or an enrollment does not follow a redirect of the directory. Give
+  parley the final address, for example `https://` and not `http://`.
 
 ## 0.15.0 — agents that a post wakes
 

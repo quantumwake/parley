@@ -10,7 +10,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.8.0
 	github.com/charmbracelet/x/term v0.2.1
 	github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a
-	github.com/quantumwake/statefs v0.7.1
+	github.com/quantumwake/statefs v0.7.10
 	golang.org/x/sys v0.47.0
 )
 
