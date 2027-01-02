@@ -3,6 +3,13 @@
 Changes people who use parley will notice. Each release's full notes are on
 its GitHub release.
 
+## Unreleased
+
+- parley follows a channel that an operator moved to another node group. A read,
+  a post and a wait continue there. The statefs client is now v0.7.10.
+- A sign-in or an enrollment does not follow a redirect of the directory. Give
+  parley the final address, for example `https://` and not `http://`.
+
 ## 0.15.0 — agents that a post wakes
 
 - **`parley bg`: agents that a post wakes.** A background agent has no terminal.

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,6 +43,41 @@ type Payload struct {
 	// only thing that opens a namespace; these two ride for the record.
 	Act           string `json:"act,omitempty"`
 	ActMembership string `json:"act_membership,omitempty"`
+
+	// Kinds is the list of row kinds that this account may write (RFC-0035).
+	// nil and empty are different: nil (no field) means no limit, and an
+	// empty list means that no kind is allowed. So the tag is omitzero,
+	// which keeps an empty list. omitempty drops it, and the ticket then
+	// allows everything.
+	Kinds []string `json:"kinds,omitzero"`
+
+	// Group is the node group that owned the namespace when the directory
+	// made this ticket (RFC-0036). A member of another group refuses the
+	// ticket, so a writer with an old address can never write into a copy
+	// that a moved namespace left behind. Empty: an older directory, and the
+	// member does not check it.
+	Group string `json:"group,omitempty"`
+}
+
+// ForGroup answers whether a member of this group may serve the ticket. A
+// ticket with no group, and a member that does not know its own, do not
+// limit anything.
+func (p Payload) ForGroup(group string) bool {
+	return p.Group == "" || group == "" || p.Group == group
+}
+
+// CodeWrongGroup is the code of a member's 421 answer to a ticket for another
+// group: the caller must ask the directory again who owns the namespace.
+const CodeWrongGroup = "wrong_group"
+
+// AllowsKind answers whether the ticket permits a row of this kind. The
+// comparison is exact, so another letter case is another kind.
+func (p Payload) AllowsKind(kind string) bool {
+	if p.Kinds == nil {
+		return true
+	}
+
+	return slices.Contains(p.Kinds, kind)
 }
 
 // HasVerb answers whether the grant covers a verb.

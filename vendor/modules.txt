@@ -88,7 +88,7 @@ github.com/muesli/reflow/wordwrap
 # github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a
 ## explicit; go 1.17
 github.com/muesli/termenv
-# github.com/quantumwake/statefs v0.7.1
+# github.com/quantumwake/statefs v0.7.10
 ## explicit; go 1.25.0
 github.com/quantumwake/statefs/client
 github.com/quantumwake/statefs/pkg/assertion

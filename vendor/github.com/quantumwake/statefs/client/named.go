@@ -296,17 +296,55 @@ func (c *Client) ActingToken(ctx context.Context) (string, error) {
 }
 
 // Grant is one namespace access row on a member's seat in the tenant.
+// Source is "direct" or the team name. ReplacesTeam is true on a direct
+// row that hides a live team grant.
 type Grant struct {
-	Username  string `json:"username"`
-	Namespace string `json:"namespace"`
-	Access    string `json:"access"` // read | write
+	Username     string   `json:"username"`
+	Namespace    string   `json:"namespace"`
+	Access       string   `json:"access"` // read | write | none
+	Kinds        []string `json:"kinds,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	ReplacesTeam bool     `json:"replaces_team,omitempty"`
 }
 
-// GrantNamespace gives a member read or write on a namespace of the tenant
-// (tenant admin plane: a manage-capable, admin credential).
+// TeamGrant is one team's access on a namespace.
+type TeamGrant struct {
+	Namespace string   `json:"namespace"`
+	Access    string   `json:"access"`
+	Kinds     []string `json:"kinds"`
+}
+
+// Team is one team in the caller's organization. Counts are the lengths
+// of Seats and Grants.
+type Team struct {
+	Name       string      `json:"name"`
+	CreatedAt  time.Time   `json:"created_at"`
+	SeatCount  int         `json:"seat_count"`
+	GrantCount int         `json:"grant_count"`
+	Seats      []string    `json:"seats"`
+	Grants     []TeamGrant `json:"grants"`
+}
+
+// GrantNamespace gives a member read, write, or none on a namespace of the
+// tenant (tenant admin plane: a manage-capable, admin credential). none
+// is a direct grant and it grants no access.
 func (c *Client) GrantNamespace(ctx context.Context, username, namespace, access string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/tenant/grants",
-		map[string]string{"username": username, "namespace": namespace, "access": access}, nil)
+	return c.GrantNamespaceWith(ctx, username, namespace, access, nil)
+}
+
+// GrantNamespaceWith is GrantNamespace with the row kinds of the grant
+// (POST /api/v1/tenant/grants, RFC-0035). kinds nil omits the field, so a
+// write grant keeps the kinds that it has. A non-nil pointer replaces them,
+// and an empty list removes them; a pointer to a nil slice is an empty
+// list. Kinds need access write, and only a tenant admin or the operator
+// may set them; with access none, an empty list is the same as no field.
+func (c *Client) GrantNamespaceWith(ctx context.Context, username, namespace, access string, kinds *[]string) error {
+	body := map[string]any{"username": username, "namespace": namespace, "access": access}
+	if kinds != nil {
+		body["kinds"] = kindsField(*kinds)
+	}
+
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/tenant/grants", body, nil)
 }
 
 // RevokeNamespace removes a member's grant on a namespace.
@@ -337,6 +375,63 @@ func (c *Client) ListGrantsWhere(ctx context.Context, namespace, username string
 	}
 
 	return out.Grants, nil
+}
+
+// ListTeams lists the teams the caller may see. An administrator sees
+// every team. Another seat sees the teams it is in.
+func (c *Client) ListTeams(ctx context.Context) ([]Team, error) {
+	var out struct {
+		Teams []Team `json:"teams"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/tenant/teams", nil, &out); err != nil {
+		return nil, err
+	}
+
+	return out.Teams, nil
+}
+
+// CreateTeam makes a team in the caller's organization.
+func (c *Client) CreateTeam(ctx context.Context, name string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/tenant/teams", map[string]string{"name": name}, nil)
+}
+
+// RenameTeam changes a team's name.
+func (c *Client) RenameTeam(ctx context.Context, name, newName string) error {
+	return c.doJSON(ctx, http.MethodPatch, "/api/v1/tenant/teams/"+url.PathEscape(name), map[string]string{"name": newName}, nil)
+}
+
+// DeleteTeam removes a team, its seats and its grants.
+func (c *Client) DeleteTeam(ctx context.Context, name string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/tenant/teams/"+url.PathEscape(name), nil, nil)
+}
+
+// AddTeamMember puts a seat on a team. Repeating the call changes nothing.
+func (c *Client) AddTeamMember(ctx context.Context, team, username string) error {
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/tenant/teams/"+url.PathEscape(team)+"/members/"+url.PathEscape(username), nil, nil)
+}
+
+// RemoveTeamMember takes a seat off a team.
+func (c *Client) RemoveTeamMember(ctx context.Context, team, username string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/tenant/teams/"+url.PathEscape(team)+"/members/"+url.PathEscape(username), nil, nil)
+}
+
+// SetTeamGrant sets a team's access on a namespace. kinds nil omits the
+// field: a new write grant has no kinds, and a write grant that exists
+// keeps its kinds. A non-nil pointer replaces them, and an empty list
+// removes them; a pointer to a nil slice is an empty list. A read grant
+// has no kinds.
+func (c *Client) SetTeamGrant(ctx context.Context, team, namespace, access string, kinds *[]string) error {
+	body := map[string]any{"namespace": namespace, "access": access}
+	if kinds != nil {
+		body["kinds"] = kindsField(*kinds)
+	}
+
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/tenant/teams/"+url.PathEscape(team)+"/grants", body, nil)
+}
+
+// DeleteTeamGrant removes a team's grant on a namespace.
+func (c *Client) DeleteTeamGrant(ctx context.Context, team, namespace string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/tenant/teams/"+url.PathEscape(team)+"/grants?namespace="+url.QueryEscape(namespace), nil, nil)
 }
 
 // Tenant is a cluster-plane tenant row.
